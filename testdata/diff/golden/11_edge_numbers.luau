@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local big = 1e21
 local tiny = 0.00001
 local sci = 1.5e-7

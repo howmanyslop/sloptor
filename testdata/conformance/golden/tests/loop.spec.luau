@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do

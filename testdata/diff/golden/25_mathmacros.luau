@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local a = Vector3.new(1, 2, 3)
 local b = Vector3.new(4, 5, 6)
 local c = Vector3.new(7, 8, 9)
