@@ -41,18 +41,19 @@ const rule = ansi.hex("55595f");
 
 const TOOL_COLORS: ReadonlyMap<string, Paint> = new Map([
 	["rbxtsc", ansi.hex("8fb4ff")],
+	["rbxtsc-rs", ansi.hex("d99cff")],
 	["rbxtsgo", ansi.hex("ffb454")],
 	["sloptor", ansi.hex("5ee6b0")],
 ]);
 
 const BAR_WIDTH = 28;
 const COLUMN_GAP = "  ";
-const TOOL_WIDTH = 7;
+const TOOL_WIDTH = "rbxtsc-rs".length;
 
 // Fits "10.00× slower".
 const RESULT_WIDTH = 13;
 const SUMMARY_LABEL_WIDTH = "NO-OP REBUILD".length;
-const SUMMARY_RIVAL_WIDTH = "vs rbxtsgo".length;
+const SUMMARY_RIVAL_WIDTH = "vs rbxtsc-rs".length;
 const TIE_BAND = 1.05;
 const NOTICEABLE_DIFFERENCE = 0.01;
 
@@ -172,6 +173,17 @@ function describeFailures({ failed }: ToolStatistics): string {
 	return failed > 0 ? `${ansi.redBright("✗")} ${failed} failed` : "";
 }
 
+/**
+ * A tool that exited non-zero never built the project, so its timing is how
+ * fast it gave up and says nothing about building.
+ *
+ * @param tool - The measured tool.
+ * @returns Whether every run succeeded.
+ */
+function hasTiming({ failed }: ToolStatistics): boolean {
+	return failed === 0;
+}
+
 function renderToolLine(layout: Layout, { color, fraction, own, peers, project, result }: ToolLine): string {
 	return [
 		ansi.whiteBright.bold(project.padEnd(layout.project)),
@@ -202,19 +214,21 @@ function renderToolLine(layout: Layout, { color, fraction, own, peers, project, 
 
 function renderComparison(layout: Layout, { project, rivals, sloptor }: ProjectComparison): string {
 	const tools = [sloptor, ...rivals];
-	const slowest = getLargest(tools.map((tool) => tool.median));
+	const timed = tools.filter((tool) => hasTiming(tool));
+	const slowest = getLargest(timed.map((tool) => tool.median));
 
 	return tools
 		.map((own, index) => {
 			const verdict = index === 0 ? gray("baseline") : describeVerdict(own, sloptor);
+			const failed = !hasTiming(own);
 
 			return renderToolLine(layout, {
 				color: getToolColor(own.name),
-				fraction: own.median / slowest,
+				fraction: failed ? 0 : own.median / slowest,
 				own,
-				peers: tools,
+				peers: timed,
 				project: index === 0 ? project : "",
-				result: [verdict, describeFailures(own)].filter((text) => text.length > 0).join(COLUMN_GAP),
+				result: [failed ? "" : verdict, describeFailures(own)].filter((text) => text.length > 0).join(COLUMN_GAP),
 			});
 		})
 		.join("\n");
@@ -274,7 +288,7 @@ function getAverageRatio(pairs: ReadonlyArray<ToolPair>, getValue: (tool: ToolSt
 function getPairs(comparisons: ReadonlyArray<ProjectComparison>, name: string): ReadonlyArray<ToolPair> {
 	return comparisons.flatMap(({ rivals, sloptor }) => {
 		const rival = rivals.find((candidate) => candidate.name === name);
-		return rival === undefined ? [] : [{ rival, sloptor }];
+		return rival === undefined || !hasTiming(rival) ? [] : [{ rival, sloptor }];
 	});
 }
 

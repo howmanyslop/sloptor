@@ -26,7 +26,7 @@ export const SCENARIOS = ["cold", "incremental"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** The tools sloptor is measured against. */
-export const RIVALS = ["rbxtsgo", "rbxtsc"] as const;
+export const RIVALS = ["rbxtsgo", "rbxtsc-rs", "rbxtsc"] as const;
 
 export type Rival = (typeof RIVALS)[number];
 

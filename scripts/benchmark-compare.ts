@@ -26,6 +26,7 @@ import type {
 interface BenchmarkOptions {
 	readonly checkers: number;
 	readonly out: string;
+	readonly rbxtscRs: string;
 	readonly rbxtsgo: string;
 	readonly reuse: boolean;
 	readonly rivals: ReadonlyArray<Rival>;
@@ -38,6 +39,7 @@ interface BenchmarkOptions {
 interface ToolCommandOptions {
 	readonly checkers: number;
 	readonly directory: string;
+	readonly rbxtscRs: string;
 	readonly rbxtsgo: string;
 	readonly rivals: ReadonlyArray<Rival>;
 	readonly sloptor: string;
@@ -78,6 +80,21 @@ async function cleanAsync(project: string): Promise<void> {
 
 function getInstalledVersion(binary: string): string {
 	return nodePath.basename(nodePath.dirname(binary));
+}
+
+/**
+ * rbxtsc-rs has no releases and no `--version`, so a build is identified by
+ * the commit of the checkout it was built from.
+ *
+ * @param binary - Path to a binary built inside an rbxtsc-rs checkout.
+ * @returns The checkout's short commit hash, or `unknown` outside a checkout.
+ */
+async function getRbxtscRsVersionAsync(binary: string): Promise<string> {
+	const result = await exec("git", ["rev-parse", "--short", "HEAD"], {
+		nodeOptions: { cwd: nodePath.dirname(binary) },
+	});
+
+	return result.exitCode === 0 ? result.stdout.trim() : "unknown";
 }
 
 function getLocalSloptorBinary(): string {
@@ -145,12 +162,37 @@ async function getRbxtscVersionAsync(projects: ReadonlyArray<string>): Promise<s
 	return runAsync(nodePath.join(compareDirectory, project, "node_modules", ".bin", "rbxtsc"), ["--version"]);
 }
 
-function getRivalCommand(rival: Rival, { checkers, directory, rbxtsgo }: ToolCommandOptions): string {
+interface RivalBinaries {
+	readonly projects: ReadonlyArray<string>;
+	readonly rbxtscRs: string;
+	readonly rbxtsgo: string;
+}
+
+async function getRivalVersionAsync(rival: Rival, { projects, rbxtscRs, rbxtsgo }: RivalBinaries): Promise<string> {
+	switch (rival) {
+		case "rbxtsc":
+			return getRbxtscVersionAsync(projects);
+
+		case "rbxtsc-rs":
+			return getRbxtscRsVersionAsync(rbxtscRs);
+
+		case "rbxtsgo":
+			return getInstalledVersion(rbxtsgo);
+
+		default:
+			throw new Error(`Unknown rival: ${String(rival satisfies never)}`);
+	}
+}
+
+function getRivalCommand(rival: Rival, { checkers, directory, rbxtscRs, rbxtsgo }: ToolCommandOptions): string {
 	const quotedDirectory = quoteForHyperfine(directory);
 	switch (rival) {
 		// Installed per fixture as a devDependency, like a user's project.
 		case "rbxtsc":
 			return `${quoteForHyperfine(nodePath.join(directory, "node_modules", ".bin", "rbxtsc"))} -p ${quotedDirectory}`;
+
+		case "rbxtsc-rs":
+			return `${quoteForHyperfine(rbxtscRs)} -p ${quotedDirectory} -j ${checkers}`;
 
 		case "rbxtsgo":
 			return `${quoteForHyperfine(rbxtsgo)} -p ${quotedDirectory} -checkers ${checkers}`;
@@ -187,7 +229,7 @@ async function readHyperfineOutputAsync(path: string): Promise<HyperfineOutput> 
 
 async function runBenchmarkAsync(
 	project: string,
-	{ checkers, out, rbxtsgo, reuse, rivals, runs, scenario, sloptor, warmup }: BenchmarkOptions,
+	{ checkers, out, rbxtscRs, rbxtsgo, reuse, rivals, runs, scenario, sloptor, warmup }: BenchmarkOptions,
 ): Promise<HyperfineOutput> {
 	const directory = nodePath.join(compareDirectory, project);
 	const output = nodePath.join(out, `${scenario}-${project}.json`);
@@ -206,10 +248,14 @@ async function runBenchmarkAsync(
 		String(warmup),
 		"--runs",
 		String(runs),
+
+		// A rival that rejects a fixture exits 1 on every run. Keep timing, and
+		// the exit codes land in the export as `failed`.
+		"--ignore-failure=1",
 		"--export-json",
 		output,
 		...prepare,
-		...getToolParameters({ checkers, directory, rbxtsgo, rivals, sloptor }),
+		...getToolParameters({ checkers, directory, rbxtscRs, rbxtsgo, rivals, sloptor }),
 	];
 
 	await cleanAsync(project);
@@ -221,7 +267,7 @@ async function runBenchmarkAsync(
 
 const { command, log } = createScriptCommand(
 	"1.3.0",
-	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc.",
+	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, a built rbxtsc-rs binary (--rbxtsc-rs), and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc.",
 );
 
 command
@@ -241,6 +287,10 @@ command
 		{
 			default: [...SCENARIOS],
 		},
+	)
+	.option(
+		"--rbxtsc-rs <path:string>",
+		"Path to an rbxtsc-rs binary, built from https://github.com/michaelmitchell-bit/rbxtsc-rs with `cargo build --profile rbxts`. Required unless --against leaves rbxtsc-rs out.",
 	)
 	.option("--runs <runs:integer>", "Timed runs per command.", { default: 40 })
 	.option("--warmup <warmup:integer>", "Untimed warmup runs per command.", { default: 5 })
@@ -263,6 +313,7 @@ command
 			out,
 			projects,
 			reuse,
+			rbxtscRs: rbxtscRsPath,
 			runs,
 			scenarios,
 			sloptor: sloptorPath,
@@ -271,6 +322,13 @@ command
 			warmup,
 		}) => {
 			try {
+				if (against.includes("rbxtsc-rs") && rbxtscRsPath === undefined) {
+					throw new Error(
+						"rbxtsc-rs has no release to install. Build it, then pass --rbxtsc-rs <path>, or pass --against rbxtsgo,rbxtsc to leave it out.",
+					);
+				}
+
+				const rbxtscRs = rbxtscRsPath === undefined ? "" : nodePath.resolve(repositoryRoot, rbxtscRsPath);
 				const [sloptor, rbxtsgo] = await Promise.all([
 					resolveSloptorAsync({
 						build,
@@ -284,11 +342,7 @@ command
 				]);
 				const [sloptorVersion, ...rivalVersions] = await Promise.all([
 					runAsync(sloptor, ["--version"]),
-					...against.map(async (rival) => ({
-						name: rival,
-						version:
-							rival === "rbxtsgo" ? getInstalledVersion(rbxtsgo) : await getRbxtscVersionAsync(projects),
-					})),
+					...against.map(async (rival) => ({ name: rival, version: await getRivalVersionAsync(rival, { projects, rbxtscRs, rbxtsgo }) })),
 				]);
 
 				const tools = [{ name: "sloptor", version: sloptorVersion }, ...rivalVersions];
@@ -305,6 +359,7 @@ command
 						const output = await runBenchmarkAsync(project, {
 							checkers,
 							out,
+							rbxtscRs,
 							rbxtsgo,
 							reuse: reuse === true,
 							rivals: against,
