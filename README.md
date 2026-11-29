@@ -39,19 +39,9 @@ The public commands are `build`, `check`, `diagnostics`, `lsp`, `clean`, `schema
 
 ## Benchmarks
 
-Measured on real production rbxts games, with output byte-identical to `rbxtsc` 3.0.0 on the unaffected benchmark surfaces:
+A cold build of the 401-file benchmark project takes **72 ms** with sloptor and 1,519 ms with `rbxtsc`.
 
-| Workload | sloptor |
-|----------|------:|
-| Full strict typecheck — 222-file production game | **161 ms** |
-| Full build — 95-file production game | **355 ms** |
-| Incremental watch rebuild — same game | **180 ms** |
-
-The JS toolchain spends longer than this booting Node. The ~10× speedup is structural: sloptor runs Microsoft's native, parallel TypeScript compiler instead of the single-threaded JS one. Tune it with `--checkers` and `--builders` ([Building](https://docs.howmanysmall.com/sloptor/guide/building/)).
-
-### Compared with other roblox-ts compilers
-
-How much faster sloptor is than each tool, as the geometric mean of median wall time over seven projects (1 to 401 files, 40 runs each):
+How much faster sloptor is than each roblox-ts compiler, as the geometric mean of median wall time over seven projects (1 to 401 files, 40 runs each):
 
 | Scenario | vs `rbxtsc` | vs [rbxtsgo](https://github.com/plasma-node/rbxtsgo) | vs [rbxtsc-rs](https://github.com/michaelmitchell-bit/rbxtsc-rs) |
 |----------|------------:|------------:|------------:|
@@ -59,6 +49,8 @@ How much faster sloptor is than each tool, as the geometric mean of median wall 
 | No-op rebuild | **24.3×** | **1.40×** | **1.97×** |
 
 sloptor was the fastest tool on every project in both scenarios, and it used the least peak memory on every project. rbxtsc-rs failed every run of the `async` project, so its means cover six projects. Measured with sloptor 3.0.0-beta.6, rbxtsgo 0.1.1, rbxtsc-rs `3f53d66`, and rbxtsc 3.0.0 on an Apple M4 Pro with `--checkers 4`.
+
+The `rbxtsc` gap is structural: sloptor runs Microsoft's native, parallel TypeScript compiler instead of the single-threaded JS one. Tune it with `--checkers` and `--builders` ([Building](https://docs.howmanysmall.com/sloptor/guide/building/)).
 
 The [benchmarks page](https://docs.howmanysmall.com/sloptor/benchmarks/) has the per-project tables with CPU, memory, and instruction counts. [Why sloptor](https://docs.howmanysmall.com/sloptor/guide/why/) covers the feature differences, plus the cases where rbxtsgo is the better pick.
 

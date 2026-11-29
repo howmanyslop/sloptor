@@ -12,7 +12,16 @@ editUrl: false
 import BenchmarkChart from "$components/benchmark-chart.astro";
 import TerminalFigure from "$components/terminal-figure.astro";
 import { Overprint } from "$components/overprint";
-import { FULL_BUILD_MILLISECONDS } from "../../data/benchmarks";
+import {
+	HEADLINE_FILES,
+	HEADLINE_MILLISECONDS,
+	HEADLINE_RUNS,
+	HEADLINE_TIMINGS,
+	PROJECT_COUNT,
+	RBXTSC_SPEEDUP,
+} from "../../data/benchmarks";
+
+export const rbxtscMilliseconds = HEADLINE_TIMINGS.find(({ name }) => name === "rbxtsc")?.milliseconds.toLocaleString("en-US");
 
 <section class="hero-splash note-row note-row--readouts not-content">
 	<div class="note-margin">
@@ -39,19 +48,24 @@ import { FULL_BUILD_MILLISECONDS } from "../../data/benchmarks";
 	</div>
 	<dl class="readouts">
 		<div class="readout readout--lead">
-			<dt>Full build, 95-file production game</dt>
+			<dt>Cold build, {HEADLINE_FILES}-file project</dt>
 			<dd>
-				<Overprint value={FULL_BUILD_MILLISECONDS} />
+				<Overprint value={HEADLINE_MILLISECONDS} />
 			</dd>
-			<p class="readout-note">Milliseconds from cold, with output identical to rbxtsc 3.0.0.</p>
+			<p class="readout-note">
+				Milliseconds, median of {HEADLINE_RUNS} runs. rbxtsc takes {rbxtscMilliseconds} ms on the same project.
+			</p>
 		</div>
 	</dl>
 </section>
 
 <section class="note-row note-row--readouts reveal not-content">
 	<div class="note-margin">
-		<h2>Real games</h2>
-		<p>fig. 1 - timings from sloptor on real production games. A shorter bar is a faster run.</p>
+		<h2>Every tool</h2>
+		<p>
+			fig. 1 - a cold build of the {HEADLINE_FILES}-file benchmark project by each roblox-ts compiler. A shorter bar
+			is a faster run.
+		</p>
 	</div>
 	<div class="note-body">
 		<BenchmarkChart />
@@ -70,9 +84,10 @@ import { FULL_BUILD_MILLISECONDS } from "../../data/benchmarks";
 	<dl class="readouts">
 		<div class="readout readout--lead">
 			<dt>Speedup over rbxtsc</dt>
-			<dd>About 10×</dd>
+			<dd>About {RBXTSC_SPEEDUP}×</dd>
 			<p class="readout-note">
-				It comes from running the native, parallel TypeScript compiler instead of the single-threaded JS one.
+				Geometric mean of cold builds over {PROJECT_COUNT} projects. It comes from running the native, parallel
+				TypeScript compiler instead of the single-threaded JS one.
 			</p>
 		</div>
 	</dl>

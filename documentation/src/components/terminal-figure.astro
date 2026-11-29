@@ -1,4 +1,6 @@
 ---
+import { HEADLINE_FILES, HEADLINE_MILLISECONDS } from "$data/benchmarks";
+
 type Stream = "command" | "rbxtsc" | "sloptor";
 
 interface Line {
@@ -7,11 +9,15 @@ interface Line {
 }
 
 const LINES: ReadonlyArray<Line> = [
-	{ stream: "command", text: "$ sloptor build -p default.project.json -w" },
+	{ stream: "command", text: "$ sloptor build -w" },
 	{ stream: "rbxtsc", text: "-p, -w, --type, --rojo, --verbose" },
-	{ stream: "sloptor", text: "out/server/main.server.luau" },
-	{ stream: "sloptor", text: "out/shared/module.luau" },
-	{ stream: "sloptor", text: "✔ 95 files · 355 ms · watching for changes" },
+	{ stream: "sloptor", text: "out/main.luau" },
+	{ stream: "sloptor", text: "out/layer0/module00.luau" },
+	{
+		stream: "sloptor",
+		text: `Finished ${HEADLINE_FILES} files in ${HEADLINE_MILLISECONDS} ms · ${HEADLINE_FILES} written · 0 unchanged`,
+	},
+	{ stream: "sloptor", text: `Watching ${HEADLINE_FILES} files · Ctrl+C to stop` },
 ];
 ---
 

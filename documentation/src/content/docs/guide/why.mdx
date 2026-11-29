@@ -1,30 +1,40 @@
 ---
 title: "Why sloptor"
-description: "How sloptor compares with rbxtsc and rbxtsgo: benchmark numbers and extra features, plus the cases where rbxtsgo is the better pick."
+description: "How sloptor compares with rbxtsc, rbxtsgo, and rbxtsc-rs: benchmark numbers and extra features, plus the cases where rbxtsgo is the better pick."
 ---
 
 import BenchmarkSummary from "$components/benchmark-summary.astro";
 import { getAverage, METRICS } from "$data/benchmark-metrics";
-import { formatMilliseconds, formatRatio, getReport, getRival, getToolVersion } from "$data/benchmark-results";
+import {
+	formatMilliseconds,
+	formatRatio,
+	getFailedProjects,
+	getReport,
+	getRival,
+	getToolVersion,
+} from "$data/benchmark-results";
 
 export const mean = (scenario, metric, rival) => `${formatRatio(getAverage(scenario, METRICS[metric], rival).mean)}×`;
+export const rbxtscCold = getAverage("cold", METRICS.time, "rbxtsc");
+export const rbxtscRsFailed = getFailedProjects("cold", "rbxtsc-rs");
 export const helloCold = getReport("cold").comparisons.find(({ project }) => project === "hello");
 export const helloGap = formatMilliseconds(getRival(helloCold, "rbxtsgo").median - helloCold.sloptor.median);
 export const wideCold = getReport("cold").comparisons.find(({ project }) => project === "wide");
 export const wideGap = formatMilliseconds(getRival(wideCold, "rbxtsgo").median - wideCold.sloptor.median);
 export const version = getToolVersion("sloptor");
 
-There are already two other ways to build a roblox-ts project. One is `rbxtsc` itself. The other is [rbxtsgo](https://github.com/plasma-node/rbxtsgo), a Go rewrite on top of the same native TypeScript compiler. rbxtsgo already makes the case that a native compiler outruns the JS one, so this page doesn't spend time on that. It covers what sloptor does beyond that, and where rbxtsgo is still the better pick. A third, [rbxtsc-rs](https://github.com/michaelmitchell-bit/rbxtsc-rs), is an experimental Rust port of roblox-ts. It appears in the [benchmarks](/sloptor/benchmarks/) but isn't compared here.
+There are already two other ways to build a roblox-ts project. One is `rbxtsc` itself. The other is [rbxtsgo](https://github.com/plasma-node/rbxtsgo), a Go rewrite on top of the same native TypeScript compiler. rbxtsgo already makes the case that a native compiler outruns the JS one, so this page doesn't spend time on that. It covers what sloptor does beyond that, and where rbxtsgo is still the better pick. A third, [rbxtsc-rs](https://github.com/michaelmitchell-bit/rbxtsc-rs), is an experimental Rust port of roblox-ts and Flamework. The numbers below include it, but the feature comparison doesn't cover it yet.
 
 ## The numbers
 
-On the [benchmark projects](/sloptor/benchmarks/), a cold sloptor build is {mean("cold", "time", "rbxtsgo")} faster than rbxtsgo and {mean("cold", "time", "rbxtsc")} faster than rbxtsc. A no-op rebuild is {mean("incremental", "time", "rbxtsgo")} and {mean("incremental", "time", "rbxtsc")} faster. Those are geometric means over seven projects, from one file to 401.
+On the [benchmark projects](/sloptor/benchmarks/), a cold sloptor build is {mean("cold", "time", "rbxtsgo")} faster than rbxtsgo, {mean("cold", "time", "rbxtsc-rs")} faster than rbxtsc-rs, and {mean("cold", "time", "rbxtsc")} faster than rbxtsc. A no-op rebuild is {mean("incremental", "time", "rbxtsgo")}, {mean("incremental", "time", "rbxtsc-rs")}, and {mean("incremental", "time", "rbxtsc")} faster. Those are geometric means over seven projects, from one file to 401.{rbxtscRsFailed.length > 0 && ` rbxtsc-rs failed every run of ${rbxtscRsFailed.join(", ")}, so its means leave ${rbxtscRsFailed.length === 1 ? "that project" : "those projects"} out.`}
 
 <BenchmarkSummary />
 
 - **CPU and instructions differ more than wall time does:** against rbxtsgo, a cold sloptor build uses {mean("cold", "cpu", "rbxtsgo")} less CPU time and {mean("cold", "instructions", "rbxtsgo")} fewer instructions. Wall time improves by {mean("cold", "time", "rbxtsgo")}. Both tools check in parallel, so the lead isn't only a matter of more threads.
 - **The rbxtsgo gap is small in milliseconds:** it's {helloGap} ms on the one-file `hello` project and {wideGap} ms on the 401-file `wide` project, and the ratio doesn't grow steadily with size, so don't extrapolate it to your game.
-- **The rbxtsc gap is the structural one:** rbxtsc boots Node and typechecks on one JS thread, and no amount of tuning changes that. Production games measure nearer 10× than {mean("cold", "time", "rbxtsc")}. Booting Node is a fixed cost, and it's a larger share of rbxtsc's time on a small project. [The home page](/sloptor/) shows the production timings, so keep the two sets apart.
+- **rbxtsc-rs is closest on a cold build and furthest on a rebuild:** it trails by {mean("cold", "time", "rbxtsc-rs")} from cold but {mean("incremental", "time", "rbxtsc-rs")} on a no-op rebuild, and it's slower than rbxtsgo there. rbxtsgo is the other way around.
+- **The rbxtsc gap is the structural one:** rbxtsc boots Node and typechecks on one JS thread, and no amount of tuning changes that. From cold it runs {formatRatio(rbxtscCold.low)}× to {formatRatio(rbxtscCold.high)}× slower than sloptor across the seven projects.
 - **Scope:** every number came from sloptor {version} on an Apple M4 Pro. rbxtsgo publishes its own figures on a Windows desktop and a closed-source game, so you can't compare those with these. The [benchmarks page](/sloptor/benchmarks/) has the method and the command to rerun it on your own project.
 
 ## What sloptor does that a faster rbxtsc doesn't

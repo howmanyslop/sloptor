@@ -14,13 +14,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
-import { BENCHMARKS } from "../src/data/benchmarks.ts";
-
-const fullBuild = BENCHMARKS.find(({ label }) => label === "Full build");
-
-if (fullBuild === undefined) {
-	throw new Error("BENCHMARKS has no full build to print.");
-}
+import { HEADLINE_FILES, HEADLINE_MILLISECONDS, HEADLINE_RUNS, HEADLINE_TIMINGS } from "../src/data/benchmarks.ts";
 
 const WIDTH = 1200;
 const HEIGHT = 630;
@@ -53,10 +47,10 @@ const [monoMedium, monoRegular, sans, serif, serifItalic] = await Promise.all([
 
 const readoutLines = new Array<string>();
 
-for (const { files, label, milliseconds } of BENCHMARKS) {
-	if (label === fullBuild.label) continue;
+for (const { milliseconds, name } of HEADLINE_TIMINGS) {
+	if (name === "sloptor") continue;
 	readoutLines.push(
-		`\t\t\t\t\t<div class="readout"><dt>${label}, ${files} files</dt><dd>${milliseconds}<small>ms</small></dd></div>`,
+		`\t\t\t\t\t<div class="readout"><dt>${name}</dt><dd>${milliseconds.toLocaleString("en-US")}<small>ms</small></dd></div>`,
 	);
 }
 
@@ -299,11 +293,11 @@ const html = `<!doctype html>
 			</header>
 			<main class="main">
 				<section class="note">
-					<h2>${fullBuild.label}, ${fullBuild.files}-file production game</h2>
-					<p>fig. 1 — cold, no cache. The output is identical to rbxtsc.</p>
+					<h2>Cold build, ${HEADLINE_FILES}-file project</h2>
+					<p>fig. 1 — median of ${HEADLINE_RUNS} runs, no cache. The other compilers on the same project, at right.</p>
 				</section>
 				<figure class="figure">
-					<span class="overprint" data-value="${fullBuild.milliseconds}">${fullBuild.milliseconds}</span>
+					<span class="overprint" data-value="${HEADLINE_MILLISECONDS}">${HEADLINE_MILLISECONDS}</span>
 					<span class="unit">ms</span>
 				</figure>
 				<dl class="readouts">
@@ -312,7 +306,7 @@ ${readouts}
 			</main>
 			<footer class="footer">
 				<span class="tagline">TypeScript in, Roblox out, at native speed.</span>
-				<span class="meta">A native roblox-ts toolchain,<br />written in Go</span>
+				<span class="meta">A native roblox-ts compiler,<br />written in Rust</span>
 			</footer>
 		</div>
 	</body>

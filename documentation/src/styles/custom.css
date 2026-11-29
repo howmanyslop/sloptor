@@ -928,7 +928,7 @@ main:has(.note-row) .sl-container {
 	color: var(--ink-2);
 }
 
-/* Benchmarks: one series, so every bar is sloptor's grape. */
+/* Benchmarks: one bar per tool, colored to match the benchmarks page. */
 
 .benchmark-chart {
 	margin: 0;
@@ -973,6 +973,7 @@ main:has(.note-row) .sl-container {
 
 .benchmark-bar {
 	display: block;
+	flex-shrink: 0;
 	block-size: 100%;
 	background: var(--data-1);
 }
