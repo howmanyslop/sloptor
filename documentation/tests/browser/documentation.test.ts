@@ -1,13 +1,38 @@
 import { expect as playwrightExpect, test as playwrightIt } from "@playwright/test";
 
+import results from "../../src/data/benchmark-results.json" with { type: "json" };
+
 const baseUrl = "http://127.0.0.1:4321/sloptor/";
 
-// Catches the home page losing its headline number or its way into the guide.
-playwrightIt("leads the home page with the full-build time and a way in", async ({ page }) => {
+function getLargestProjectColdMedian(): number {
+	const [first] = results.projects;
+	let largest = first;
+	for (const project of results.projects) {
+		if (largest === undefined || project.files > largest.files) {
+			largest = project;
+		}
+	}
+
+	const cold = results.scenarios.find(({ scenario }) => scenario === "cold");
+	const comparison = cold?.comparisons.find(({ project }) => project === largest?.name);
+	if (comparison === undefined) {
+		throw new Error("The benchmark results have no cold build of the largest project.");
+	}
+
+	return comparison.sloptor.median;
+}
+
+// Catches the home page leading with a build time the current benchmark
+// results don't contain, such as one left over from an older compiler, or
+// losing its way into the guide.
+playwrightIt("leads the home page with the measured cold-build time and a way in", async ({ page }) => {
 	await page.goto(baseUrl);
 
-	await playwrightExpect(page.locator(".overprint")).toHaveCount(1);
-	await playwrightExpect(page.locator(".overprint")).toHaveText("355");
+	const overprint = page.locator(".overprint");
+	await playwrightExpect(overprint).toHaveCount(1);
+
+	const shown = Number(await overprint.textContent());
+	playwrightExpect(Math.abs(shown - getLargestProjectColdMedian())).toBeLessThan(1);
 	await playwrightExpect(page.getByRole("link", { name: "Read the guide" })).toHaveAttribute(
 		"href",
 		"/sloptor/guide/introduction/",
