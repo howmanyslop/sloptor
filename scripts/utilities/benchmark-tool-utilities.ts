@@ -1,4 +1,5 @@
 import { access, mkdir } from "node:fs/promises";
+import os from "node:os";
 import nodePath from "node:path";
 import process from "node:process";
 import { exec } from "tinyexec";
@@ -41,7 +42,6 @@ export interface ResolveRivalsOptions {
 
 interface RunOptions {
 	readonly cwd?: string;
-	readonly env?: Readonly<Record<string, string>>;
 }
 
 export const repositoryRoot = nodePath.resolve(import.meta.dirname, "..", "..");
@@ -53,9 +53,11 @@ const RBXTSC_RS_REPOSITORY = "https://github.com/michaelmitchell-bit/rbxtsc-rs";
 // releases, so bump this when you re-measure.
 const RBXTSC_RS_COMMIT = "3f53d667153766a60958ec910210d4bf9ba75162";
 
-// Not under target/, which is often a symlink into a path with a space in it.
-// jemalloc's configure, which rbxtsc-rs builds, rejects those.
-const RBXTSC_RS_DIRECTORY = nodePath.join(repositoryRoot, "tmp", "rbxtsc-rs");
+// Outside the repository on purpose. Inside it, mise and mbx put paths with
+// spaces into CC, TMPDIR and the target directory, and the autoconf script
+// that rbxtsc-rs's jemalloc dependency builds with can't take any of them. So
+// it isn't under the temp directory either.
+const RBXTSC_RS_DIRECTORY = nodePath.join(os.homedir(), ".cache", "sloptor-benchmark", "rbxtsc-rs");
 const RBXTSC_RS_BINARY = nodePath.join(RBXTSC_RS_DIRECTORY, "target", "rbxts", "rbxtsc-rs");
 
 const WHITESPACE_PATTERN = /\s/u;
@@ -69,10 +71,10 @@ export function quoteForHyperfine(value: string): string {
 export async function runAsync(
 	command: string,
 	parameters: ReadonlyArray<string>,
-	{ cwd = repositoryRoot, env: environment = {} }: RunOptions = {},
+	{ cwd = repositoryRoot }: RunOptions = {},
 ): Promise<string> {
 	const result = await exec(command, [...parameters], {
-		nodeOptions: { cwd, env: { ...process.env, ...environment } },
+		nodeOptions: { cwd },
 		throwOnError: true,
 	});
 
@@ -162,6 +164,12 @@ async function checkPathExistsAsync(path: string): Promise<boolean> {
 }
 
 async function buildRbxtscRsAsync(log: ToolLog): Promise<string> {
+	if (WHITESPACE_PATTERN.test(RBXTSC_RS_DIRECTORY)) {
+		throw new Error(
+			`rbxtsc-rs can't be built in ${RBXTSC_RS_DIRECTORY}, because its jemalloc dependency rejects paths with spaces. Build it somewhere else and pass --rbxtsc-rs <path>.`,
+		);
+	}
+
 	if (!(await checkPathExistsAsync(nodePath.join(RBXTSC_RS_DIRECTORY, ".git")))) {
 		log.start("cloning rbxtsc-rs");
 		await mkdir(nodePath.dirname(RBXTSC_RS_DIRECTORY), { recursive: true });
@@ -178,10 +186,14 @@ async function buildRbxtscRsAsync(log: ToolLog): Promise<string> {
 	}
 
 	log.start(`building rbxtsc-rs ${RBXTSC_RS_COMMIT.slice(0, 7)}`);
-	await runAsync("cargo", ["build", "--locked", "--profile", "rbxts"], {
-		cwd: RBXTSC_RS_DIRECTORY,
-		env: { CARGO_TARGET_DIR: nodePath.join(RBXTSC_RS_DIRECTORY, "target") },
-	});
+
+	// A flag, not CARGO_TARGET_DIR, so a CARGO_TARGET_DIR inherited from the
+	// repository's environment can't redirect the build.
+	await runAsync(
+		"cargo",
+		["build", "--locked", "--profile", "rbxts", "--target-dir", nodePath.join(RBXTSC_RS_DIRECTORY, "target")],
+		{ cwd: RBXTSC_RS_DIRECTORY },
+	);
 	log.success("built rbxtsc-rs");
 
 	return RBXTSC_RS_BINARY;

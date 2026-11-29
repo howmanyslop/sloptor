@@ -59,7 +59,7 @@ const BUILD_OUTPUTS = ["out", "include", ".rotor"];
 
 const { command, log } = createScriptCommand(
 	"1.4.0",
-	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc. rbxtsc-rs has no releases, so it is cloned and built into tmp/rbxtsc-rs unless you pass --rbxtsc-rs.",
+	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc. rbxtsc-rs has no releases, so it is cloned and built into ~/.cache/sloptor-benchmark unless you pass --rbxtsc-rs.",
 );
 
 async function cleanAsync(project: string): Promise<void> {
@@ -220,7 +220,7 @@ command
 	.option("--sloptor <path:string>", "Explicit path to a sloptor binary (overrides local build and --use-mise).")
 	.option(
 		"--rbxtsc-rs <path:string>",
-		"Explicit path to an rbxtsc-rs binary. Without it, the pinned commit is cloned into tmp/rbxtsc-rs and built.",
+		"Explicit path to an rbxtsc-rs binary. Without it, the pinned commit is cloned into ~/.cache/sloptor-benchmark and built.",
 	)
 	.option("--no-build", "Don't build sloptor or rbxtsc-rs. Use whatever binary is already there.")
 	.option("--summary <file:string>", "Also write the documentation site's data to this file.")
