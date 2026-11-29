@@ -9,14 +9,15 @@
 import results from "./benchmark-results.json" with { type: "json" };
 
 export interface HeadlineTiming {
-	readonly milliseconds: number;
 	readonly name: string;
+	readonly milliseconds: number;
 }
 
 /** The largest benchmark project, the one closest to a real game. */
 export const HEADLINE_PROJECT = "wide";
 
 const coldReport = results.scenarios.find(({ scenario }) => scenario === "cold");
+
 if (coldReport === undefined) {
 	throw new Error('benchmark-results.json has no "cold" scenario.');
 }
@@ -24,6 +25,7 @@ if (coldReport === undefined) {
 const coldComparisons = coldReport.comparisons;
 const headline = coldComparisons.find(({ project }) => project === HEADLINE_PROJECT);
 const headlineSize = results.projects.find(({ name }) => name === HEADLINE_PROJECT);
+
 if (headline === undefined || headlineSize === undefined) {
 	throw new Error(`benchmark-results.json has no cold "${HEADLINE_PROJECT}" result.`);
 }
@@ -31,12 +33,23 @@ if (headline === undefined || headlineSize === undefined) {
 /** How many source files the headline project has. */
 export const HEADLINE_FILES = headlineSize.files;
 
-/** Every tool that built the headline project from cold, sloptor first, as rounded medians. */
-export const HEADLINE_TIMINGS: ReadonlyArray<HeadlineTiming> = [headline.sloptor, ...headline.rivals]
-	.filter(({ failed }) => failed === 0)
-	.map(({ median, name }) => ({ milliseconds: Math.round(median), name }));
+const headlineTimings = new Array<HeadlineTiming>();
 
-/** sloptor's median cold build of the headline project, in whole milliseconds. */
+for (const { name, failed, median } of [headline.sloptor, ...headline.rivals]) {
+	if (failed > 0) continue;
+	headlineTimings.push({ name, milliseconds: Math.round(median) });
+}
+
+/**
+ * Every tool that built the headline project from cold, sloptor first, as
+ * rounded medians.
+ */
+export const HEADLINE_TIMINGS: ReadonlyArray<HeadlineTiming> = headlineTimings;
+
+/**
+ * The median sloptor cold build of the headline project, in whole
+ * milliseconds.
+ */
 export const HEADLINE_MILLISECONDS = Math.round(headline.sloptor.median);
 
 /** How many runs each median covers. */
@@ -58,5 +71,8 @@ function getColdSpeedup(rival: string): number {
 	return Math.exp(logSum / count);
 }
 
-/** The geometric mean of rbxtsc's cold build time over sloptor's, across every project, rounded. */
+/**
+ * The geometric mean of rbxtsc's cold build time over sloptor's, across every
+ * project, rounded.
+ */
 export const RBXTSC_SPEEDUP = Math.round(getColdSpeedup("rbxtsc"));
