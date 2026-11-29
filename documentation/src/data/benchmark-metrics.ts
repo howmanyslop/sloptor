@@ -1,4 +1,11 @@
-import { BENCHMARK_RESULTS, formatMilliseconds, getReport, getRival, hasTiming, RIVAL_NAMES } from "./benchmark-results";
+import {
+	BENCHMARK_RESULTS,
+	formatMilliseconds,
+	getReport,
+	getRival,
+	hasTiming,
+	RIVAL_NAMES,
+} from "./benchmark-results";
 
 import type { ProjectComparison, RivalName, ScenarioName, ToolStatistics } from "./benchmark-results";
 
@@ -21,7 +28,7 @@ export interface SizeLabel {
 export interface ToolDetail {
 	readonly name: string;
 
-	/** Undefined when the tool failed the project, so there is nothing to compare. */
+	/** Undefined when the tool failed the project. */
 	readonly ratio: number | undefined;
 	readonly value: string;
 }
@@ -98,7 +105,11 @@ function getDetail(comparison: ProjectComparison, name: RivalName, metric: Metri
 		return { name, ratio: undefined, value: "failed" };
 	}
 
-	return { name, ratio: metric.read(tool) / metric.read(comparison.sloptor), value: metric.format(metric.read(tool)) };
+	return {
+		name,
+		ratio: metric.read(tool) / metric.read(comparison.sloptor),
+		value: metric.format(metric.read(tool)),
+	};
 }
 
 export function getRows(scenario: ScenarioName, metric: Metric): Array<ChartRow> {
@@ -125,8 +136,10 @@ export function getRows(scenario: ScenarioName, metric: Metric): Array<ChartRow>
 
 export function getAverage(scenario: ScenarioName, metric: Metric, rival: RivalName): Average {
 	const ratios = getReport(scenario)
-		.comparisons.filter((comparison) => hasTiming(getRival(comparison, rival)))
-		.map((comparison) => metric.read(getRival(comparison, rival)) / metric.read(comparison.sloptor))
+		.comparisons.flatMap((comparison) => {
+			const tool = getRival(comparison, rival);
+			return hasTiming(tool) ? [metric.read(tool) / metric.read(comparison.sloptor)] : [];
+		})
 		.toSorted((left, right) => left - right);
 
 	let logSum = 0;

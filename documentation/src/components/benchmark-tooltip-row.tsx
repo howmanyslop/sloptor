@@ -8,7 +8,7 @@ interface BenchmarkTooltipRowProperties {
 	detail: ToolDetail;
 }
 
-function formatComparison(name: string, ratio: number | undefined): string {
+function formatComparison(name: string, ratio?: number): string {
 	if (name === "sloptor") return "1×";
 	return ratio === undefined ? "—" : `${formatRatio(ratio)}×`;
 }

@@ -66,9 +66,9 @@ export function hasTiming(tool: ToolStatistics): boolean {
  * @returns The project names, in benchmark order.
  */
 export function getFailedProjects(scenario: ScenarioName, name: RivalName): ReadonlyArray<string> {
-	return getReport(scenario)
-		.comparisons.filter((comparison) => !hasTiming(getRival(comparison, name)))
-		.map(({ project }) => project);
+	return getReport(scenario).comparisons.flatMap((comparison) =>
+		hasTiming(getRival(comparison, name)) ? [] : [comparison.project],
+	);
 }
 
 export function getToolVersion(name: string): string {

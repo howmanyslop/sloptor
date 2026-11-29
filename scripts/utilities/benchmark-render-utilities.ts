@@ -228,7 +228,9 @@ function renderComparison(layout: Layout, { project, rivals, sloptor }: ProjectC
 				own,
 				peers: timed,
 				project: index === 0 ? project : "",
-				result: [failed ? "" : verdict, describeFailures(own)].filter((text) => text.length > 0).join(COLUMN_GAP),
+				result: [failed ? "" : verdict, describeFailures(own)]
+					.filter((text) => text.length > 0)
+					.join(COLUMN_GAP),
 			});
 		})
 		.join("\n");
