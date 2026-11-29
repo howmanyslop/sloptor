@@ -47,7 +47,7 @@ const [monoMedium, monoRegular, sans, serif, serifItalic] = await Promise.all([
 
 const readoutLines = new Array<string>();
 
-for (const { milliseconds, name } of HEADLINE_TIMINGS) {
+for (const { name, milliseconds } of HEADLINE_TIMINGS) {
 	if (name === "sloptor") continue;
 	readoutLines.push(
 		`\t\t\t\t\t<div class="readout"><dt>${name}</dt><dd>${milliseconds.toLocaleString("en-US")}<small>ms</small></dd></div>`,
