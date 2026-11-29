@@ -88,7 +88,8 @@ export default defineConfig({
 					"@fontsource/ibm-plex-mono/500.css",
 					"./src/styles/custom.css",
 				],
-				description: "A native roblox-ts (rbxtsc) compiler for Roblox, written in Rust, with Flamework built in",
+				description:
+					"A native roblox-ts (rbxtsc) compiler for Roblox, written in Rust, with Flamework built in",
 				editLink: {
 					baseUrl: "https://github.com/howmanyslop/sloptor/edit/main/documentation/",
 				},
