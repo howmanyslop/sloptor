@@ -14,7 +14,7 @@ export const wideCold = getReport("cold").comparisons.find(({ project }) => proj
 export const wideGap = formatMilliseconds(getRival(wideCold, "rbxtsgo").median - wideCold.sloptor.median);
 export const version = getToolVersion("sloptor");
 
-There are already two other ways to build a roblox-ts project. One is `rbxtsc` itself. The other is [rbxtsgo](https://github.com/plasma-node/rbxtsgo), a Go rewrite on top of the same native TypeScript compiler. rbxtsgo already makes the case that a native compiler outruns the JS one, so this page doesn't spend time on that. It covers what sloptor does beyond that, and where rbxtsgo is still the better pick.
+There are already two other ways to build a roblox-ts project. One is `rbxtsc` itself. The other is [rbxtsgo](https://github.com/plasma-node/rbxtsgo), a Go rewrite on top of the same native TypeScript compiler. rbxtsgo already makes the case that a native compiler outruns the JS one, so this page doesn't spend time on that. It covers what sloptor does beyond that, and where rbxtsgo is still the better pick. A third, [rbxtsc-rs](https://github.com/michaelmitchell-bit/rbxtsc-rs), is an experimental Rust port of roblox-ts. It appears in the [benchmarks](/sloptor/benchmarks/) but isn't compared here.
 
 ## The numbers
 
@@ -56,6 +56,7 @@ And `rbxtsc` stays the reference. The numbers and byte-comparisons on this page 
 - [**roblox-ts**](https://github.com/roblox-ts/roblox-ts) is the compiler whose emit sloptor ports, and the oracle for its output.
 - [**@isentinel/roblox-ts**](https://www.npmjs.com/package/@isentinel/roblox-ts) is the fork whose changed behavior sloptor follows where it differs from upstream.
 - [**typescript-go**](https://github.com/microsoft/typescript-go) and [**tsrs**](https://github.com/oxc-project/tsrs) are the native TypeScript compiler and its Rust port that sloptor type-checks with.
-- [**rbxtsgo**](https://github.com/plasma-node/rbxtsgo) is the other native roblox-ts compiler, written in Go on TypeScript 7's Go compiler. It's the other tool in the benchmarks.
+- [**rbxtsgo**](https://github.com/plasma-node/rbxtsgo) is the other native roblox-ts compiler, written in Go on TypeScript 7's Go compiler. It's one of the other native tools in the benchmarks.
+- [**rbxtsc-rs**](https://github.com/michaelmitchell-bit/rbxtsc-rs) is an experimental Rust port of roblox-ts and Flamework, built on tsc-rs, a different Rust port of TypeScript 7 than tsrs. It's the third rival in the benchmarks.
 
 See [Architecture](/sloptor/architecture/) for how the pieces fit, and [Migrate from rbxtsc](/sloptor/guide/migrate/) when you're ready to switch.

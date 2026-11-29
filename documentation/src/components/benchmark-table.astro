@@ -4,11 +4,12 @@ import {
 	formatMilliseconds,
 	getReport,
 	getRival,
+	hasTiming,
 	SCENARIO_LABELS,
 	SCENARIO_NAMES,
 } from "$data/benchmark-results";
 
-const TOOLS = ["sloptor", "rbxtsgo", "rbxtsc"] as const;
+const TOOLS = ["sloptor", "rbxtsgo", "rbxtsc-rs", "rbxtsc"] as const;
 
 function formatLines(lines: number): string {
 	return lines.toLocaleString("en-US");
@@ -24,9 +25,10 @@ const projects = BENCHMARK_RESULTS.projects.map((size) => ({
 			throw new Error(`No ${scenario} result for ${size.name}.`);
 		}
 
-		return TOOLS.map((tool) =>
-			formatMilliseconds(tool === "sloptor" ? comparison.sloptor.median : getRival(comparison, tool).median),
-		);
+		return TOOLS.map((tool) => {
+			const statistics = tool === "sloptor" ? comparison.sloptor : getRival(comparison, tool);
+			return hasTiming(statistics) ? formatMilliseconds(statistics.median) : "failed";
+		});
 	}),
 }));
 ---
@@ -41,7 +43,7 @@ const projects = BENCHMARK_RESULTS.projects.map((size) => ({
 					<th rowspan="2" scope="col">Files</th>
 					<th rowspan="2" scope="col">Lines</th>
 					{SCENARIO_NAMES.map((scenario) => (
-						<th class="bench-group" colspan="3" scope="colgroup">
+						<th class="bench-group" colspan={TOOLS.length} scope="colgroup">
 							{SCENARIO_LABELS[scenario]}
 						</th>
 					))}
