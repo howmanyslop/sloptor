@@ -41,6 +41,7 @@ const KIND_OUTPUT: u8 = 1;
 const KIND_MISSING: u8 = 2;
 
 /// Parallel stat threshold on Unix (avoids thread dispatch overhead on small projects like `hello`).
+#[cfg(not(windows))]
 const PARALLEL_STAT_CUTOFF: usize = 256;
 
 /// One watched file entry in the fast-noop snapshot.
@@ -1219,8 +1220,11 @@ mod tests {
 			..ProjectOptions::default()
 		};
 
-		let seed = crate::tests::output::try_build(&dir, &opts).expect("seed build");
+		let seed = crate::tests::output::try_build_settled(&dir, &opts).expect("seed build");
 		assert_eq!(seed.emitted_files.len(), 1);
+		// The seed build creates directories in the project root, which stay racily clean against
+		// the snapshot it wrote; a second build rewrites the snapshot once they have aged out.
+		crate::tests::output::try_build_settled(&dir, &opts).expect("settling build");
 
 		// Immediate no-op hits fast_noop directly without creating a Program.
 		let hit = try_fast_noop_project(&dir, &opts)
@@ -1245,25 +1249,25 @@ mod tests {
 		// 1. Deleting an output file invalidates fast-noop.
 		fs::remove_file(temp.join("out/main.luau")).expect("remove out/main.luau");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after output delete");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after output delete");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 2. Deleting an include file invalidates fast-noop.
 		fs::remove_file(temp.join("include/RuntimeLib.lua")).expect("remove RuntimeLib.lua");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after include delete");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after include delete");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 3. Adding a new source file in src/ invalidates fast-noop via directory mtime.
 		temp.write("src/extra.ts", "export const x = 1;\n");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after add");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after add");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 4. Editing a source file invalidates fast-noop.
 		temp.write("src/extra.ts", "export const x = 2;\n");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after edit");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after edit");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 5. Editing default.project.json invalidates fast-noop.
@@ -1272,7 +1276,7 @@ mod tests {
 			r#"{"name":"fast-noop-2","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#,
 		);
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after rojo edit");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after rojo edit");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 6. Creating rotor.toml invalidates fast-noop.
@@ -1301,7 +1305,10 @@ mod tests {
 			..ProjectOptions::default()
 		};
 
-		crate::tests::output::try_build(&dir, &opts).expect("seed build");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("seed build");
+		// The seed build creates directories in the project root, which stay racily clean against
+		// the snapshot it wrote; a second build rewrites the snapshot once they have aged out.
+		crate::tests::output::try_build_settled(&dir, &opts).expect("settling build");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 1. Overwrite with same byte length and restore exact original mtime (Unix ctime catches
@@ -1312,7 +1319,7 @@ mod tests {
 			try_fast_noop_project(&dir, &opts).is_none(),
 			"same-size same-mtime edit must invalidate fast-noop"
 		);
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after same-mtime edit");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after same-mtime edit");
 		let out = fs::read_to_string(temp.join("out/main.luau")).expect("read out/main.luau");
 		assert!(out.contains("222"), "expected rebuilt output with 222, got:\n{out}");
 
@@ -1322,7 +1329,7 @@ mod tests {
 			try_fast_noop_project(&dir, &opts).is_none(),
 			"revert within the same second must invalidate fast-noop"
 		);
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after revert");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after revert");
 		let reverted = fs::read_to_string(temp.join("out/main.luau")).expect("read out/main.luau");
 		assert!(
 			reverted.contains("111"),
@@ -1373,7 +1380,10 @@ mod tests {
 			..ProjectOptions::default()
 		};
 
-		crate::tests::output::try_build(&dir, &opts).expect("seed build");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("seed build");
+		// The seed build creates directories in the project root, which stay racily clean against
+		// the snapshot it wrote; a second build rewrites the snapshot once they have aged out.
+		crate::tests::output::try_build_settled(&dir, &opts).expect("settling build");
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 1. Editing tsconfig.json (enabling sourceMap) invalidates fast-noop and emits .map.
@@ -1390,7 +1400,7 @@ mod tests {
 			try_fast_noop_project(&dir, &opts).is_none(),
 			"editing tsconfig.json must invalidate fast-noop"
 		);
-		crate::tests::output::try_build(&dir, &opts).expect("rebuild after tsconfig edit");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after tsconfig edit");
 		assert!(temp.join("out/main.luau.map").exists());
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
@@ -1404,7 +1414,7 @@ mod tests {
 			try_fast_noop_project(&dir, &opts).is_none(),
 			"editing node_modules .d.ts must invalidate fast-noop"
 		);
-		let failed = crate::tests::output::try_build(&dir, &opts);
+		let failed = crate::tests::output::try_build_settled(&dir, &opts);
 		assert!(
 			failed.is_err(),
 			"changing depVal from number to string must fail typechecking on rebuild"

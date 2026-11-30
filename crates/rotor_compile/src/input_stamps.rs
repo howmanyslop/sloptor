@@ -157,6 +157,9 @@ mod tests {
 		let file = fs::File::options().write(true).open(&file_path).expect("open src.ts");
 		file.set_modified(old_time).expect("backdate src.ts");
 		drop(file);
+		// Backdating bumps the ctime to now; let it age out of the racily-clean margin (10 ms on
+		// Linux) before the stamps file is written.
+		std::thread::sleep(Duration::from_millis(50));
 
 		let abs = file_path.to_string_lossy().into_owned();
 		let meta = fs::metadata(&abs).expect("meta");
