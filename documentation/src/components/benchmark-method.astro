@@ -1,16 +1,21 @@
 ---
-import { BENCHMARK_RESULTS, getReport } from "$data/benchmark-results";
+import { BENCHMARK_RESULTS, getFailedProjects, getReport } from "$data/benchmark-results";
 
 const { checkers, hyperfine, machine, warmup } = BENCHMARK_RESULTS;
 const { runs } = getReport("cold");
 const hardware = `${machine.cpu}, ${machine.cores} cores, ${machine.memoryGiB} GB, timed with ${hyperfine}.`;
 const procedure = `Each command ran ${runs} times after ${warmup} warm-ups, and the tables show medians. A cold build deletes out/, include/, and .rotor before every run. A no-op rebuild leaves every file alone between runs.`;
-const flags = `sloptor and rbxtsgo get --checkers ${checkers}, and rbxtsc has no such flag.`;
+const flags = `sloptor and rbxtsgo get --checkers ${checkers}, rbxtsc-rs gets -j ${checkers}, and rbxtsc has no such flag.`;
+const failed = getFailedProjects("cold", "rbxtsc-rs");
+const failure =
+	failed.length === 0
+		? ""
+		: ` rbxtsc-rs is built from source, and it rejects ${failed.join(", ")} with a noReservedIdentifier error on a catch (error) clause that rbxtsc accepts. Its runs there are marked failed, and the averages leave them out.`;
 const scope =
-	"The projects live in benchmarks/compare and exist only for this comparison. The home page's timings come from production games, so don't mix the two.";
+	"The projects live in benchmarks/compare and exist only for this comparison. The home page's timings are the wide project's cold build from these same runs.";
 ---
 
 <div class="footnote-band reveal not-content">
 	<p class="footnote-label">{"How it was measured"}</p>
-	<p class="footnote-text">{`${hardware} ${procedure} ${flags} ${scope}`}</p>
+	<p class="footnote-text">{`${hardware} ${procedure} ${flags}${failure} ${scope}`}</p>
 </div>

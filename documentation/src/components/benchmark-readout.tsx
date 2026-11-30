@@ -26,9 +26,11 @@ const FADE_TIMING = { duration: 200, easing: "ease-out" };
  * @returns A label, the animated ratio, and a note on its range.
  */
 export function BenchmarkReadout({ metric, rival, scenario }: Readonly<BenchmarkReadoutProperties>): ReactNode {
-	const { high, low, mean } = getAverage(scenario, metric, rival);
+	const { count, high, low, mean } = getAverage(scenario, metric, rival);
 	const projects = getReport(scenario).comparisons.length;
-	const note = `How many times as much ${metric.noun} ${rival} needs as sloptor, averaged over ${projects} projects. It ranges from ${formatRatio(low)}× to ${formatRatio(high)}×.`;
+	const skipped = projects - count;
+	const failure = skipped > 0 ? ` It failed ${skipped} of the ${projects}, which the average leaves out.` : "";
+	const note = `How many times as much ${metric.noun} ${rival} needs as sloptor, averaged over ${count} projects. It ranges from ${formatRatio(low)}× to ${formatRatio(high)}×.${failure}`;
 
 	return (
 		<div className="readout readout--lead">

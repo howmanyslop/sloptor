@@ -1,27 +1,37 @@
 ---
-import { BENCHMARKS } from "$data/benchmarks";
+import { HEADLINE_FILES, HEADLINE_TIMINGS } from "$data/benchmarks";
 
-const SCALE_MAX = 400;
-const TICKS = [0, 100, 200, 300, 400];
+const TICK_STEP = 400;
+const TOOL_COLORS: Readonly<Record<string, string>> = {
+	rbxtsc: "var(--data-2)",
+	"rbxtsc-rs": "var(--data-4)",
+	rbxtsgo: "var(--data-3)",
+	sloptor: "var(--data-1)",
+};
+
+const slowest = Math.max(...HEADLINE_TIMINGS.map(({ milliseconds }) => milliseconds));
+const scaleMax = Math.ceil(slowest / TICK_STEP) * TICK_STEP;
+const ticks = Array.from({ length: scaleMax / TICK_STEP + 1 }, (_, index) => index * TICK_STEP);
 
 function toPercent(milliseconds: number): string {
-	return `${(milliseconds / SCALE_MAX) * 100}%`;
+	return `${(milliseconds / scaleMax) * 100}%`;
 }
 ---
 
 <figure class="benchmark-chart">
-	<figcaption class="figure-legend">{"Milliseconds · production games"}</figcaption>
+	<figcaption class="figure-legend">{`Milliseconds · cold build · ${HEADLINE_FILES} files`}</figcaption>
 	<div class="benchmark-well">
 		<ol class="benchmark-rows">
-			{BENCHMARKS.map(({ files, label, milliseconds }) => (
+			{HEADLINE_TIMINGS.map(({ milliseconds, name }) => (
 				<li class="benchmark-row">
-					<span class="benchmark-label">
-						{label} {"·"} {files} {"files"}
-					</span>
+					<span class="benchmark-label">{name}</span>
 					<span class="benchmark-track">
-						<span class="benchmark-bar" style={`inline-size: ${toPercent(milliseconds)}`} />
+						<span
+							class="benchmark-bar"
+							style={`inline-size: ${toPercent(milliseconds)}; background: ${TOOL_COLORS[name] ?? "var(--ink-3)"}`}
+						/>
 						<span class="benchmark-value">
-							{milliseconds} {"ms"}
+							{milliseconds.toLocaleString("en-US")} {"ms"}
 						</span>
 					</span>
 				</li>
@@ -30,7 +40,7 @@ function toPercent(milliseconds: number): string {
 		<div aria-hidden="true" class="benchmark-axis">
 			<span />
 			<span class="benchmark-ticks">
-				{TICKS.map((tick) => <span style={`inset-inline-start: ${toPercent(tick)}`}>{tick}</span>)}
+				{ticks.map((tick) => <span style={`inset-inline-start: ${toPercent(tick)}`}>{tick.toLocaleString("en-US")}</span>)}
 			</span>
 		</div>
 	</div>

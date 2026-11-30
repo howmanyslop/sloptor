@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local function flatAnd(a, b, c)
 	return bit32.band(a, b, c)
 end

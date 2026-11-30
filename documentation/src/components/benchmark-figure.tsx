@@ -36,7 +36,7 @@ export function BenchmarkFigure({
 	rows,
 	scenario,
 }: Readonly<BenchmarkFigureProperties>): ReactNode {
-	const description = `Bar chart of how many times as much ${METRICS[metricName].noun} rbxtsgo and rbxtsc need as sloptor on each of ${rows.length} projects, on a log scale. The table below lists every value.`;
+	const description = `Bar chart of how many times as much ${METRICS[metricName].noun} rbxtsgo, rbxtsc-rs, and rbxtsc need as sloptor on each of ${rows.length} projects, on a log scale. A tool that failed a project has no bar there. The table below lists every value.`;
 
 	return (
 		<div className="note-body">
@@ -57,6 +57,7 @@ export function BenchmarkFigure({
 			<ul className="figure-legend">
 				<li className="legend-item legend-item--sloptor">{"sloptor, 1×"}</li>
 				<li className="legend-item legend-item--rbxtsgo">{"rbxtsgo"}</li>
+				<li className="legend-item legend-item--rbxtsc-rs">{"rbxtsc-rs"}</li>
 				<li className="legend-item legend-item--rbxtsc">{"rbxtsc"}</li>
 			</ul>
 			<figure className="bench-well">

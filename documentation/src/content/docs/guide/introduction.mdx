@@ -3,9 +3,11 @@ title: "Introduction"
 description: "What sloptor is, why it exists, and where it matches rbxtsc and where its output differs."
 ---
 
+import { RBXTSC_SPEEDUP } from "$data/benchmarks";
+
 Sloptor is a native TypeScript-to-Luau compiler for Roblox, written in Rust. It ports the roblox-ts emit layer onto the native TypeScript compiler.
 
-Sloptor aims to match `rbxtsc`. It reads the same project files and `@rbxts/*` packages, takes the same flags behind a `build` subcommand, and writes the same Luau for most code, at about **10x the speed** on the native TypeScript compiler. It isn't a drop-in swap for every project: see [Migrate from rbxtsc](/sloptor/guide/migrate/#what-can-break) for what can break. Where the fork changed behavior, the verified `@isentinel/roblox-ts@4.0.11` archive in `roblox-ts.zip` is the authority.
+Sloptor aims to match `rbxtsc`. It reads the same project files and `@rbxts/*` packages, takes the same flags behind a `build` subcommand, and writes the same Luau for most code, at about **{RBXTSC_SPEEDUP}× the speed** on the native TypeScript compiler ([benchmarks](/sloptor/benchmarks/)). It isn't a drop-in swap for every project: see [Migrate from rbxtsc](/sloptor/guide/migrate/#what-can-break) for what can break. Where the fork changed behavior, the verified `@isentinel/roblox-ts@4.0.11` archive in `roblox-ts.zip` is the authority.
 
 ## Why
 

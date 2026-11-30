@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local a = 5
 local b = 3.25
 local c = 0xff

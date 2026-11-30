@@ -1,15 +1,25 @@
 {
 	"name": "@rotor-rbx/rotor",
-	"version": "3.0.0-beta.5",
-	"description": "Native TypeScript-to-Luau compiler for Roblox with a typed JavaScript client.",
+	"version": "3.0.0-beta.6",
+	"description": "sloptor: a native roblox-ts (rbxtsc) compiler for Roblox, written in Rust, with Flamework built in.",
 	"keywords": [
 		"compiler",
+		"flamework",
+		"jecs",
 		"luau",
+		"native",
+		"rbxts",
+		"rbxtsc",
 		"roblox",
 		"roblox-ts",
-		"typescript"
+		"rotor",
+		"rust",
+		"sloptor",
+		"transpiler",
+		"typescript",
+		"typescript-go"
 	],
-	"homepage": "https://github.com/howmanyslop/sloptor#readme",
+	"homepage": "https://docs.howmanysmall.com/sloptor/",
 	"bugs": {
 		"url": "https://github.com/howmanyslop/sloptor/issues"
 	},
@@ -103,10 +113,10 @@
 		"vitest": "catalog:test"
 	},
 	"optionalDependencies": {
-		"@rotor-rbx/rotor-darwin-arm64": "3.0.0-beta.5",
-		"@rotor-rbx/rotor-linux-arm64": "3.0.0-beta.5",
-		"@rotor-rbx/rotor-linux-x64": "3.0.0-beta.5",
-		"@rotor-rbx/rotor-win32-x64": "3.0.0-beta.5"
+		"@rotor-rbx/rotor-darwin-arm64": "3.0.0-beta.6",
+		"@rotor-rbx/rotor-linux-arm64": "3.0.0-beta.6",
+		"@rotor-rbx/rotor-linux-x64": "3.0.0-beta.6",
+		"@rotor-rbx/rotor-win32-x64": "3.0.0-beta.6"
 	},
 	"packageManager": "pnpm@12.16.1",
 	"engines": {

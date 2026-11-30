@@ -8,6 +8,11 @@ interface BenchmarkTooltipRowProperties {
 	detail: ToolDetail;
 }
 
+function formatComparison(name: string, ratio?: number): string {
+	if (name === "sloptor") return "1×";
+	return ratio === undefined ? "—" : `${formatRatio(ratio)}×`;
+}
+
 /**
  * One tool's line in the hover card: its name, its value, and how it compares
  * with sloptor.
@@ -22,7 +27,7 @@ export function BenchmarkTooltipRow({ detail }: Readonly<BenchmarkTooltipRowProp
 		<div className={`bench-tooltip-row bench-tooltip-row--${name}`}>
 			<span>{name}</span>
 			<span>{value}</span>
-			<span>{name === "sloptor" ? "1×" : `${formatRatio(ratio)}×`}</span>
+			<span>{formatComparison(name, ratio)}</span>
 		</div>
 	);
 }

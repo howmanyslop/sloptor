@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 local TS = _G[script]
 local function restSet(s)
 	local _value = next(s)

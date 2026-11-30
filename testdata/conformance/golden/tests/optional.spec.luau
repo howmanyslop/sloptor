@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.5
+-- Compiled with sloptor v3.0.0-beta.6
 return function()
 	describe("should support optional function calls", function()
 		local foo = (function()

@@ -4,9 +4,9 @@ import Default from "@astrojs/starlight/components/Head.astro";
 import { createDiscordComponentEmbed, DISCORD_EMBED_ACCENT_COLOR } from "$utilities/discord-component-embed";
 import { siteBasePath } from "$utilities/site-base-path";
 
-import { FULL_BUILD_MILLISECONDS } from "../../data/benchmarks";
+import { HEADLINE_FILES, HEADLINE_MILLISECONDS } from "../../data/benchmarks";
 
-const OG_IMAGE_ALT = `A field-notebook card: a cold full build of a 95-file game takes ${FULL_BUILD_MILLISECONDS} milliseconds, printed in slime and tangerine, beside the typecheck and watch-rebuild timings.`;
+const OG_IMAGE_ALT = `A field-notebook card: a cold build of a ${HEADLINE_FILES}-file project takes ${HEADLINE_MILLISECONDS} milliseconds, printed in slime and tangerine, beside the times rbxtsgo, rbxtsc-rs, and rbxtsc take on the same project.`;
 
 const route = Astro.locals.starlightRoute;
 const origin = Astro.site ?? new URL("https://docs.howmanysmall.com");
@@ -18,7 +18,7 @@ const discordEmbed = createDiscordComponentEmbed({
 	commandsUrl: new URL(`${siteBasePath}commands/`, origin).href,
 	description: route.entry.data.description,
 	guideUrl: new URL(`${siteBasePath}guide/introduction/`, origin).href,
-	imageAlt: `${FULL_BUILD_MILLISECONDS} ms full build of a 95-file production game.`,
+	imageAlt: `${HEADLINE_MILLISECONDS} ms cold build of a ${HEADLINE_FILES}-file project.`,
 	imageUrl,
 	pageUrl,
 	repositoryUrl: "https://github.com/howmanyslop/sloptor",

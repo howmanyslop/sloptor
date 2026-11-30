@@ -17,7 +17,7 @@ interface BenchmarkChartProperties {
 }
 
 interface Series {
-	readonly name: "rbxtsc" | "rbxtsgo" | "sloptor";
+	readonly name: "rbxtsc" | "rbxtsc-rs" | "rbxtsgo" | "sloptor";
 	readonly color: string;
 	readonly dash: string | undefined;
 	readonly delay: number;
@@ -26,14 +26,15 @@ interface Series {
 const SERIES: ReadonlyArray<Series> = [
 	{ name: "sloptor", color: "var(--data-1)", dash: undefined, delay: 0 },
 	{ name: "rbxtsgo", color: "var(--data-3)", dash: "0.5 3.5", delay: 60 },
-	{ name: "rbxtsc", color: "var(--data-2)", dash: "6 3", delay: 120 },
+	{ name: "rbxtsc-rs", color: "var(--data-4)", dash: "6 3 1 3", delay: 120 },
+	{ name: "rbxtsc", color: "var(--data-2)", dash: "6 3", delay: 180 },
 ];
 
 // A log axis has no zero, so every bar starts half a step below sloptor's 1×.
 // That gives sloptor a bar of its own instead of a line.
 const AXIS_DOMAIN: [number, number] = [0.5, 32];
 const AXIS_TICKS = [0.5, 1, 2, 4, 8, 16, 32];
-const ROW_HEIGHT = 64;
+const ROW_HEIGHT = 80;
 const AXIS_HEIGHT = 56;
 const ANIMATION_DURATION = 320;
 const MONO = "var(--font-mono)";
