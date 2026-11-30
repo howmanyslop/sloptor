@@ -1,0 +1,327 @@
+diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/checkerpool.rs
+index 519b43df..3b3eb2c0 100644
+--- a/crates/tsrs_compiler/src/checkerpool.rs
++++ b/crates/tsrs_compiler/src/checkerpool.rs
+@@ -335,8 +335,27 @@ fn checker_thread(
+ // never hands out references that outlive the guard. The checker's deferred closures are not
+ // `Send`, which is the only reason this wrapper is needed.
+ // rotor: the second field is the id of the slot's current checker, readable while another thread holds the slot
+-// (`for_each_checker_parallel_holding`).
+-struct CheckerSlot(Mutex<SlotChecker>, std::sync::atomic::AtomicU32);
++// (`for_each_checker_parallel_holding`); the third field tracks lazy initialization so unused slots never build a
++// `Checker` (e.g. a 1-file project run with `--checkers 4`).
++struct CheckerSlot(
++    Mutex<SlotChecker>,
++    std::sync::atomic::AtomicU32,
++    std::sync::atomic::AtomicBool,
++);
++
++impl CheckerSlot {
++    fn uninit() -> CheckerSlot {
++        CheckerSlot(
++            Mutex::new(SlotChecker::uninit()),
++            std::sync::atomic::AtomicU32::new(0),
++            std::sync::atomic::AtomicBool::new(false),
++        )
++    }
++
++    fn is_initialized(&self) -> bool {
++        self.2.load(std::sync::atomic::Ordering::Acquire)
++    }
++}
+ 
+ // tsrs-only (notes/mem-recycle-checkers.md): a checker of the built-in pool and, when the type-check pass may retire
+ // checkers (`max_memory`), the region that holds everything it allocates. The region is the allocation target
+@@ -360,6 +379,10 @@ pub struct CheckerScope {
+ }
+ 
+ impl SlotChecker {
++    fn uninit() -> SlotChecker {
++        SlotChecker { checker: None, region: None, diagnostics: None }
++    }
++
+     fn new(program: &'static Program, in_region: bool) -> SlotChecker {
+         if !in_region {
+             return SlotChecker { checker: Some(new_checker(program)), region: None, diagnostics: None };
+@@ -588,6 +611,23 @@ pub struct PoolState {
+     pub(crate) retired: Mutex<RetiredCheckers>,
+ }
+ 
++impl PoolState {
++    // Locks slot `idx`, lazily constructing its `Checker` on first use.
++    fn lock_slot(&self, program: &'static Program, idx: usize) -> MutexGuard<'static, SlotChecker> {
++        let slot = &self.checkers[idx];
++        let mut guard = slot.0.lock().unwrap();
++        if !slot.is_initialized() {
++            *guard = SlotChecker::new(program, self.recycle || program.checker_regions);
++            if self.shared_graph && idx == 0 {
++                crate::sharedgraph::note_fresh_checker(guard.checker());
++            }
++            slot.1.store(guard.checker().id, std::sync::atomic::Ordering::Release);
++            slot.2.store(true, std::sync::atomic::Ordering::Release);
++        }
++        guard
++    }
++}
++
+ // TSRS_FILE_TIMES=<path> (experiments): after checking, write one line per file run by a checker group:
+ // checker, seconds, thread CPU seconds, node count, text length, import count, file name, and the file's node-kind
+ // histogram (`Kind=count` pairs), for fitting assignment cost models offline.
+@@ -923,7 +963,7 @@ impl CheckerPoolImpl {
+             return self.get_checker_for_file_exclusive(file);
+         }
+         let state = self.create_checkers();
+-        CheckerHandle::locked(state.checkers[0].0.lock().unwrap(), state.live_handles)
++        CheckerHandle::locked(state.lock_slot(self.program, 0), state.live_handles)
+     }
+ 
+     // checkerpool.go:346
+@@ -939,14 +979,14 @@ impl CheckerPoolImpl {
+     pub(crate) fn get_checker_for_file_exclusive(&self, file: P<SourceFile>) -> CheckerHandle {
+         let state = self.create_checkers();
+         let idx = state.owner_of(file).expect("a file of the program");
+-        CheckerHandle::locked(state.checkers[idx].0.lock().unwrap(), state.live_handles)
++        CheckerHandle::locked(state.lock_slot(self.program, idx), state.live_handles)
+     }
+ 
+     // checkerpool.go:362
+     // getCheckerNonExclusive returns the first checker without locking (locks in Rust, see above).
+     pub(crate) fn get_checker_non_exclusive(&self) -> CheckerHandle {
+         let state = self.create_checkers();
+-        CheckerHandle::locked(state.checkers[0].0.lock().unwrap(), state.live_handles)
++        CheckerHandle::locked(state.lock_slot(self.program, 0), state.live_handles)
+     }
+ 
+     // checkerpool.go:367
+@@ -977,22 +1017,12 @@ impl CheckerPoolImpl {
+                 let create_start =
+                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
+                 tsrs_checker::links::set_multiple_checkers(self.checker_count > 1);
+-                let slots: Vec<Mutex<Option<CheckerSlot>>> =
+-                    std::iter::repeat_with(|| Mutex::new(None)).take(self.checker_count).collect();
+-                // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
+-                // them forks of the seed.
+-                run_work_group(self.single_threaded, self.checker_count, |i| {
+-                    let c = SlotChecker::new(program, recycle || program.checker_regions);
+-                    if shared && i == 0 {
+-                        crate::sharedgraph::note_fresh_checker(c.checker());
+-                    }
+-                    let id = std::sync::atomic::AtomicU32::new(c.checker().id);
+-                    *slots[i].lock().unwrap() = Some(CheckerSlot(Mutex::new(c), id));
+-                });
++                // rotor: slots initialize lazily on first lock (`PoolState::lock_slot`), so
++                // projects with fewer active files than `checker_count` never construct idle
++                // checkers.
+                 let checkers: &'static [CheckerSlot] = Box::leak(
+-                    slots
+-                        .into_iter()
+-                        .map(|s| s.into_inner().unwrap().unwrap())
++                    (0..self.checker_count)
++                        .map(|_| CheckerSlot::uninit())
+                         .collect::<Vec<_>>()
+                         .into_boxed_slice(),
+                 );
+@@ -1060,6 +1090,9 @@ impl CheckerPoolImpl {
+         let live = state.live_handles.load(std::sync::atomic::Ordering::Acquire);
+         assert_eq!(live, 0, "rotor: release_checkers with {live} checker handles alive");
+         for slot in state.checkers {
++            if !slot.is_initialized() {
++                continue;
++            }
+             let mut guard = match slot.0.try_lock() {
+                 Ok(guard) => guard,
+                 Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+@@ -1077,7 +1110,7 @@ impl CheckerPoolImpl {
+     pub(crate) fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker) + Sync) {
+         let state = self.create_checkers();
+         let run = |idx: usize| {
+-            let mut guard = state.checkers[idx].0.lock().unwrap();
++            let mut guard = state.lock_slot(self.program, idx);
+             let _scope = guard.enter();
+             crate::sharedgraph::enter_checker(&guard);
+             cb(idx, &mut guard);
+@@ -1090,6 +1123,13 @@ impl CheckerPoolImpl {
+         self.create_checkers().checkers.len()
+     }
+ 
++    /// rotor: how many checker slots in the pool have actually been initialized so far.
++    pub(crate) fn initialized_checker_count(&self) -> usize {
++        self.state.get().map_or(0, |state| {
++            state.checkers.iter().filter(|slot| slot.is_initialized()).count()
++        })
++    }
++
+     /// rotor: `for_each_checker_parallel` while the calling thread holds `held`, which may be one of the pool's
+     /// checkers (Go's non-exclusive `GetTypeChecker` shares checker 0 without locking it). That checker's task runs on
+     /// the calling thread with `held`; every other checker's runs on its own thread under its lock, waiting for it as
+@@ -1100,15 +1140,14 @@ impl CheckerPoolImpl {
+         cb: impl Fn(usize, &mut Checker) + Sync,
+     ) -> usize {
+         let state = self.create_checkers();
+-        let held_index = state
+-            .checkers
+-            .iter()
+-            .position(|slot| slot.1.load(std::sync::atomic::Ordering::Relaxed) == held.id);
++        let held_index = state.checkers.iter().position(|slot| {
++            slot.is_initialized() && slot.1.load(std::sync::atomic::Ordering::Relaxed) == held.id
++        });
+         let run = |idx: usize| {
+             if Some(idx) == held_index {
+                 return;
+             }
+-            let mut guard = state.checkers[idx].0.lock().unwrap();
++            let mut guard = state.lock_slot(self.program, idx);
+             let _scope = guard.enter();
+             crate::sharedgraph::enter_checker(&guard);
+             cb(idx, &mut guard);
+@@ -1139,10 +1178,22 @@ impl CheckerPoolImpl {
+     // checkerpool.go:464
+     pub(crate) fn get_global_diagnostics(&self) -> Vec<P<Diagnostic>> {
+         let state = self.create_checkers();
++        // rotor: only query slots that were initialized (or slot 0 if none yet), avoiding eager
++        // construction of idle checkers just to collect duplicate global diagnostics.
++        let mut active: Vec<usize> = (0..state.checkers.len())
++            .filter(|&i| state.checkers[i].is_initialized())
++            .collect();
++        if active.is_empty() {
++            active.push(0);
++        }
+         let global_diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
+-            std::iter::repeat_with(|| Mutex::new(Vec::new())).take(state.checkers.len()).collect();
+-        self.for_each_checker_parallel(|idx, checker| {
+-            *global_diagnostics[idx].lock().unwrap() = checker.get_global_diagnostics();
++            std::iter::repeat_with(|| Mutex::new(Vec::new())).take(active.len()).collect();
++        run_work_group(self.single_threaded || active.len() <= 1, active.len(), |k| {
++            let idx = active[k];
++            let mut guard = state.lock_slot(self.program, idx);
++            let _scope = guard.enter();
++            crate::sharedgraph::enter_checker(&guard);
++            *global_diagnostics[k].lock().unwrap() = guard.get_global_diagnostics();
+         });
+         let mut all: Vec<P<Diagnostic>> =
+             global_diagnostics.into_iter().flat_map(|d| d.into_inner().unwrap()).collect();
+@@ -1178,17 +1229,35 @@ impl CheckerPoolImpl {
+         split_ctx: Option<&Context>,
+         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+     ) {
+-        self.for_each_checker_group_do_inner(files, single_threaded, allow_steal, split_ctx, &cb);
++        self.for_each_checker_group_do_inner(files, single_threaded, allow_steal, split_ctx, &|| {
++            Box::new(|checker, index, file| cb(checker, index, file))
++        });
++    }
++
++    /// rotor: like `for_each_checker_group_do`, initializing one per-checker state `S` on each
++    /// active checker thread (so `S` need not be `Send`).
++    pub(crate) fn for_each_checker_group_do_with_state<S>(
++        &self,
++        files: &[P<SourceFile>],
++        single_threaded: bool,
++        init: impl Fn() -> S + Sync,
++        cb: impl Fn(&mut S, &mut Checker, usize, P<SourceFile>) + Sync,
++    ) {
++        self.for_each_checker_group_do_inner(files, single_threaded, false, None, &|| {
++            let mut local = init();
++            let cb = &cb;
++            Box::new(move |checker, index, file| cb(&mut local, checker, index, file))
++        });
+     }
+ 
+     // Share the scheduling body across callbacks; dispatch happens once per file, outside the checker walk.
+-    fn for_each_checker_group_do_inner(
++    fn for_each_checker_group_do_inner<'f>(
+         &self,
+         files: &[P<SourceFile>],
+         single_threaded: bool,
+         allow_steal: bool,
+         split_ctx: Option<&Context>,
+-        cb: &(dyn Fn(&mut Checker, usize, P<SourceFile>) + Sync),
++        make_cb: &(dyn Fn() -> Box<dyn FnMut(&mut Checker, usize, P<SourceFile>) + 'f> + Sync),
+     ) {
+         let state = self.create_checkers();
+         let n = state.checkers.len();
+@@ -1273,7 +1342,8 @@ impl CheckerPoolImpl {
+             .then(|| std::sync::Barrier::new(if single { 1 } else { active.len() }));
+         let run = |checker_idx: usize| {
+             let mut file_cpu: Vec<(P<SourceFile>, f64)> = Vec::new();
+-            let mut guard = state.checkers[checker_idx].0.lock().unwrap();
++            let mut cb = make_cb();
++            let mut guard = state.lock_slot(self.program, checker_idx);
+             // Without `--maxMemory` the checker becomes a fork of the seed now, waiting for it; with it, at its first
+             // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
+             if allow_steal && state.shared_graph && !state.recycle {
+diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
+index f964014e..40def135 100644
+--- a/crates/tsrs_compiler/src/program.rs
++++ b/crates/tsrs_compiler/src/program.rs
+@@ -1537,6 +1537,11 @@ impl Program {
+         self.compiler_checker_pool().map_or(0, |pool| pool.checker_count())
+     }
+ 
++    /// rotor: how many checker slots in the built-in pool have actually been initialized so far.
++    pub fn initialized_checker_count(&self) -> usize {
++        self.compiler_checker_pool().map_or(0, |pool| pool.initialized_checker_count())
++    }
++
+     /// Runs `cb` for every file of `files` with the file's checker, one task per checker, each visiting its files in
+     /// the order of `files` under one lock acquisition (`checkerPool::for_each_checker_group_do`). False, without
+     /// calling `cb`, when the program has no checker pool of its own.
+@@ -1552,6 +1557,36 @@ impl Program {
+         true
+     }
+ 
++    /// rotor: like [`for_each_checker_group`], with work-stealing enabled across active checkers.
++    /// Any stolen file's owner is updated so subsequent [`for_each_checker_group`] passes reuse the
++    /// checker that checked it.
++    pub fn for_each_checker_group_stealing(
++        &self,
++        files: &[P<SourceFile>],
++        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
++    ) -> bool {
++        let Some(pool) = self.compiler_checker_pool() else {
++            return false;
++        };
++        pool.for_each_checker_group_do_ex(files, self.single_threaded(), true, None, cb);
++        true
++    }
++
++    /// rotor: like [`for_each_checker_group`], creating one per-checker state `S` on each active
++    /// checker thread so `S` need not be `Send`.
++    pub fn for_each_checker_group_with_state<S>(
++        &self,
++        files: &[P<SourceFile>],
++        init: impl Fn() -> S + Sync,
++        cb: impl Fn(&mut S, &mut Checker, usize, P<SourceFile>) + Sync,
++    ) -> bool {
++        let Some(pool) = self.compiler_checker_pool() else {
++            return false;
++        };
++        pool.for_each_checker_group_do_with_state(files, self.single_threaded(), init, cb);
++        true
++    }
++
+     // program.go:615
+     // Return a checker for the given file. We may have multiple checkers in concurrent scenarios and this
+     // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix
+@@ -1832,6 +1867,22 @@ impl Program {
+         }
+     }
+ 
++    /// rotor: semantic diagnostics for one file using an already-acquired `checker` (avoiding a
++    /// redundant pool lookup and mutex lock per file inside `for_each_checker_group_stealing`).
++    pub fn get_semantic_diagnostics_on_checker(
++        &'static self,
++        ctx: &Context,
++        checker: &mut Checker,
++        source_file: P<SourceFile>,
++    ) -> Vec<P<Diagnostic>> {
++        crate::fileregions::assert_not_freed(source_file);
++        if self.skip_type_checking(source_file, false) {
++            return Vec::new();
++        }
++        let result = self.get_semantic_diagnostics_with_checker(ctx, checker, source_file);
++        filter_and_sort_diagnostics(&result)
++    }
++
+     // program.go:812
+     // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
+     // file's cached diagnostics and leaves noEmit filtering to the builder.

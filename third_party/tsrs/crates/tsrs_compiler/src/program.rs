@@ -1537,6 +1537,11 @@ impl Program {
         self.compiler_checker_pool().map_or(0, |pool| pool.checker_count())
     }
 
+    /// rotor: how many checker slots in the built-in pool have actually been initialized so far.
+    pub fn initialized_checker_count(&self) -> usize {
+        self.compiler_checker_pool().map_or(0, |pool| pool.initialized_checker_count())
+    }
+
     /// Runs `cb` for every file of `files` with the file's checker, one task per checker, each visiting its files in
     /// the order of `files` under one lock acquisition (`checkerPool::for_each_checker_group_do`). False, without
     /// calling `cb`, when the program has no checker pool of its own.
@@ -1549,6 +1554,36 @@ impl Program {
             return false;
         };
         pool.for_each_checker_group_do(files, self.single_threaded(), cb);
+        true
+    }
+
+    /// rotor: like [`for_each_checker_group`], with work-stealing enabled across active checkers.
+    /// Any stolen file's owner is updated so subsequent [`for_each_checker_group`] passes reuse the
+    /// checker that checked it.
+    pub fn for_each_checker_group_stealing(
+        &self,
+        files: &[P<SourceFile>],
+        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+    ) -> bool {
+        let Some(pool) = self.compiler_checker_pool() else {
+            return false;
+        };
+        pool.for_each_checker_group_do_ex(files, self.single_threaded(), true, None, cb);
+        true
+    }
+
+    /// rotor: like [`for_each_checker_group`], creating one per-checker state `S` on each active
+    /// checker thread so `S` need not be `Send`.
+    pub fn for_each_checker_group_with_state<S>(
+        &self,
+        files: &[P<SourceFile>],
+        init: impl Fn() -> S + Sync,
+        cb: impl Fn(&mut S, &mut Checker, usize, P<SourceFile>) + Sync,
+    ) -> bool {
+        let Some(pool) = self.compiler_checker_pool() else {
+            return false;
+        };
+        pool.for_each_checker_group_do_with_state(files, self.single_threaded(), init, cb);
         true
     }
 
@@ -1830,6 +1865,22 @@ impl Program {
             }
             Some(_) => self.collect_checker_diagnostics(ctx, source_file, collect),
         }
+    }
+
+    /// rotor: semantic diagnostics for one file using an already-acquired `checker` (avoiding a
+    /// redundant pool lookup and mutex lock per file inside `for_each_checker_group_stealing`).
+    pub fn get_semantic_diagnostics_on_checker(
+        &'static self,
+        ctx: &Context,
+        checker: &mut Checker,
+        source_file: P<SourceFile>,
+    ) -> Vec<P<Diagnostic>> {
+        crate::fileregions::assert_not_freed(source_file);
+        if self.skip_type_checking(source_file, false) {
+            return Vec::new();
+        }
+        let result = self.get_semantic_diagnostics_with_checker(ctx, checker, source_file);
+        filter_and_sort_diagnostics(&result)
     }
 
     // program.go:812
