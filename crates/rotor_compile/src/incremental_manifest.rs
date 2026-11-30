@@ -16,12 +16,14 @@ use rotor_tsrs::checker::TypeChecker;
 use rotor_tsrs::compiler::Program;
 use rotor_tsrs::{Context, P, tspath};
 use rustc_hash::{FxHashMap, FxHashSet};
+use sha2::{Digest, Sha256};
 
 use crate::compile::Error;
 use crate::gojson::{self, Value};
 use crate::incremental_paths::{incremental_source_path_encoder, resolve_incremental_source_path};
+use crate::input_stamps::{InputStampCache, encode_hex};
+use crate::output_stamps::FileStamp;
 use crate::outputwriter_manifest::OutputPresenceIndex;
-use crate::package_layout::hex_sha256;
 
 /// `incrementalFileState`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -314,13 +316,34 @@ fn resolved_non_compiled_inputs(program: &Program) -> Vec<P<SourceFile>> {
 		.collect()
 }
 
-fn hash_input_files(input_files: &[P<SourceFile>]) -> Vec<(P<SourceFile>, String, String)> {
-	let hash_one = |&file: &P<SourceFile>| {
-		(
-			file,
-			normalize_source_file_path(file.file_name()),
-			hex_sha256(file.text().as_bytes()),
-		)
+/// One hashed input file together with its optional disk stamp + raw SHA-256 digest for
+/// `.rotor/cache/input-stamps.bin`.
+type HashedInputItem = (P<SourceFile>, String, String, Option<(FileStamp, [u8; 32])>);
+
+fn hash_input_files(
+	input_files: &[P<SourceFile>],
+	stamps: Option<&InputStampCache>,
+	record_stamps: bool,
+) -> Vec<HashedInputItem> {
+	let hash_one = |&file: &P<SourceFile>| -> HashedInputItem {
+		let path = normalize_source_file_path(file.file_name());
+		if let Some(cache) = stamps
+			&& let Some((stamp, hex, digest)) = cache.lookup_matching(&path)
+		{
+			return (file, path, hex, Some((stamp, digest)));
+		}
+		let digest: [u8; 32] = Sha256::digest(file.text().as_bytes()).into();
+		let hex = encode_hex(&digest);
+		let stamped = if record_stamps {
+			std::fs::metadata(&path)
+				.ok()
+				.filter(std::fs::Metadata::is_file)
+				.and_then(|meta| FileStamp::of(&meta))
+				.map(|stamp| (stamp, digest))
+		} else {
+			None
+		};
+		(file, path, hex, stamped)
 	};
 	let total_bytes: usize = input_files.iter().map(|file| file.text().len()).sum();
 	let use_parallel =
@@ -332,20 +355,38 @@ fn hash_input_files(input_files: &[P<SourceFile>]) -> Vec<(P<SourceFile>, String
 	}
 }
 
-/// `buildIncrementalManifest`
-pub(crate) fn build_incremental_manifest(
+/// `buildIncrementalManifest` with optional stat-gated input hashing via
+/// `.rotor/cache/input-stamps.bin`. Returns the manifest and the collected disk stamps to persist
+/// in `Stage::Persistence`.
+pub(crate) fn build_incremental_manifest_with_stamps(
 	program: &'static Program,
 	source_files: &[P<SourceFile>],
 	salt: &str,
 	previous: Option<&IncrementalManifest>,
-) -> IncrementalManifest {
+	project_dir: Option<&str>,
+	has_overlays: bool,
+) -> (IncrementalManifest, Vec<(String, FileStamp, [u8; 32])>) {
 	let mut input_files = source_files.to_vec();
 	input_files.extend(resolved_non_compiled_inputs(program));
 	let mut manifest = IncrementalManifest::empty(salt.to_owned());
-	let items = hash_input_files(&input_files);
+	let record_stamps = project_dir.is_some() && !has_overlays;
+	let loaded_stamps = if record_stamps && previous.is_some() {
+		project_dir.map(InputStampCache::load)
+	} else {
+		None
+	};
+	let items = hash_input_files(&input_files, loaded_stamps.as_ref(), record_stamps);
+	let collected_stamps: Vec<(String, FileStamp, [u8; 32])> = if record_stamps {
+		items
+			.iter()
+			.filter_map(|(_, path, _, stamped)| stamped.map(|(stamp, digest)| (path.clone(), stamp, digest)))
+			.collect()
+	} else {
+		Vec::new()
+	};
 	let current_hashes: FxHashMap<&str, &str> = items
 		.iter()
-		.map(|(_, path, hash)| (path.as_str(), hash.as_str()))
+		.map(|(_, path, hash, _)| (path.as_str(), hash.as_str()))
 		.collect();
 	if let Some(previous) = previous
 		&& previous.salt == salt
@@ -356,62 +397,54 @@ pub(crate) fn build_incremental_manifest(
 	{
 		// No source changed: reuse the previous graph verbatim.
 		manifest.files.clone_from(&previous.files);
-		return manifest;
+		return (manifest, collected_stamps);
 	}
-	let source_set: FxHashSet<String> = items.iter().map(|(_, path, _)| path.clone()).collect();
+	let source_set: FxHashSet<String> = items.iter().map(|(_, path, _, _)| path.clone()).collect();
 	let global_declarations = global_declaration_paths(&items);
-	let ambient_module_paths = collect_ambient_module_paths(program, &input_files, &source_set);
+	let has_string_augmentations = program.source_files().iter().any(|file| {
+		file.module_augmentations()
+			.iter()
+			.any(|&module_name| ast::is_string_literal(module_name))
+	});
+	let ambient_module_paths =
+		collect_ambient_module_paths(program, &input_files, &source_set, has_string_augmentations);
 
 	let mut all_refs: Vec<Vec<String>> = vec![Vec::new(); items.len()];
 	let mut checker_indices = Vec::new();
-	for (index, (file, path, _)) in items.iter().enumerate() {
+	for (index, (file, path, _, _)) in items.iter().enumerate() {
 		if tspath::has_json_file_extension(file.file_name()) {
 			continue;
 		}
-		if file.imports().is_empty()
-			&& !file
-				.module_augmentations()
+		let needs_checker = has_string_augmentations
+			&& (!file.imports().is_empty()
+				|| file
+					.module_augmentations()
+					.iter()
+					.any(|&module_name| ast::is_string_literal(module_name)))
+			|| file
+				.imports()
 				.iter()
-				.any(|&module_name| ast::is_string_literal(module_name))
-		{
+				.any(|&import| !ast::is_string_literal_like(import));
+		if needs_checker {
+			checker_indices.push(index);
+		} else {
 			all_refs[index] =
 				referenced_project_files_without_checker(program, *file, path, &source_set, &ambient_module_paths);
-		} else {
-			checker_indices.push(index);
 		}
 	}
 
 	if !checker_indices.is_empty() {
-		let context = Context::default();
-		let mut groups_by_checker: FxHashMap<u32, usize> = FxHashMap::default();
-		let mut groups: Vec<Vec<usize>> = Vec::new();
-		for index in checker_indices {
-			let key = program.get_type_checker_for_file_exclusive(&context, items[index].0).id;
-			let group_index = *groups_by_checker.entry(key).or_insert_with(|| {
-				groups.push(Vec::new());
-				groups.len() - 1
-			});
-			groups[group_index].push(index);
-		}
-		let single_threaded = program.single_threaded() || groups.len() <= 1;
-		let group_results = crate::project::run_work_group(single_threaded, groups.len(), |group_index| {
-			groups[group_index]
-				.iter()
-				.map(|&index| {
-					let (file, path, _) = &items[index];
-					let refs = referenced_project_files(program, *file, path, &source_set, &ambient_module_paths);
-					(index, refs)
-				})
-				.collect::<Vec<_>>()
-		});
-		for group_result in group_results {
-			for (index, refs) in group_result {
-				all_refs[index] = refs;
-			}
-		}
+		resolve_checker_refs(
+			program,
+			&items,
+			checker_indices,
+			&source_set,
+			&ambient_module_paths,
+			&mut all_refs,
+		);
 	}
 
-	for ((file, path, hash), mut refs) in items.into_iter().zip(all_refs) {
+	for ((file, path, hash, _), mut refs) in items.into_iter().zip(all_refs) {
 		if !tspath::has_json_file_extension(file.file_name()) && !file.is_declaration_file() {
 			refs.extend(global_declarations.iter().cloned());
 			refs.sort();
@@ -419,23 +452,60 @@ pub(crate) fn build_incremental_manifest(
 		}
 		manifest.files.insert(path, IncrementalFileState { hash, refs });
 	}
-	manifest
+	(manifest, collected_stamps)
+}
+
+fn resolve_checker_refs(
+	program: &'static Program,
+	items: &[HashedInputItem],
+	checker_indices: Vec<usize>,
+	source_set: &FxHashSet<String>,
+	ambient_module_paths: &[String],
+	all_refs: &mut [Vec<String>],
+) {
+	let context = Context::default();
+	let mut groups_by_checker: FxHashMap<u32, usize> = FxHashMap::default();
+	let mut groups: Vec<Vec<usize>> = Vec::new();
+	for index in checker_indices {
+		let key = program.get_type_checker_for_file_exclusive(&context, items[index].0).id;
+		let group_index = *groups_by_checker.entry(key).or_insert_with(|| {
+			groups.push(Vec::new());
+			groups.len() - 1
+		});
+		groups[group_index].push(index);
+	}
+	let single_threaded = program.single_threaded() || groups.len() <= 1;
+	let group_results = crate::project::run_work_group(single_threaded, groups.len(), |group_index| {
+		groups[group_index]
+			.iter()
+			.map(|&index| {
+				let (file, path, _, _) = &items[index];
+				let refs = referenced_project_files(program, *file, path, source_set, ambient_module_paths);
+				(index, refs)
+			})
+			.collect::<Vec<_>>()
+	});
+	for group_result in group_results {
+		for (index, refs) in group_result {
+			all_refs[index] = refs;
+		}
+	}
 }
 
 /// `globalDeclarationPaths`: declaration files that declare globals (scripts, or a global
 /// augmentation).
-fn global_declaration_paths(items: &[(P<SourceFile>, String, String)]) -> Vec<String> {
+fn global_declaration_paths(items: &[HashedInputItem]) -> Vec<String> {
 	items
 		.iter()
-		.filter(|(file, _, _)| file.is_declaration_file())
-		.filter(|(file, _, _)| {
+		.filter(|(file, _, _, _)| file.is_declaration_file())
+		.filter(|(file, _, _, _)| {
 			!ast::is_external_module(*file)
 				|| file
 					.module_augmentations()
 					.iter()
 					.any(|&augmentation| !ast::is_string_literal(augmentation))
 		})
-		.map(|(_, path, _)| path.clone())
+		.map(|(_, path, _, _)| path.clone())
 		.collect()
 }
 
@@ -516,7 +586,27 @@ fn collect_ambient_module_paths(
 	program: &'static Program,
 	input_files: &[P<SourceFile>],
 	source_set: &FxHashSet<String>,
+	has_string_augmentations: bool,
 ) -> Vec<String> {
+	let mut has_any_ambient = false;
+	let mut paths = Vec::new();
+	for &file in program.source_files() {
+		if !file.ambient_module_names().is_empty() || !file.pattern_ambient_modules().is_empty() {
+			has_any_ambient = true;
+			let path = normalize_source_file_path(file.file_name());
+			if source_set.contains(&path) {
+				paths.push(path);
+			}
+		}
+	}
+	if !has_any_ambient {
+		return Vec::new();
+	}
+	if !has_string_augmentations {
+		paths.sort_unstable();
+		paths.dedup();
+		return paths;
+	}
 	input_files
 		.iter()
 		.copied()
@@ -525,20 +615,20 @@ fn collect_ambient_module_paths(
 			let context = Context::default();
 			let mut handle = program.get_type_checker_for_file_exclusive(&context, first_file);
 			let mut checker = TypeChecker::new(&mut handle);
-			let mut paths = Vec::new();
+			let mut checker_paths = Vec::new();
 			for ambient_module in checker.get_ambient_modules() {
 				for &declaration in ambient_module.declarations() {
 					if let Some(source_file) = ast::get_source_file_of_node(declaration) {
 						let path = normalize_source_file_path(source_file.file_name());
 						if source_set.contains(&path) {
-							paths.push(path);
+							checker_paths.push(path);
 						}
 					}
 				}
 			}
-			paths.sort_unstable();
-			paths.dedup();
-			paths
+			checker_paths.sort_unstable();
+			checker_paths.dedup();
+			checker_paths
 		})
 }
 
@@ -594,6 +684,20 @@ fn referenced_project_files_without_checker(
 	ambient_module_paths: &[String],
 ) -> Vec<String> {
 	let mut referenced: BTreeSet<String> = BTreeSet::new();
+	if !file.imports().is_empty() {
+		let source_file_directory = gopath::dir(&gopath::from_slash(file.file_name()));
+		for &import in file.imports() {
+			if let Some(resolved) = program.get_resolved_module_from_module_specifier(file, import)
+				&& !resolved.resolved_file_name.is_empty()
+			{
+				let target = resolve_referenced_file(program, resolved.resolved_file_name, &source_file_directory);
+				let path = normalize_source_file_path(&target);
+				if path != own && source_set.contains(&path) {
+					referenced.insert(path);
+				}
+			}
+		}
+	}
 	add_non_checker_refs(program, file, own, source_set, ambient_module_paths, &mut referenced);
 	referenced.into_iter().collect()
 }

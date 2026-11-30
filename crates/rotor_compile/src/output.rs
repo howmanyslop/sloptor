@@ -28,9 +28,9 @@ use crate::declpaths::{DeclarationPathRewriter, TextEdit, apply_text_edits, non_
 use crate::flamework_pipeline::{FlameworkPipeline, prepare_flamework_pipeline, run_compile_pipeline_with_options};
 use crate::incremental_flamework::flamework_incremental_inputs;
 use crate::incremental_manifest::{
-	IncrementalManifest, build_incremental_manifest, encode_incremental_manifest, normalize_source_file_path,
-	prune_missing_outputs, read_incremental_manifest, same_incremental_manifest, select_incremental_source_files,
-	write_incremental_manifest, write_incremental_manifest_data,
+	IncrementalManifest, build_incremental_manifest_with_stamps, encode_incremental_manifest,
+	normalize_source_file_path, prune_missing_outputs, read_incremental_manifest, same_incremental_manifest,
+	select_incremental_source_files, write_incremental_manifest, write_incremental_manifest_data,
 };
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
 use crate::incremental_signature::{narrow_selection_by_declaration_signature, recovered_input_paths};
@@ -211,8 +211,19 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 		}
 	};
 	let incremental = program.options().is_incremental() && !path_translator.build_info_output_path.is_empty();
-	let mut current_manifest = if incremental {
-		let mut current = build_incremental_manifest(program, &source_files, &salt, previous_manifest.as_ref());
+	// On a cold build (`previous_manifest.is_none()`), every source is selected and nothing reads
+	// `current_manifest.files` until persistence; defer building it until after diagnostics pass
+	// (and overlap it with writing compiled outputs).
+	let defer_cold_manifest = incremental && previous_manifest.is_none() && !opts.emit_declaration_only;
+	let (mut current_manifest, input_stamps) = if incremental && !defer_cold_manifest {
+		let (mut current, stamps) = build_incremental_manifest_with_stamps(
+			program,
+			&source_files,
+			&salt,
+			previous_manifest.as_ref(),
+			Some(&dir),
+			!opts.overlays.is_empty(),
+		);
 		if let Some(previous) = &previous_manifest
 			&& previous.salt == current.salt
 		{
@@ -220,9 +231,9 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				.outputs
 				.extend(previous.outputs.iter().map(|(path, hash)| (path.clone(), hash.clone())));
 		}
-		current
+		(current, stamps)
 	} else {
-		IncrementalManifest::empty(salt)
+		(IncrementalManifest::empty(salt), Vec::new())
 	};
 	let previous_outputs: BTreeMap<String, String> = match &previous_manifest {
 		Some(previous) if previous.salt == current_manifest.salt => previous.outputs.clone(),
@@ -351,6 +362,8 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			&previous_presence,
 			&manifest_path,
 			incremental,
+			defer_cold_manifest,
+			input_stamps,
 			rojo_cache.clone(),
 			&copy_files_gate,
 			&include_outputs,
@@ -392,6 +405,8 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				&previous_presence,
 				&manifest_path,
 				incremental,
+				defer_cold_manifest,
+				input_stamps,
 				rojo_cache.clone(),
 				&copy_files_gate,
 				&include_outputs,
@@ -428,6 +443,8 @@ fn build_after_copy(
 	previous_presence: &crate::outputwriter_manifest::OutputPresenceIndex,
 	manifest_path: &str,
 	incremental: bool,
+	defer_cold_manifest: bool,
+	mut input_stamps: Vec<(String, crate::output_stamps::FileStamp, [u8; 32])>,
 	rojo_cache: Option<Arc<RojoResolverCache>>,
 	copy_files_gate: &crate::copyfilesgate::CopyFilesGateOutputs,
 	include_outputs: &[String],
@@ -547,40 +564,75 @@ fn build_after_copy(
 	if let Some(progress) = &opts.progress {
 		progress.set_phase(crate::progress::Phase::Writing);
 	}
-	// Declarations and compiled outputs are disjoint files, so they write together; a compiled
-	// output failure still reports first. Skip spawning a thread when declarations are disabled.
-	let (write_result, declaration_result) = if original_program.options().get_emit_declarations() {
-		let half_workers = (write_workers() / 2).max(1);
+	// Declarations, compiled outputs, and deferred cold manifest construction are independent, so
+	// they overlap cleanly; a compiled output failure still reports first.
+	let emit_declarations_flag = original_program.options().get_emit_declarations();
+	let half_workers = (write_workers() / 2).max(1);
+	let (write_result, declaration_result, deferred_manifest) = if emit_declarations_flag || defer_cold_manifest {
 		rotor_tsrs::threads::scope(|scope| {
-			let declarations_written = scope.spawn(|| {
-				let stop = start_stage(timings, Stage::DeclarationEmitWrites);
-				let files = emit_declarations(
-					original_program,
-					Some(&selected_paths),
-					declarations,
-					opts.write_only_changed,
+			let cold_manifest = defer_cold_manifest.then(|| {
+				scope.spawn(|| {
+					let stop = start_stage(timings, Stage::IncrementalManifest);
+					let built = build_incremental_manifest_with_stamps(
+						original_program,
+						source_files,
+						&current_manifest.salt,
+						None,
+						Some(dir),
+						!opts.overlays.is_empty(),
+					);
+					stop.stop();
+					built
+				})
+			});
+			let (write_result, declaration_result) = if emit_declarations_flag {
+				let declarations_written = scope.spawn(|| {
+					let stop = start_stage(timings, Stage::DeclarationEmitWrites);
+					let files = emit_declarations(
+						original_program,
+						Some(&selected_paths),
+						declarations,
+						opts.write_only_changed,
+						writer,
+						half_workers,
+						timings,
+					);
+					stop.stop();
+					files
+				});
+				let write_result = write_compiled_outputs(
+					dir,
+					path_translator,
+					&selected_files,
+					&outputs,
+					&source_maps,
+					&prepared.source_traces,
 					writer,
 					half_workers,
 					timings,
 				);
-				stop.stop();
-				files
-			});
-			let write_result = write_compiled_outputs(
-				dir,
-				path_translator,
-				&selected_files,
-				&outputs,
-				&source_maps,
-				&prepared.source_traces,
-				writer,
-				half_workers,
-				timings,
-			);
-			let declaration_result = declarations_written
-				.join()
-				.unwrap_or_else(|_| Err(Error::message("compile: declaration writes panicked")));
-			(write_result, declaration_result)
+				let declaration_result = declarations_written
+					.join()
+					.unwrap_or_else(|_| Err(Error::message("compile: declaration writes panicked")));
+				(write_result, declaration_result)
+			} else {
+				(
+					write_compiled_outputs(
+						dir,
+						path_translator,
+						&selected_files,
+						&outputs,
+						&source_maps,
+						&prepared.source_traces,
+						writer,
+						write_workers(),
+						timings,
+					),
+					Ok(Vec::new()),
+				)
+			};
+			let deferred = cold_manifest.and_then(|handle| handle.join().ok());
+			(write_result, declaration_result, deferred)
 		})
 	} else {
 		(
@@ -596,8 +648,13 @@ fn build_after_copy(
 				timings,
 			),
 			Ok(Vec::new()),
+			None,
 		)
 	};
+	if let Some((built_manifest, built_stamps)) = deferred_manifest {
+		current_manifest.files = built_manifest.files;
+		input_stamps = built_stamps;
+	}
 	let mut emitted_files = write_result?;
 	if let Some(timings) = timings {
 		timings.set_emitted_entries(emitted_files.len());
@@ -636,6 +693,9 @@ fn build_after_copy(
 	}
 	writer.set_current_outputs(current_outputs.clone());
 	writer.persist_stamps();
+	if !input_stamps.is_empty() {
+		crate::input_stamps::InputStampCache::save(dir, &input_stamps);
+	}
 	// rotor-rs: a build that wrote outputs refreshes, when it persists (after every project of a
 	// solution wrote), the Rojo cache entries those writes invalidated, so the next build loads
 	// them from disk (`RojoResolverCache::refresh`).

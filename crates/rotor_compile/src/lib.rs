@@ -30,6 +30,7 @@ pub mod incremental_paths;
 pub mod incremental_plugin_salt;
 pub mod incremental_salt;
 pub mod incremental_signature;
+pub mod input_stamps;
 pub mod jecs_native;
 pub mod jecs_rebase;
 pub mod luau_types;
