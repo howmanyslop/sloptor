@@ -140,6 +140,7 @@ fn build_project(project_dir: &str, opts: ProjectOptions) -> Result<BuildResult,
 fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result<BuildResult, BuildFailure> {
 	opts.cached_package_info = None;
 	opts.cached_rojo_config = None;
+	opts.skip_global_diagnostics = false;
 	let mut writer = OutputWriter::new();
 	if let Some(timings) = &opts.timings {
 		timings.set_effective_write_workers(write_workers());
@@ -537,6 +538,9 @@ fn build_after_copy(
 	stop_project_context.stop();
 	let mut pctx = pctx?;
 	pctx.source_traces = prepared.source_traces.clone();
+	opts.skip_global_diagnostics = incremental
+		&& previous_manifest.is_some_and(|prev| prev.salt == current_manifest.salt)
+		&& selected_files.is_empty();
 	let (outputs, source_maps) =
 		match crate::project::compile_project_source_files(dir, program, &pctx, &selected_files, opts) {
 			Ok(compiled) => compiled,
