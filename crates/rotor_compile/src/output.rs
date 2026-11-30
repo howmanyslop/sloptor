@@ -352,10 +352,14 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			&mut noop,
 		)
 	} else {
+		let copy_manifest = copy_files_gate.persist.as_ref().map(|(_, manifest)| manifest);
 		rotor_tsrs::threads::scope_io(|scope| {
 			let copy = scope.spawn(|| {
 				let stop = start_stage(timings, Stage::NonCompiledCopy);
-				let result = copy_non_compiled_files(&path_translator, &root_dirs);
+				let result = copy_manifest.map_or_else(
+					|| copy_non_compiled_files(&path_translator, &root_dirs),
+					|manifest| copy_non_compiled_from_manifest(&path_translator, manifest),
+				);
 				stop.stop();
 				result
 			});
@@ -817,8 +821,34 @@ fn write_compiled_outputs(
 		let mut wrote = vec![false; planned.len()];
 		let mut all_outcomes = Vec::with_capacity(write_paths.len());
 		let mut recorded_paths = Vec::new();
-		if by_dir.len() >= 2 {
-			let groups: Vec<(bool, Vec<usize>)> = by_dir.into_values().collect();
+		if cfg!(windows) {
+			let items: Vec<(usize, bool)> = planned
+				.iter()
+				.enumerate()
+				.map(|(index, (_, abs_out, _, _))| {
+					let parent = gopath::dir(abs_out);
+					let parent_fresh = by_dir.get(&parent).is_some_and(|(fresh, _)| *fresh);
+					(index, parent_fresh)
+				})
+				.collect();
+			let chunks = parallel_fold_with_cutoff(
+				write_concurrency,
+				WRITE_SYNC_CUTOFF,
+				&items,
+				|acc: &mut Vec<(usize, bool, Vec<WriteOutcome>, Vec<String>)>, &(index, parent_fresh)| {
+					acc.push(write_one(index, parent_fresh)?);
+					Ok(())
+				},
+			)?;
+			for chunk in chunks {
+				for (index, main_wrote, outcomes, paths) in chunk {
+					wrote[index] = main_wrote;
+					all_outcomes.extend(outcomes);
+					recorded_paths.extend(paths);
+				}
+			}
+		} else if by_dir.len() >= 2 {
+			let groups = balance_dir_write_groups(by_dir.into_values().collect(), write_concurrency);
 			let chunks = parallel_fold_with_cutoff(
 				write_concurrency,
 				1,
@@ -1067,12 +1097,14 @@ pub(crate) fn emit_declaration_texts_until(
 		.into_iter()
 		.map(|slot| slot.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner))
 		.collect();
-	if files.len() >= 32 && !program.single_threaded() && rayon::current_num_threads() > 1 {
+	if files.len() >= 32 && !program.single_threaded() && rotor_tsrs::threads::worker_pool_threads() > 1 {
 		let rewriter = rewriter.as_ref();
-		per_file
-			.par_iter_mut()
-			.enumerate()
-			.for_each(|(index, emitted)| rewrite_declaration_emit(rewriter, files[index], emitted));
+		rotor_tsrs::threads::install_worker_pool(|| {
+			per_file
+				.par_iter_mut()
+				.enumerate()
+				.for_each(|(index, emitted)| rewrite_declaration_emit(rewriter, files[index], emitted));
+		});
 	} else {
 		for (index, emitted) in per_file.iter_mut().enumerate() {
 			rewrite_declaration_emit(rewriter.as_ref(), files[index], emitted);
@@ -1181,6 +1213,7 @@ pub(crate) fn emit_declarations(
 /// `writeDeclarationFiles`: the write half of the declaration emit. tsrs's write callback data
 /// lives only for the emit, so a skipped write is not flagged on it (Go's `SkippedDtsWrite`,
 /// which nothing reads after the emit).
+#[expect(clippy::too_many_lines, reason = "platform-aware write dispatch")]
 fn write_declaration_files(
 	emitted: &[DeclarationEmitFile],
 	_write_only_changed: bool,
@@ -1220,8 +1253,33 @@ fn write_declaration_files(
 	};
 	let mut wrote = vec![false; emitted.len()];
 	let mut all_outcomes = Vec::with_capacity(emitted.len());
-	if by_dir.len() >= 2 {
-		let groups: Vec<(bool, Vec<usize>)> = by_dir.into_values().collect();
+	if cfg!(windows) {
+		let items: Vec<(usize, bool)> = paths
+			.iter()
+			.enumerate()
+			.map(|(index, path)| {
+				let parent = gopath::dir(path);
+				let parent_fresh = by_dir.get(&parent).is_some_and(|(fresh, _)| *fresh);
+				(index, parent_fresh)
+			})
+			.collect();
+		let chunks = parallel_fold_with_cutoff(
+			write_concurrency,
+			WRITE_SYNC_CUTOFF,
+			&items,
+			|acc: &mut Vec<(usize, bool, WriteOutcome)>, &(index, parent_fresh)| {
+				acc.push(write_one(index, parent_fresh)?);
+				Ok(())
+			},
+		)?;
+		for chunk in chunks {
+			for (index, file_wrote, outcome) in chunk {
+				wrote[index] = file_wrote;
+				all_outcomes.push(outcome);
+			}
+		}
+	} else if by_dir.len() >= 2 {
+		let groups = balance_dir_write_groups(by_dir.into_values().collect(), write_concurrency);
 		let chunks = parallel_fold_with_cutoff(
 			write_concurrency,
 			1,
@@ -1462,6 +1520,54 @@ pub(crate) fn is_output_file_orphaned_with_source_maps(
 		return false;
 	}
 	path_translator.build_info_output_path != out_path
+}
+
+/// Balances directory-grouped write batches across `workers` on Unix/macOS using LPT ordering and
+/// splitting oversized directories when the group count doesn't divide evenly across workers,
+/// avoiding 2x straggler tails while keeping same-directory writes mostly together for APFS.
+fn balance_dir_write_groups(mut groups: Vec<(bool, Vec<usize>)>, workers: usize) -> Vec<(bool, Vec<usize>)> {
+	if workers <= 1 || groups.len() <= 1 {
+		return groups;
+	}
+	let total: usize = groups.iter().map(|(_, items)| items.len()).sum();
+	let max_chunk = (total / (workers * 2)).clamp(16, 32);
+	let needs_split = groups.len() < workers * 2 || !groups.len().is_multiple_of(workers);
+	if needs_split && groups.iter().any(|(_, items)| items.len() > max_chunk) {
+		let mut balanced = Vec::with_capacity(groups.len() * 2);
+		for (fresh, items) in groups {
+			if items.len() > max_chunk {
+				for chunk in items.chunks(max_chunk) {
+					balanced.push((fresh, chunk.to_vec()));
+				}
+			} else {
+				balanced.push((fresh, items));
+			}
+		}
+		groups = balanced;
+	}
+	groups.sort_by_key(|group| std::cmp::Reverse(group.1.len()));
+	groups
+}
+
+/// Copies non-compiled files and ensures output directories exist using the manifest already
+/// walked by `load_copy_files_gate_pre_build`, avoiding a duplicate directory walk of `root_dirs`.
+fn copy_non_compiled_from_manifest(
+	path_translator: &PathTranslator,
+	manifest: &crate::copyfilesgate::CopyFilesManifest,
+) -> Result<(), Error> {
+	for dir in &manifest.dirs {
+		if !path_contains(&dir.path, &path_translator.out_dir) {
+			let out_dir = path_translator.get_output_path(&dir.path);
+			fsutil::mkdir_all(&out_dir, 0o755).map_err(|error| io_message(&error))?;
+		}
+	}
+	for entry in &manifest.files {
+		let data =
+			fs::read(&entry.src).map_err(|error| Error::message(gostr::path_error("open", &entry.src, &error)))?;
+		fsutil::mkdir_all(gopath::dir(&entry.dest), 0o755).map_err(|error| io_message(&error))?;
+		fsutil::write_file_if_changed(&entry.dest, &data, 0o644).map_err(|error| io_message(&error))?;
+	}
+	Ok(())
 }
 
 /// `copyNonCompiledFiles`: copies the root dirs' non-compiled files into `outDir`.

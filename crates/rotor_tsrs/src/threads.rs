@@ -288,6 +288,18 @@ impl<'scope> Scope<'scope, '_> {
 	}
 }
 
+/// Runs `f` on `tsrs_compiler::worker_pool()` so workspace crates share one Rayon pool instead of
+/// initializing Rayon's separate global thread pool.
+pub fn install_worker_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+	tsrs_compiler::worker_pool().install(f)
+}
+
+/// The thread count of `tsrs_compiler::worker_pool()`.
+#[must_use]
+pub fn worker_pool_threads() -> usize {
+	tsrs_compiler::worker_pool().current_num_threads()
+}
+
 /// [`std::thread::scope`] on pooled checker-stack threads.
 ///
 /// # Panics

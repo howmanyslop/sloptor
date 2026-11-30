@@ -314,6 +314,24 @@ fn resolved_non_compiled_inputs(program: &Program) -> Vec<P<SourceFile>> {
 		.collect()
 }
 
+fn hash_input_files(input_files: &[P<SourceFile>]) -> Vec<(P<SourceFile>, String, String)> {
+	let hash_one = |&file: &P<SourceFile>| {
+		(
+			file,
+			normalize_source_file_path(file.file_name()),
+			hex_sha256(file.text().as_bytes()),
+		)
+	};
+	let total_bytes: usize = input_files.iter().map(|file| file.text().len()).sum();
+	let use_parallel =
+		(input_files.len() >= 64 || total_bytes >= (1 << 20)) && rotor_tsrs::threads::worker_pool_threads() > 1;
+	if use_parallel {
+		rotor_tsrs::threads::install_worker_pool(|| input_files.par_iter().map(hash_one).collect())
+	} else {
+		input_files.iter().map(hash_one).collect()
+	}
+}
+
 /// `buildIncrementalManifest`
 pub(crate) fn build_incremental_manifest(
 	program: &'static Program,
@@ -324,29 +342,7 @@ pub(crate) fn build_incremental_manifest(
 	let mut input_files = source_files.to_vec();
 	input_files.extend(resolved_non_compiled_inputs(program));
 	let mut manifest = IncrementalManifest::empty(salt.to_owned());
-	let items: Vec<(P<SourceFile>, String, String)> = if input_files.len() >= 16 && rayon::current_num_threads() > 1 {
-		input_files
-			.par_iter()
-			.map(|&file| {
-				(
-					file,
-					normalize_source_file_path(file.file_name()),
-					hex_sha256(file.text().as_bytes()),
-				)
-			})
-			.collect()
-	} else {
-		input_files
-			.iter()
-			.map(|&file| {
-				(
-					file,
-					normalize_source_file_path(file.file_name()),
-					hex_sha256(file.text().as_bytes()),
-				)
-			})
-			.collect()
-	};
+	let items = hash_input_files(&input_files);
 	let current_hashes: FxHashMap<&str, &str> = items
 		.iter()
 		.map(|(_, path, hash)| (path.as_str(), hash.as_str()))

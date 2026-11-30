@@ -6,10 +6,10 @@
 //! partition and path order is the output, so the reads are fetched ahead of
 //! it in parallel.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use rotor_support::gopath;
 
@@ -77,47 +77,114 @@ pub struct DirectoryListings {
 #[must_use]
 pub fn prefetch_directory_listings(root: &str) -> DirectoryListings {
 	let listings = DirectoryListings::default();
-	let visited = Mutex::new(HashSet::new());
-	rayon::scope(|scope| visit(scope, &listings, &visited, realpath_or(root)));
+	let first = realpath_or(root);
+	let mut visited = HashSet::new();
+	visited.insert(first.clone());
+	let mut initial = VecDeque::new();
+	visit_one(&first, &listings, &mut visited, &mut initial);
+	if initial.is_empty() {
+		return listings;
+	}
+	if initial.len() == 1 {
+		while let Some(next) = initial.pop_front() {
+			visit_one(&next, &listings, &mut visited, &mut initial);
+		}
+		return listings;
+	}
+	let worker_count = std::thread::available_parallelism()
+		.map_or(1, std::num::NonZero::get)
+		.min(4)
+		.min(initial.len());
+	let state = Mutex::new(WalkState {
+		queue: initial,
+		visited,
+		active: 0,
+	});
+	let wake = Condvar::new();
+	std::thread::scope(|scope| {
+		for _ in 1..worker_count {
+			scope.spawn(|| walk_worker(&listings, &state, &wake));
+		}
+		walk_worker(&listings, &state, &wake);
+	});
 	listings
 }
 
-fn visit<'scope>(
-	scope: &rayon::Scope<'scope>,
-	listings: &'scope DirectoryListings,
-	visited: &'scope Mutex<HashSet<String>>,
-	physical: String,
-) {
-	if !locked(visited).insert(physical.clone()) {
-		return;
-	}
-	scope.spawn(move |scope| {
-		let entries = read_dir(&physical).ok().map(Arc::<[Entry]>::from);
-		locked(&listings.entries).insert(physical.clone(), entries.clone());
-		let Some(entries) = entries else {
-			return;
+struct WalkState {
+	queue: VecDeque<String>,
+	visited: HashSet<String>,
+	active: usize,
+}
+
+fn walk_worker(listings: &DirectoryListings, state: &Mutex<WalkState>, wake: &Condvar) {
+	loop {
+		let physical = {
+			let mut guard = locked(state);
+			loop {
+				if let Some(next) = guard.queue.pop_front() {
+					guard.active += 1;
+					break next;
+				}
+				if guard.active == 0 {
+					return;
+				}
+				guard = wake.wait(guard).unwrap_or_else(PoisonError::into_inner);
+			}
 		};
-		if entries.iter().any(|entry| entry.name == ROJO_DEFAULT_NAME) {
-			return;
-		}
-		let mut links = Vec::new();
-		for entry in entries.iter() {
-			match entry.kind {
-				EntryKind::Dir => visit(scope, listings, visited, gopath::join(&[&physical, &entry.name])),
-				EntryKind::File => {}
-				EntryKind::Other => links.push(entry),
+		let discovered = scan_dir(&physical, listings);
+		let mut guard = locked(state);
+		guard.active -= 1;
+		for next in discovered {
+			if guard.visited.insert(next.clone()) {
+				guard.queue.push_back(next);
 			}
 		}
-		for entry in links {
-			let child = gopath::join(&[&physical, &entry.name]);
-			if !fs::metadata(&child).is_ok_and(|info| info.is_dir()) {
-				continue;
-			}
-			let real = realpath_or(&child);
-			locked(&listings.realpaths).insert(child, real.clone());
-			visit(scope, listings, visited, real);
+		drop(guard);
+		wake.notify_all();
+	}
+}
+
+fn visit_one(
+	physical: &str,
+	listings: &DirectoryListings,
+	visited: &mut HashSet<String>,
+	queue: &mut VecDeque<String>,
+) {
+	for next in scan_dir(physical, listings) {
+		if visited.insert(next.clone()) {
+			queue.push_back(next);
 		}
-	});
+	}
+}
+
+fn scan_dir(physical: &str, listings: &DirectoryListings) -> Vec<String> {
+	let entries = read_dir(physical).ok().map(Arc::<[Entry]>::from);
+	locked(&listings.entries).insert(physical.to_owned(), entries.clone());
+	let Some(entries) = entries else {
+		return Vec::new();
+	};
+	if entries.iter().any(|entry| entry.name == ROJO_DEFAULT_NAME) {
+		return Vec::new();
+	}
+	let mut next = Vec::new();
+	let mut links = Vec::new();
+	for entry in entries.iter() {
+		match entry.kind {
+			EntryKind::Dir => next.push(gopath::join(&[physical, &entry.name])),
+			EntryKind::File => {}
+			EntryKind::Other => links.push(entry),
+		}
+	}
+	for entry in links {
+		let child = gopath::join(&[physical, &entry.name]);
+		if !fs::metadata(&child).is_ok_and(|info| info.is_dir()) {
+			continue;
+		}
+		let real = realpath_or(&child);
+		locked(&listings.realpaths).insert(child, real.clone());
+		next.push(real);
+	}
+	next
 }
 
 impl DirectoryListings {
