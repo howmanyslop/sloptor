@@ -629,3 +629,26 @@ fn write_checker_project(compiler_options: &str) -> Temp {
 	}
 	temp
 }
+
+#[test]
+fn lazy_checker_pool_initializes_one_checker_for_single_file_project() {
+	let temp = write_project("@scope/lazy-checker-fixture", "");
+	// Add several declaration files so `program.files.len() >= 4` (allowing a 4-slot pool) while
+	// only 1 `.ts` source file is actually compiled.
+	for idx in 0..4 {
+		temp.write(
+			&format!("src/extra_{idx}.d.ts"),
+			format!("declare const EXTRA_{idx}: number;\n"),
+		);
+	}
+	let opts = options(|opts| {
+		opts.checkers = Some(4);
+	});
+	large_stack(|| {
+		let (dir, program) = new_project_program_with_options(&temp.dir(), "", &opts).expect("program");
+		assert_eq!(program.initialized_checker_count(), 0);
+		let outputs = crate::project::compile_project_program(&dir, program, &opts).expect("compile");
+		assert!(outputs.contains_key("out/main.luau"));
+		assert_eq!(program.initialized_checker_count(), 1);
+	});
+}

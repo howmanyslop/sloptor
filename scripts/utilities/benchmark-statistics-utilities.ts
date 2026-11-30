@@ -21,7 +21,7 @@ export const isHyperfineOutput = type({
 
 export type HyperfineOutput = typeof isHyperfineOutput.infer;
 
-export const SCENARIOS = ["cold", "incremental"] as const;
+export const SCENARIOS = ["cold", "edit", "incremental"] as const;
 
 export type Scenario = (typeof SCENARIOS)[number];
 

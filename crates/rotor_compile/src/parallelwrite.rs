@@ -8,8 +8,9 @@ use crate::compile::Error;
 
 /// `writeConcurrencyCap`
 pub(crate) const WRITE_CONCURRENCY_CAP: usize = 256;
-/// `writeConcurrencyDefault`
-pub(crate) const WRITE_CONCURRENCY_DEFAULT: usize = 8;
+/// `writeConcurrencyDefault`: 4 on Unix/macOS avoids APFS metadata lock contention; 8 on Windows
+/// hides higher per-file `CreateFileW`/Defender latency.
+pub(crate) const WRITE_CONCURRENCY_DEFAULT: usize = if cfg!(windows) { 8 } else { 4 };
 /// `writeSyncCutoff`: fewer jobs than this run sequentially.
 pub(crate) const WRITE_SYNC_CUTOFF: usize = 16;
 

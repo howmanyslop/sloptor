@@ -4,7 +4,7 @@ import { BENCHMARK_RESULTS, getFailedProjects, getReport } from "$data/benchmark
 const { checkers, hyperfine, machine, warmup } = BENCHMARK_RESULTS;
 const { runs } = getReport("cold");
 const hardware = `${machine.cpu}, ${machine.cores} cores, ${machine.memoryGiB} GB, timed with ${hyperfine}.`;
-const procedure = `Each command ran ${runs} times after ${warmup} warm-ups, and the tables show medians. A cold build deletes out/, include/, and .rotor before every run. A no-op rebuild leaves every file alone between runs.`;
+const procedure = `Each command ran ${runs} times after ${warmup} warm-ups, and the tables show medians. A cold build deletes out/, include/, and .rotor before every run. A one-file edit changes a single leaf source file before every run. A no-op rebuild leaves every file alone between runs.`;
 const flags = `sloptor and rbxtsgo get --checkers ${checkers}, rbxtsc-rs gets -j ${checkers}, and rbxtsc has no such flag.`;
 const failed = getFailedProjects("cold", "rbxtsc-rs");
 const failure =

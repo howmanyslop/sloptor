@@ -44,7 +44,7 @@ mod labels;
 mod macro_inputs;
 mod macro_test;
 mod modes;
-mod output;
+pub mod output;
 mod output_guard;
 mod outputwriter;
 mod overlayfs;

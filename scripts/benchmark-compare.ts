@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
 import process from "node:process";
@@ -99,20 +99,96 @@ async function readHyperfineOutputAsync(path: string): Promise<HyperfineOutput> 
 }
 
 /**
+ * Preferred leaf entrypoint paths checked in order for the one-file-edit
+ * scenario.
+ */
+const LEAF_EDIT_CANDIDATES = [
+	nodePath.join("src", "main.ts"),
+	nodePath.join("src", "client", "main.ts"),
+	nodePath.join("src", "client", "main.client.ts"),
+];
+
+async function checkFileExistsAsync(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function resolveEditTargetAsync(directory: string): Promise<string> {
+	for (const relative of LEAF_EDIT_CANDIDATES) {
+		const candidate = nodePath.join(directory, relative);
+		// oxlint-disable-next-line no-await-in-loop -- checking 3 preferred paths in priority order
+		if (await checkFileExistsAsync(candidate)) return candidate;
+	}
+
+	const source = nodePath.join(directory, "src");
+	const entries = await readdir(source, { recursive: true });
+	const [first] = entries
+		.filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".d.ts"))
+		.toSorted((left, right) => left.localeCompare(right));
+
+	if (first === undefined) {
+		throw new Error(`No TypeScript source file found under ${source}`);
+	}
+
+	return nodePath.join(source, first);
+}
+
+interface EditFixtureState {
+	readonly originalContent: string;
+	readonly prepareCommand: string;
+	readonly targetFile: string;
+	readonly tempDirectory: string;
+}
+
+async function setupEditFixtureAsync(directory: string): Promise<EditFixtureState> {
+	const targetFile = await resolveEditTargetAsync(directory);
+	const originalContent = await readFile(targetFile, "utf8");
+	const temporaryDirectory = await mkdtemp(nodePath.join(os.tmpdir(), "sloptor-bench-edit-"));
+	const baseFile = nodePath.join(temporaryDirectory, "base.ts");
+	const tickFile = nodePath.join(temporaryDirectory, "tick");
+
+	await writeFile(baseFile, originalContent, "utf8");
+	await writeFile(tickFile, "0", "utf8");
+
+	const quotedBase = quoteForHyperfine(baseFile);
+	const quotedTick = quoteForHyperfine(tickFile);
+	const quotedTarget = quoteForHyperfine(targetFile);
+
+	const prepareCommand =
+		process.platform === "win32"
+			? `bun -e ${quoteForHyperfine(
+					`const fs=require("node:fs");const t=Number(fs.readFileSync(${JSON.stringify(tickFile)},"utf8"))+1;fs.writeFileSync(${JSON.stringify(tickFile)},String(t));fs.writeFileSync(${JSON.stringify(targetFile)},fs.readFileSync(${JSON.stringify(baseFile)},"utf8")+"\\nconst __benchmarkEditTick = "+t+";\\n");`,
+				)}`
+			: `t=$(( $(cat ${quotedTick}) + 1 )); printf '%s' "$t" > ${quotedTick}; { cat ${quotedBase}; printf '\\nconst __benchmarkEditTick = %s;\\n' "$t"; } > ${quotedTarget}`;
+
+	return { originalContent, prepareCommand, targetFile, tempDirectory: temporaryDirectory };
+}
+
+/**
  * A cold build starts from nothing, so each run wipes the build outputs first.
+ * A one-file-edit rebuild mutates a single leaf source file before every run.
  * A no-op rebuild leaves the previous run's outputs where they are.
  *
  * @param scenario - The scenario being measured.
  * @param directory - The fixture's directory.
+ * @param editPrepare - The prepare command for the `edit` scenario, when active.
  * @returns The hyperfine flags that prepare each run.
  */
-function getPrepareParameters(scenario: Scenario, directory: string): ReadonlyArray<string> {
-	if (scenario !== "cold") {
-		return [];
+function getPrepareParameters(scenario: Scenario, directory: string, editPrepare?: string): ReadonlyArray<string> {
+	if (scenario === "cold") {
+		const paths = BUILD_OUTPUTS.map((name) => quoteForHyperfine(nodePath.join(directory, name)));
+		return ["--prepare", `rm -rf ${paths.join(" ")}`];
 	}
 
-	const paths = BUILD_OUTPUTS.map((name) => quoteForHyperfine(nodePath.join(directory, name)));
-	return ["--prepare", `rm -rf ${paths.join(" ")}`];
+	if (scenario === "edit" && editPrepare !== undefined) {
+		return ["--prepare", editPrepare];
+	}
+
+	return [];
 }
 
 async function measureAsync(
@@ -123,6 +199,8 @@ async function measureAsync(
 	const directory = nodePath.join(compareDirectory, project);
 	const output = nodePath.join(out, `${scenario}-${project}.json`);
 	if (reuse) return readHyperfineOutputAsync(output);
+
+	const editFixture = scenario === "edit" ? await setupEditFixtureAsync(directory) : undefined;
 
 	const parameters = [
 		"-N",
@@ -136,13 +214,22 @@ async function measureAsync(
 		"--ignore-failure=1",
 		"--export-json",
 		output,
-		...getPrepareParameters(scenario, directory),
+		...getPrepareParameters(scenario, directory, editFixture?.prepareCommand),
 		...tools.flatMap((tool) => ["-n", tool.name, tool.getCommand(directory, checkers)]),
 	];
 
 	await cleanAsync(project);
-	await runAsync("hyperfine", parameters);
-	await cleanAsync(project);
+
+	try {
+		await runAsync("hyperfine", parameters);
+	} finally {
+		if (editFixture !== undefined) {
+			await writeFile(editFixture.targetFile, editFixture.originalContent, "utf8");
+			await rm(editFixture.tempDirectory, { force: true, recursive: true });
+		}
+
+		await cleanAsync(project);
+	}
 
 	return readHyperfineOutputAsync(output);
 }
@@ -198,7 +285,7 @@ command
 	)
 	.option(
 		"--scenarios <scenarios:scenario[]>",
-		"Cold builds wipe all outputs first; incremental rebuilds change nothing.",
+		"Cold builds wipe outputs first; edit mutates one leaf file per run; incremental changes nothing.",
 		{
 			default: [...SCENARIOS],
 		},

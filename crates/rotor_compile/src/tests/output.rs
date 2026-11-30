@@ -20,6 +20,14 @@ pub fn try_build(dir: &str, opts: &ProjectOptions) -> Result<BuildResult, BuildF
 	large_stack(|| build_project_with_options(dir, opts))
 }
 
+/// Builds after waiting out the racily-clean margin (10 ms on Linux, 20 ms on Windows), so the
+/// fast-noop snapshot the build writes is not stamped inside the same window as the inputs the
+/// test just wrote or touched, and can be hit straight away.
+pub fn try_build_settled(dir: &str, opts: &ProjectOptions) -> Result<BuildResult, BuildFailure> {
+	std::thread::sleep(Duration::from_millis(50));
+	try_build(dir, opts)
+}
+
 pub fn build(dir: &str, opts: &ProjectOptions) -> BuildResult {
 	match try_build(dir, opts) {
 		Ok(result) => result,

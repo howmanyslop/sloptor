@@ -12,12 +12,13 @@ export const RIVAL_NAMES = ["rbxtsgo", "rbxtsc-rs", "rbxtsc"] as const;
 
 export type RivalName = (typeof RIVAL_NAMES)[number];
 
-export const SCENARIO_NAMES = ["cold", "incremental"] as const;
+export const SCENARIO_NAMES = ["cold", "edit", "incremental"] as const;
 
 export type ScenarioName = (typeof SCENARIO_NAMES)[number];
 
 export const SCENARIO_LABELS: Readonly<Record<ScenarioName, string>> = {
 	cold: "Cold build",
+	edit: "One-file edit",
 	incremental: "No-op rebuild",
 };
 

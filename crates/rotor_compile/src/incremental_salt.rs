@@ -19,9 +19,9 @@ use crate::incremental_flamework::{
 };
 use crate::incremental_paths::{incremental_path_encoder, relative_incremental_path};
 use crate::incremental_plugin_salt::transformer_plugin_fingerprints;
-use crate::luau_types::effective_luau_types;
+use crate::luau_types::effective_luau_types_cached;
 use crate::macro_inputs::macro_input_values;
-use crate::native_types::effective_native_types;
+use crate::native_types::effective_native_types_cached;
 use crate::package_layout::hex_sha256;
 use crate::project::{
 	ProjectOptions, create_project_reference_path_map, resolve_include_path, resolve_rojo_config_path_cached,
@@ -104,15 +104,10 @@ pub(crate) fn incremental_salt_with_flamework(
 		.bool("declaration", options.declaration.is_true())
 		.bool("emitDeclarationOnly", opts.emit_declaration_only)
 		.bool("optimizedArrayAppends", opts.optimized_array_appends);
-	if effective_native_types(dir, &options.config_file_path, opts.native_types) {
+	if effective_native_types_cached(dir, &options.config_file_path, opts) {
 		payload = payload.bool("nativeTypes", true);
 	}
-	if effective_luau_types(
-		dir,
-		&options.config_file_path,
-		opts.solution_argv.as_ref(),
-		opts.luau_types,
-	) {
+	if effective_luau_types_cached(dir, &options.config_file_path, opts) {
 		payload = payload.bool("luauTypes", true);
 	}
 	payload = payload

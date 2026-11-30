@@ -43,6 +43,16 @@ pub fn worker_threads(cpus: usize, share: usize) -> usize {
 	(cpus / share.max(1)).max(2)
 }
 
+/// Platform-capped default parse/load worker threads when neither `RAYON_NUM_THREADS` nor
+/// `GOMAXPROCS` was set explicitly. On macOS, high thread counts contend on the VM map lock and
+/// spill onto efficiency cores; on Windows/Linux, capping avoids reserving excessive 256 MiB
+/// worker stacks on many-core machines.
+#[must_use]
+fn default_parse_threads(cpus: usize, share: usize) -> usize {
+	let cap = if cfg!(target_os = "macos") { 4 } else { 8 };
+	worker_threads(cpus, share).min(cap)
+}
+
 /// `cgroupMemoryLimitPaths`: the cgroup v1 and v2 limit files `/proc/self/cgroup` names.
 #[cfg(any(target_os = "linux", test))]
 #[must_use]
@@ -180,18 +190,34 @@ impl Lease {
 	///
 	/// The directory or a slot file cannot be opened.
 	pub fn acquire(dir: &Path, slots: usize, on_wait: &mut dyn FnMut()) -> std::io::Result<Self> {
-		std::fs::create_dir_all(dir)?;
 		let started = Instant::now();
 		let mut noticed = false;
+		let mut created_dir = false;
 		loop {
 			for index in 0..slots {
-				if let Some(file) = try_lock(&slot_path(dir, index))? {
-					return Ok(Self {
-						dir: dir.to_path_buf(),
-						slots,
-						index,
-						_file: file,
-					});
+				match try_lock(&slot_path(dir, index)) {
+					Ok(Some(file)) => {
+						return Ok(Self {
+							dir: dir.to_path_buf(),
+							slots,
+							index,
+							_file: file,
+						});
+					}
+					Ok(None) => {}
+					Err(error) if !created_dir && error.kind() == std::io::ErrorKind::NotFound => {
+						std::fs::create_dir_all(dir)?;
+						created_dir = true;
+						if let Some(file) = try_lock(&slot_path(dir, index))? {
+							return Ok(Self {
+								dir: dir.to_path_buf(),
+								slots,
+								index,
+								_file: file,
+							});
+						}
+					}
+					Err(error) => return Err(error),
 				}
 			}
 			if !noticed && started.elapsed() >= WAIT_NOTICE {
@@ -255,7 +281,7 @@ pub fn admit(notice: &mut dyn FnMut(&str)) -> Option<Lease> {
 			.ok()
 			.and_then(|raw| raw.parse::<usize>().ok())
 			.filter(|&threads| threads > 0)
-			.unwrap_or_else(|| worker_threads(cpus, share));
+			.unwrap_or_else(|| default_parse_threads(cpus, share));
 		set_worker_threads(threads);
 	}
 	rotor_compile::sidecar_shards::set_build_share(i32::try_from(share).unwrap_or(i32::MAX));

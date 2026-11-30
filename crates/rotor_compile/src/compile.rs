@@ -340,6 +340,23 @@ pub(crate) fn pre_emit_project_file_diagnostics_with_options(
 	diagnostics
 }
 
+/// Like [`pre_emit_project_file_diagnostics_with_options`], using an already-acquired `checker`
+/// from `Program::for_each_checker_group_stealing` to avoid per-file pool lookup and mutex locking.
+pub(crate) fn pre_emit_project_file_diagnostics_on_checker(
+	context: &Context,
+	program: &'static Program,
+	checker: &mut rotor_tsrs::compiler::Checker,
+	source_file: P<SourceFile>,
+	opts: &ProjectOptions,
+) -> Vec<P<ast::Diagnostic>> {
+	let mut diagnostics = program.get_syntactic_diagnostics(context, Some(source_file));
+	if opts.skip_semantic_diagnostics {
+		return diagnostics;
+	}
+	diagnostics.extend(program.get_semantic_diagnostics_on_checker(context, checker, source_file));
+	diagnostics
+}
+
 /// `diagnosticStrings`
 #[must_use]
 pub fn diagnostic_strings(diagnostics: &[P<ast::Diagnostic>]) -> Vec<String> {

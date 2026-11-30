@@ -29,8 +29,6 @@ use crate::crossproject::add_project_real_path_aliases;
 use crate::declaration_prefetch::DeclarationPrefetch;
 use crate::filemacro::FileResolver;
 use crate::flamework_pipeline::prepare_compile_pipeline;
-use crate::luau_types::effective_luau_types;
-use crate::native_types::effective_native_types;
 use crate::output::maybe_copy_include;
 use crate::overlayfs::{match_program_overlays, rekey_overlays_to_program};
 use crate::package_layout::{PackageLayout, prepare_package_layout};
@@ -39,6 +37,14 @@ use crate::rbxts_options::{RbxtsOptions, merge_rbxts_options, read_rbxts_options
 use crate::solution::canonical_explicit_path;
 use crate::source_trace::DiagnosticTraces;
 use crate::timings::{BuildTimings, Stage};
+
+/// Per-build cached config read: distinguishes "not loaded yet" from "loaded and absent".
+#[derive(Clone, Debug, Default)]
+pub(crate) enum CachedConfig<T> {
+	#[default]
+	Unloaded,
+	Loaded(Option<Arc<T>>),
+}
 
 /// `packageNameRegex` (`createProjectData.ts` `PACKAGE_REGEX`, `^@[a-z0-9-]*/`): a scoped package
 /// name compiles as `ProjectType.Package`.
@@ -251,6 +257,9 @@ pub struct ProjectOptions {
 	pub leak_program_on_exit: bool,
 	pub(crate) cached_package_info: Option<(String, bool)>,
 	pub(crate) cached_rojo_config: Option<(Option<String>, Vec<String>)>,
+	pub(crate) cached_rbxts_options: CachedConfig<RbxtsOptions>,
+	pub(crate) cached_rotor_config: CachedConfig<rotor_config::config::Config>,
+	pub(crate) skip_global_diagnostics: bool,
 }
 
 impl ProjectOptions {
@@ -555,13 +564,8 @@ pub(crate) fn new_project_context_with_import_context(
 		project_type,
 		env: Env::load(&env_dir),
 		files: Arc::new(FileResolver::new(&env_dir)),
-		native_types: effective_native_types(dir, &options.config_file_path, opts.native_types),
-		luau_types: effective_luau_types(
-			dir,
-			&options.config_file_path,
-			opts.solution_argv.as_ref(),
-			opts.luau_types,
-		),
+		native_types: crate::native_types::effective_native_types_cached(dir, &options.config_file_path, opts),
+		luau_types: crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts),
 		rojo_context: RojoContext {
 			resolver: rojo_resolver,
 			path_translator,
@@ -1003,31 +1007,58 @@ pub(crate) fn compile_project_source_files(
 
 	let progress_labels = compile_project_progress_labels(source_files);
 
-	// Go's ForEachFileOnFreeChecker balances only derived programs; a project without
-	// transformers never is one, so the prechecks run per checker group.
-	let groups = group_source_files_by_checker(&context, program, source_files);
-	let single_threaded = program.single_threaded() || groups.len() <= 1;
-	let group_prechecks = run_work_group(single_threaded, groups.len(), |group_index| {
-		let group = &groups[group_index];
-		let context = Context::default();
-		let mut prechecks = Vec::with_capacity(group.files.len());
-		for &file in &group.files {
+	// Gate 2 precheck: use tsrs's work-stealing checker groups directly so heavy files rebalance
+	// across active checkers, unused checker slots stay lazy, and each checker stays locked for
+	// its entire batch instead of re-acquiring the mutex per file.
+	let mut prechecks: Vec<PrecheckedProjectSourceFile> = Vec::with_capacity(source_files.len());
+	let mut fallback_groups: Option<Vec<CheckerSourceFileGroup>> = None;
+	if !source_files.is_empty() {
+		let precheck_slots: Vec<Mutex<PrecheckedProjectSourceFile>> = (0..source_files.len())
+			.map(|_| Mutex::new(PrecheckedProjectSourceFile::default()))
+			.collect();
+		let ran_stealing = program.for_each_checker_group_stealing(source_files, |checker, index, file| {
 			// A checker that saw a cancelled context panics on its next use.
 			if opts.cancelled() {
-				break;
+				return;
 			}
-			prechecks.push(precheck_project_source_file(&context, program, file, opts));
+			let ctx = Context::default();
+			let checked = precheck_project_source_file_on_checker(&ctx, program, checker, file, opts);
+			*lock(&precheck_slots[index]) = checked;
 			if let Some(progress) = progress {
 				progress.file_checked();
 			}
-		}
-		prechecks
-	});
-	let mut prechecks: Vec<PrecheckedProjectSourceFile> = Vec::with_capacity(source_files.len());
-	prechecks.resize_with(source_files.len(), PrecheckedProjectSourceFile::default);
-	for (group, group_prechecks) in groups.iter().zip(group_prechecks) {
-		for (&index, precheck) in group.indices.iter().zip(group_prechecks) {
-			prechecks[index] = precheck;
+		});
+		if ran_stealing {
+			prechecks.extend(
+				precheck_slots
+					.into_iter()
+					.map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner)),
+			);
+		} else {
+			let groups = group_source_files_by_checker(&context, program, source_files);
+			let single_threaded = program.single_threaded() || groups.len() <= 1;
+			let group_prechecks = run_work_group(single_threaded, groups.len(), |group_index| {
+				let group = &groups[group_index];
+				let context = Context::default();
+				let mut group_out = Vec::with_capacity(group.files.len());
+				for &file in &group.files {
+					if opts.cancelled() {
+						break;
+					}
+					group_out.push(precheck_project_source_file(&context, program, file, opts));
+					if let Some(progress) = progress {
+						progress.file_checked();
+					}
+				}
+				group_out
+			});
+			prechecks.resize_with(source_files.len(), PrecheckedProjectSourceFile::default);
+			for (group, group_prechecks) in groups.iter().zip(group_prechecks) {
+				for (&index, precheck) in group.indices.iter().zip(group_prechecks) {
+					prechecks[index] = precheck;
+				}
+			}
+			fallback_groups = Some(groups);
 		}
 	}
 	if opts.cancelled() {
@@ -1060,19 +1091,21 @@ pub(crate) fn compile_project_source_files(
 		}
 	}
 
-	// Gate 3 of 4.
-	let ts_diags = program.get_global_diagnostics(&context);
-	if !ts_diags.is_empty() {
-		let infos = ts_diagnostic_infos(&ts_diags, &pctx.source_traces);
-		match census {
-			None => {
-				stop_diagnostics.stop();
-				return Err(Failure {
-					diagnostics: infos,
-					error: Error::message("compile: TypeScript diagnostics"),
-				});
+	// Gate 3 of 4: global diagnostics (skipped only on proven unchanged incremental builds).
+	if !opts.skip_global_diagnostics {
+		let ts_diags = program.get_global_diagnostics(&context);
+		if !ts_diags.is_empty() {
+			let infos = ts_diagnostic_infos(&ts_diags, &pctx.source_traces);
+			match census {
+				None => {
+					stop_diagnostics.stop();
+					return Err(Failure {
+						diagnostics: infos,
+						error: Error::message("compile: TypeScript diagnostics"),
+					});
+				}
+				Some(census) => census.add_project_diagnostics(infos),
 			}
-			Some(census) => census.add_project_diagnostics(infos),
 		}
 	}
 	stop_diagnostics.stop();
@@ -1087,35 +1120,79 @@ pub(crate) fn compile_project_source_files(
 	{
 		timings.mark_project_transformed();
 	}
-	let group_results = run_work_group(single_threaded, groups.len(), |group_index| {
-		let group = &groups[group_index];
-		let mut multi = MultiState::new();
-		group
-			.files
-			.iter()
-			.zip(&group.indices)
-			.map(|(&file, &index)| {
+	let mut results: Vec<CompiledProjectSourceFile> = Vec::with_capacity(source_files.len());
+	let mut times = Vec::new();
+	if !source_files.is_empty() {
+		if let Some(groups) = fallback_groups {
+			let single_threaded = program.single_threaded() || groups.len() <= 1;
+			let group_results = run_work_group(single_threaded, groups.len(), |group_index| {
+				let group = &groups[group_index];
+				let mut multi = MultiState::new();
+				group
+					.files
+					.iter()
+					.zip(&group.indices)
+					.map(|(&file, &index)| {
+						let started = file_times.then(std::time::Instant::now);
+						let compiled = compile_project_source_file(
+							dir,
+							program,
+							pctx,
+							file,
+							opts,
+							&mut multi,
+							&progress_labels[index],
+						);
+						if let Some(progress) = progress {
+							progress.file_transformed();
+						}
+						(compiled, started.map(|started| started.elapsed()))
+					})
+					.collect::<Vec<_>>()
+			});
+			results.resize_with(source_files.len(), CompiledProjectSourceFile::default);
+			for (group, group_results) in groups.iter().zip(group_results) {
+				for (&index, (result, elapsed)) in group.indices.iter().zip(group_results) {
+					results[index] = result;
+					if let Some(elapsed) = elapsed {
+						times.push(crate::progress::FileTime {
+							file_name: source_files[index].file_name().to_owned(),
+							elapsed,
+						});
+					}
+				}
+			}
+		} else {
+			let result_slots: Vec<Mutex<(CompiledProjectSourceFile, Option<std::time::Duration>)>> = (0..source_files
+				.len())
+				.map(|_| Mutex::new((CompiledProjectSourceFile::default(), None)))
+				.collect();
+			program.for_each_checker_group_with_state(source_files, MultiState::new, |multi, checker, index, file| {
 				let started = file_times.then(std::time::Instant::now);
-				let compiled =
-					compile_project_source_file(dir, program, pctx, file, opts, &mut multi, &progress_labels[index]);
+				let compiled = compile_project_source_file_on_checker(
+					dir,
+					program,
+					pctx,
+					checker,
+					file,
+					opts,
+					multi,
+					&progress_labels[index],
+				);
 				if let Some(progress) = progress {
 					progress.file_transformed();
 				}
-				(compiled, started.map(|started| started.elapsed()))
-			})
-			.collect::<Vec<_>>()
-	});
-	let mut results: Vec<CompiledProjectSourceFile> = Vec::with_capacity(source_files.len());
-	results.resize_with(source_files.len(), CompiledProjectSourceFile::default);
-	let mut times = Vec::new();
-	for (group, group_results) in groups.iter().zip(group_results) {
-		for (&index, (result, elapsed)) in group.indices.iter().zip(group_results) {
-			results[index] = result;
-			if let Some(elapsed) = elapsed {
-				times.push(crate::progress::FileTime {
-					file_name: source_files[index].file_name().to_owned(),
-					elapsed,
-				});
+				*lock(&result_slots[index]) = (compiled, started.map(|started| started.elapsed()));
+			});
+			for (index, slot) in result_slots.into_iter().enumerate() {
+				let (result, elapsed) = slot.into_inner().unwrap_or_else(PoisonError::into_inner);
+				results.push(result);
+				if let Some(elapsed) = elapsed {
+					times.push(crate::progress::FileTime {
+						file_name: source_files[index].file_name().to_owned(),
+						elapsed,
+					});
+				}
 			}
 		}
 	}
@@ -1225,12 +1302,28 @@ fn precheck_project_source_file(
 	}
 }
 
+fn precheck_project_source_file_on_checker(
+	context: &Context,
+	program: &'static Program,
+	checker: &mut rotor_tsrs::compiler::Checker,
+	source_file: P<SourceFile>,
+	opts: &ProjectOptions,
+) -> PrecheckedProjectSourceFile {
+	let ts_diags =
+		crate::compile::pre_emit_project_file_diagnostics_on_checker(context, program, checker, source_file, opts);
+	let comment_diags = if ts_diags.is_empty() && !opts.allow_comment_directives {
+		comment_directive_diagnostics(source_file)
+	} else {
+		Vec::new()
+	};
+	PrecheckedProjectSourceFile {
+		ts_diags,
+		comment_diags,
+	}
+}
+
 /// `compileProjectSourceFile`: one file's transform and render on its checker, with the group's
 /// `MultiState`.
-#[expect(
-	clippy::significant_drop_tightening,
-	reason = "the state borrows the checker until the file is rendered"
-)]
 fn compile_project_source_file(
 	dir: &str,
 	program: &'static Program,
@@ -1240,10 +1333,36 @@ fn compile_project_source_file(
 	multi: &mut MultiState,
 	progress_label: &str,
 ) -> CompiledProjectSourceFile {
+	let context = Context::default();
+	let mut checker = program.get_type_checker_for_file(&context, source_file);
+	compile_project_source_file_on_checker(
+		dir,
+		program,
+		pctx,
+		&mut checker,
+		source_file,
+		opts,
+		multi,
+		progress_label,
+	)
+}
+
+#[expect(
+	clippy::too_many_arguments,
+	reason = "mirrors compile_project_source_file with an already-locked checker"
+)]
+fn compile_project_source_file_on_checker(
+	dir: &str,
+	program: &'static Program,
+	pctx: &ProjectContext,
+	checker: &mut rotor_tsrs::compiler::Checker,
+	source_file: P<SourceFile>,
+	opts: &ProjectOptions,
+	multi: &mut MultiState,
+	progress_label: &str,
+) -> CompiledProjectSourceFile {
 	logservice::benchmark_if_verbose(progress_label, || {
 		let mut result = CompiledProjectSourceFile::default();
-		let context = Context::default();
-		let mut checker = program.get_type_checker_for_file(&context, source_file);
 		let options = StateOptions {
 			rojo: Some(&pctx.rojo_context),
 			project_type: Some(pctx.project_type),
@@ -1256,7 +1375,7 @@ fn compile_project_source_file(
 			no_optimized_loops: opts.no_optimized_loops,
 			skip_semantic_diagnostics: opts.skip_semantic_diagnostics,
 		};
-		let mut state = State::new(program, &mut checker, source_file, multi, options);
+		let mut state = State::new(program, checker, source_file, multi, options);
 		// Macro registration audit (digest §6): the pass's first state built the MacroManager.
 		let missing = state.multi.macro_registration_failures();
 		if !missing.is_empty() {

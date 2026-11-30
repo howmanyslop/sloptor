@@ -873,7 +873,6 @@ dependencies = [
 name = "rotor_rojo"
 version = "0.0.0"
 dependencies = [
- "rayon",
  "rotor_support",
  "rustc-hash",
  "sha2",
