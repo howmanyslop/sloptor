@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.6
+-- Compiled with sloptor v3.0.0-beta.7
 local alpha = 1
 local beta = 2
 local function gamma(n)

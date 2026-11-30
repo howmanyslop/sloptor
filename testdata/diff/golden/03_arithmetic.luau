@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.6
+-- Compiled with sloptor v3.0.0-beta.7
 local a = 10
 local b = 3
 print(a + b, a - b, a * b, a / b, a % b, a ^ b)

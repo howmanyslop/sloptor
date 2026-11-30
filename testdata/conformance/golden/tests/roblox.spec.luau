@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.6
+-- Compiled with sloptor v3.0.0-beta.7
 return function()
 	it("should support using the Roblox API", function()
 		expect(game:FindFirstChild("Workspace")).to.equal(game:GetService("Workspace"))

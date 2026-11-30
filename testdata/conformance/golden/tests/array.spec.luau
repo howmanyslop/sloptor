@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.6
+-- Compiled with sloptor v3.0.0-beta.7
 local TS = require(script.Parent.Parent.include.RuntimeLib)
 return function()
 	it("should support optional chain call on array index", function()

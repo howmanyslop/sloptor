@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.6
+-- Compiled with sloptor v3.0.0-beta.7
 return function()
 	it("should understand number literals", function()
 		expect(1).to.equal(1)
