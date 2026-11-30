@@ -1,5 +1,14 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.0-beta.7] - 2026-11-30
+
+This release speeds up incremental rebuilds that change nothing and `sloptor check`, and changes the default worker counts for output writes and parse threads.
+
+### 🔧 Changed
+
+- **sloptor build**: Incremental rebuilds skip unchanged files and return from a `.rotor/cache` snapshot when nothing changed, and default output writes use 4 workers off Windows, not 8. Solution builds, Flamework, and transformer plugins skip the snapshot, and parse threads cap at 4 on macOS and 8 elsewhere. - by @howmanysmall in [#200](https://github.com/howmanyslop/sloptor/pull/200) and [#202](https://github.com/howmanyslop/sloptor/pull/202)
+- **sloptor check**: Semantic diagnostics run in parallel across type checkers that are built on first use, so `--checkers 4` no longer checks files one at a time. Diagnostics match `--checkers 1`, and the roblox-api fixture went from 79.7 ms to 38.9 ms with 4 checkers. - by @howmanysmall in [#199](https://github.com/howmanyslop/sloptor/pull/199) and [#202](https://github.com/howmanyslop/sloptor/pull/202)
+
 ## [v3.0.0-beta.5] - 2026-11-19
 
 The CLI moves to a new parser, so usage errors now exit 2 and the help and completion scripts change. Two build fixes ship alongside, and building from source now needs Rust 1.100.0 (was 1.99.1).
@@ -412,6 +421,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.0-beta.7]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.5...v3.0.0-beta.7
 [v3.0.0-beta.5]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.4...v3.0.0-beta.5
 [v3.0.0-beta.4]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.3...v3.0.0-beta.4
 [v3.0.0-beta.3]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.2...v3.0.0-beta.3
