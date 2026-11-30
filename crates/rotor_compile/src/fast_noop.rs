@@ -767,10 +767,16 @@ fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_
 /// so previously racily-clean outputs graduate to pure zero-read stat hits on future rebuilds.
 fn maybe_graduate_cache_mtime(path: &str, written_mtime: i128) {
 	let now = SystemTime::now();
+	// Require a 25 ms margin on both Windows (15.625 ms timer tick) and Unix (Linux 4-10 ms
+	// `CLOCK_REALTIME_COARSE` jiffies) so a userspace `set_modified(SystemTime::now())` can never
+	// race ahead of the kernel's filesystem clock. On 1-second-granularity filesystems (subsec
+	// nanoseconds == 0), wait a full 1.1 s before graduating.
 	let min_advance = if cfg!(windows) {
 		Duration::from_millis(25)
+	} else if written_mtime % 1_000_000_000 == 0 {
+		Duration::from_millis(1100)
 	} else {
-		Duration::from_nanos(1)
+		Duration::from_millis(25)
 	};
 	let Ok(now_since_epoch) = now.duration_since(SystemTime::UNIX_EPOCH) else {
 		return;
@@ -785,7 +791,7 @@ fn maybe_graduate_cache_mtime(path: &str, written_mtime: i128) {
 	let margin = if cfg!(windows) {
 		i128::try_from(min_advance.as_nanos() / 100).unwrap_or(250_000)
 	} else {
-		i128::try_from(min_advance.as_nanos()).unwrap_or(1)
+		i128::try_from(min_advance.as_nanos()).unwrap_or(25_000_000)
 	};
 	if now_units >= written_mtime.saturating_add(margin)
 		&& let Ok(file) = fs::File::options().write(true).open(path)
@@ -1272,5 +1278,136 @@ mod tests {
 		// 6. Creating rotor.toml invalidates fast-noop.
 		temp.write("rotor.toml", "# empty\n");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
+	}
+
+	#[test]
+	fn fast_noop_catches_same_size_same_mtime_and_edit_revert_within_second() {
+		let temp = crate::tests::write_project(
+			"fast-noop-same-mtime",
+			r#"{"name":"fast-noop-mtime","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#,
+		);
+		crate::tests::output::enable_incremental_builds(&temp);
+		let original = "export const v = 111;\n";
+		let mutated = "export const v = 222;\n";
+		assert_eq!(original.len(), mutated.len());
+		temp.write("src/main.ts", original);
+		let main_path = temp.join("src/main.ts");
+		let old_time = SystemTime::now() - Duration::from_secs(60);
+		crate::tests::output::set_mtime(&main_path, old_time);
+
+		let dir = temp.dir();
+		let opts = ProjectOptions {
+			emit_include_files: true,
+			..ProjectOptions::default()
+		};
+
+		crate::tests::output::try_build(&dir, &opts).expect("seed build");
+		assert!(try_fast_noop_project(&dir, &opts).is_some());
+
+		// 1. Overwrite with same byte length and restore exact original mtime (Unix ctime catches
+		//    it even outside the racily-clean window).
+		temp.write("src/main.ts", mutated);
+		crate::tests::output::set_mtime(&main_path, old_time);
+		assert!(
+			try_fast_noop_project(&dir, &opts).is_none(),
+			"same-size same-mtime edit must invalidate fast-noop"
+		);
+		crate::tests::output::try_build(&dir, &opts).expect("rebuild after same-mtime edit");
+		let out = fs::read_to_string(temp.join("out/main.luau")).expect("read out/main.luau");
+		assert!(out.contains("222"), "expected rebuilt output with 222, got:\n{out}");
+
+		// 2. Immediately revert within the same second: must invalidate fast-noop and restore 111.
+		temp.write("src/main.ts", original);
+		assert!(
+			try_fast_noop_project(&dir, &opts).is_none(),
+			"revert within the same second must invalidate fast-noop"
+		);
+		crate::tests::output::try_build(&dir, &opts).expect("rebuild after revert");
+		let reverted = fs::read_to_string(temp.join("out/main.luau")).expect("read out/main.luau");
+		assert!(
+			reverted.contains("111"),
+			"expected reverted output with 111, got:\n{reverted}"
+		);
+
+		// 3. Racily-clean unit proof: when mtime/ctime match `written_mtime` (same tick), a
+		//    content change with identical stamp is caught by the mandatory SHA-256 check.
+		let meta = fs::metadata(&main_path).expect("meta");
+		let stamp = FileStamp::of(&meta).expect("stamp");
+		let wrong_entry = FastNoopFileEntry {
+			path: main_path.to_string_lossy().into_owned(),
+			kind: KIND_INPUT,
+			stamp,
+			sha256: Some([0xFF; 32]),
+		};
+		let had_racy = AtomicBool::new(false);
+		assert!(
+			!validate_metadata_against_entry(&meta, &wrong_entry, stamp.mtime, &had_racy),
+			"racily-clean entry with mismatched SHA-256 must fail validation"
+		);
+	}
+
+	#[test]
+	fn fast_noop_catches_tsconfig_and_node_modules_dts_changes() {
+		let temp = crate::tests::write_project(
+			"fast-noop-deps",
+			r#"{"name":"fast-noop-deps","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"},"rbxts_include":{"node_modules":{"$path":"node_modules"}}}}}"#,
+		);
+		crate::tests::output::enable_incremental_builds(&temp);
+		temp.write(
+			"node_modules/@rbxts/dep/package.json",
+			r#"{"name":"@rbxts/dep","types":"index.d.ts","main":"init.luau"}"#,
+		);
+		temp.write(
+			"node_modules/@rbxts/dep/index.d.ts",
+			"export declare const depVal: number;\n",
+		);
+		temp.write("node_modules/@rbxts/dep/init.luau", "return { depVal = 1 }\n");
+		temp.write(
+			"src/main.ts",
+			"import { depVal } from \"@rbxts/dep\";\nexport const doubled: number = depVal * 2;\n",
+		);
+
+		let dir = temp.dir();
+		let opts = ProjectOptions {
+			emit_include_files: true,
+			..ProjectOptions::default()
+		};
+
+		crate::tests::output::try_build(&dir, &opts).expect("seed build");
+		assert!(try_fast_noop_project(&dir, &opts).is_some());
+
+		// 1. Editing tsconfig.json (enabling sourceMap) invalidates fast-noop and emits .map.
+		let tsconfig_path = temp.join("tsconfig.json");
+		let tsconfig = fs::read_to_string(&tsconfig_path).expect("read tsconfig");
+		let updated_tsconfig = tsconfig.replacen(
+			"\"outDir\": \"out\"",
+			"\"outDir\": \"out\",\n\t\t\"sourceMap\": true",
+			1,
+		);
+		assert_ne!(tsconfig, updated_tsconfig);
+		temp.write("tsconfig.json", updated_tsconfig);
+		assert!(
+			try_fast_noop_project(&dir, &opts).is_none(),
+			"editing tsconfig.json must invalidate fast-noop"
+		);
+		crate::tests::output::try_build(&dir, &opts).expect("rebuild after tsconfig edit");
+		assert!(temp.join("out/main.luau.map").exists());
+		assert!(try_fast_noop_project(&dir, &opts).is_some());
+
+		// 2. Editing a dependency's .d.ts in node_modules invalidates fast-noop and surfaces the
+		//    resulting TypeScript type error.
+		temp.write(
+			"node_modules/@rbxts/dep/index.d.ts",
+			"export declare const depVal: string;\n",
+		);
+		assert!(
+			try_fast_noop_project(&dir, &opts).is_none(),
+			"editing node_modules .d.ts must invalidate fast-noop"
+		);
+		let failed = crate::tests::output::try_build(&dir, &opts);
+		assert!(
+			failed.is_err(),
+			"changing depVal from number to string must fail typechecking on rebuild"
+		);
 	}
 }

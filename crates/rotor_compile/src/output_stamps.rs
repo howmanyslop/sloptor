@@ -68,6 +68,10 @@ impl FileStamp {
 #[cfg(any(windows, test))]
 const WINDOWS_RACY_MARGIN_100NS: i128 = 200_000;
 
+/// 10 ms in nanoseconds, covering Linux `CLOCK_REALTIME_COARSE` jiffies on ext4/tmpfs.
+#[cfg(any(target_os = "linux", test))]
+const LINUX_RACY_MARGIN_NS: i128 = 10_000_000;
+
 const fn is_racy_with_margin(mtime: i128, ctime: i128, written: i128, margin: i128) -> bool {
 	mtime.saturating_add(margin) >= written || ctime.saturating_add(margin) >= written
 }
@@ -82,7 +86,11 @@ impl FileStamp {
 		{
 			is_racy_with_margin(self.mtime, self.ctime, written, WINDOWS_RACY_MARGIN_100NS)
 		}
-		#[cfg(not(windows))]
+		#[cfg(target_os = "linux")]
+		{
+			is_racy_with_margin(self.mtime, self.ctime, written, LINUX_RACY_MARGIN_NS)
+		}
+		#[cfg(not(any(windows, target_os = "linux")))]
 		{
 			is_racy_with_margin(self.mtime, self.ctime, written, 0)
 		}
@@ -340,11 +348,11 @@ mod tests {
 
 #[cfg(test)]
 mod racy_margin_tests {
-	use super::{WINDOWS_RACY_MARGIN_100NS, is_racy_with_margin};
+	use super::{LINUX_RACY_MARGIN_NS, WINDOWS_RACY_MARGIN_100NS, is_racy_with_margin};
 
 	#[test]
 	fn racy_with_margin_accounts_for_tick_granularity() {
-		let written = 1_000_000;
+		let written = 100_000_000;
 		assert!(!is_racy_with_margin(written - 1, written - 1, written, 0));
 		assert!(is_racy_with_margin(written, written - 1, written, 0));
 		assert!(is_racy_with_margin(written - 1, written, written, 0));
@@ -361,6 +369,20 @@ mod racy_margin_tests {
 			written - WINDOWS_RACY_MARGIN_100NS - 1,
 			written,
 			WINDOWS_RACY_MARGIN_100NS,
+		));
+
+		// Within 10 ms of `written` is treated as racy on Linux (`CLOCK_REALTIME_COARSE`).
+		assert!(is_racy_with_margin(
+			written - LINUX_RACY_MARGIN_NS,
+			written - LINUX_RACY_MARGIN_NS - 1,
+			written,
+			LINUX_RACY_MARGIN_NS,
+		));
+		assert!(!is_racy_with_margin(
+			written - LINUX_RACY_MARGIN_NS - 1,
+			written - LINUX_RACY_MARGIN_NS - 1,
+			written,
+			LINUX_RACY_MARGIN_NS,
 		));
 	}
 }
