@@ -1312,8 +1312,10 @@ mod tests {
 		assert!(try_fast_noop_project(&dir, &opts).is_some());
 
 		// 1. Overwrite with same byte length and restore exact original mtime (Unix ctime catches
-		//    it even outside the racily-clean window).
+		//    it even outside the racily-clean window). Windows stamps carry the creation time, not
+		//    a change time, so there the restore would be undetectable and is skipped.
 		temp.write("src/main.ts", mutated);
+		#[cfg(unix)]
 		crate::tests::output::set_mtime(&main_path, old_time);
 		assert!(
 			try_fast_noop_project(&dir, &opts).is_none(),
