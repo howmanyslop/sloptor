@@ -340,6 +340,10 @@ pub(crate) struct CopyFilesGateOutputs {
 	pub(crate) skip_cleanup: bool,
 	pub(crate) skip_copy_files: bool,
 	pub(crate) owned_outputs: Vec<String>,
+	/// Directories walked by the gate (populated on both hit and miss for fast-noop).
+	pub(crate) watched_dirs: Vec<String>,
+	/// Non-compiled `(src, dest)` file pairs tracked by the gate (for fast-noop).
+	pub(crate) watched_files: Vec<(String, String)>,
 	/// Writes the refreshed manifest after the build.
 	pub(crate) persist: Option<(String, CopyFilesManifest)>,
 }
@@ -421,6 +425,12 @@ pub(crate) fn load_copy_files_gate_pre_build(inputs: &CopyFilesGateInputs<'_>) -
 			skip_cleanup: true,
 			skip_copy_files: true,
 			owned_outputs: copy_files_destinations(&cached.files),
+			watched_dirs: cached.dirs.iter().map(|entry| entry.path.clone()).collect(),
+			watched_files: cached
+				.files
+				.iter()
+				.map(|entry| (entry.src.clone(), entry.dest.clone()))
+				.collect(),
 			persist: None,
 		};
 	}
@@ -432,9 +442,17 @@ pub(crate) fn load_copy_files_gate_pre_build(inputs: &CopyFilesGateInputs<'_>) -
 		inputs.path_translator,
 	);
 	let owned_outputs = copy_files_destinations(&current.files);
+	let watched_dirs: Vec<String> = current.dirs.iter().map(|entry| entry.path.clone()).collect();
+	let watched_files: Vec<(String, String)> = current
+		.files
+		.iter()
+		.map(|entry| (entry.src.clone(), entry.dest.clone()))
+		.collect();
 	let Some(cached) = cached else {
 		return CopyFilesGateOutputs {
 			owned_outputs,
+			watched_dirs,
+			watched_files,
 			persist: Some((cache_path, current)),
 			..CopyFilesGateOutputs::default()
 		};
@@ -446,6 +464,8 @@ pub(crate) fn load_copy_files_gate_pre_build(inputs: &CopyFilesGateInputs<'_>) -
 		skip_cleanup: dirs_match && files_match && dests_valid && inputs.snapshot.changed_file_paths.is_empty(),
 		skip_copy_files: files_match && dests_valid,
 		owned_outputs,
+		watched_dirs,
+		watched_files,
 		persist: Some((cache_path, current)),
 	}
 }

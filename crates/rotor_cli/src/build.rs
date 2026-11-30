@@ -439,6 +439,12 @@ pub struct Outcome {
 /// `runBuildOnceWithTimings` or `runBuildSolutionOnce`, with `buildDiagnostics`.
 #[must_use]
 pub fn run_build(dir: &str, ts_config_path: &str, options: &ProjectOptions, solution: bool) -> Outcome {
+	if !solution {
+		let started = Instant::now();
+		if let Some(hit) = rotor_compile::try_fast_noop_project(dir, options) {
+			return outcome_from_built(hit, started.elapsed());
+		}
+	}
 	rotor_tsrs::with_large_stack(|| run_build_here(dir, ts_config_path, options, solution))
 }
 
@@ -452,7 +458,10 @@ pub fn run_build_here(dir: &str, ts_config_path: &str, options: &ProjectOptions,
 	} else {
 		build_project_with_options(dir, options)
 	};
-	let elapsed = started.elapsed();
+	outcome_from_built(built, started.elapsed())
+}
+
+fn outcome_from_built(built: Result<BuildResult, BuildFailure>, elapsed: Duration) -> Outcome {
 	match built {
 		Ok(result) => Outcome {
 			result: Some(result),

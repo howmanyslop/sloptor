@@ -7,7 +7,6 @@
 //! trusted on Unix and Windows; elsewhere every output is read.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::sync::Mutex;
 
@@ -16,14 +15,17 @@ use rustc_hash::FxHashMap;
 
 use crate::project::lock;
 
+const STAMPS_MAGIC: &[u8; 8] = b"SLOPSTMP";
+const STAMPS_VERSION: u32 = 1;
+
 /// The stat fields of one file that any content change updates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FileStamp {
-	len: u64,
-	mtime: i128,
-	ctime: i128,
-	ino: u64,
-	dev: u64,
+	pub(crate) len: u64,
+	pub(crate) mtime: i128,
+	pub(crate) ctime: i128,
+	pub(crate) ino: u64,
+	pub(crate) dev: u64,
 }
 
 impl FileStamp {
@@ -75,7 +77,7 @@ impl FileStamp {
 	/// without changing it. A file written in the same timestamp tick as the stamps file, or
 	/// later, can be rewritten with the same size and times; `written` is the stamps file's mtime,
 	/// from the same clock and at the same granularity as the file's times.
-	const fn racy(&self, written: i128) -> bool {
+	pub(crate) const fn racy(&self, written: i128) -> bool {
 		#[cfg(windows)]
 		{
 			is_racy_with_margin(self.mtime, self.ctime, written, WINDOWS_RACY_MARGIN_100NS)
@@ -84,6 +86,40 @@ impl FileStamp {
 		{
 			is_racy_with_margin(self.mtime, self.ctime, written, 0)
 		}
+	}
+
+	/// Compares directory metadata fields (ignoring `len`, which varies by filesystem).
+	pub(crate) const fn dir_matches(&self, other: &Self) -> bool {
+		self.mtime == other.mtime && self.ctime == other.ctime && self.ino == other.ino && self.dev == other.dev
+	}
+
+	/// Encodes this stamp as 56 fixed little-endian bytes.
+	pub(crate) fn write_to(&self, out: &mut Vec<u8>) {
+		out.extend_from_slice(&self.len.to_le_bytes());
+		out.extend_from_slice(&self.mtime.to_le_bytes());
+		out.extend_from_slice(&self.ctime.to_le_bytes());
+		out.extend_from_slice(&self.ino.to_le_bytes());
+		out.extend_from_slice(&self.dev.to_le_bytes());
+	}
+
+	/// Decodes a stamp written by [`Self::write_to`].
+	pub(crate) fn read_from(input: &mut &[u8]) -> Option<Self> {
+		if input.len() < 56 {
+			return None;
+		}
+		let len = u64::from_le_bytes(input[0..8].try_into().ok()?);
+		let mtime = i128::from_le_bytes(input[8..24].try_into().ok()?);
+		let ctime = i128::from_le_bytes(input[24..40].try_into().ok()?);
+		let ino = u64::from_le_bytes(input[40..48].try_into().ok()?);
+		let dev = u64::from_le_bytes(input[48..56].try_into().ok()?);
+		*input = &input[56..];
+		Some(Self {
+			len,
+			mtime,
+			ctime,
+			ino,
+			dev,
+		})
 	}
 }
 
@@ -106,43 +142,16 @@ impl OutputStamps {
 	/// A racily clean stamp ([`FileStamp::racy`]) is left out, so the file is hashed again and the
 	/// next stamps file, written later, records it.
 	pub(crate) fn load(project_dir: &str) -> Self {
-		let mut loaded = FxHashMap::default();
 		let path = stamps_path(project_dir);
 		let Some(written) = fs::metadata(&path).ok().and_then(|metadata| FileStamp::of(&metadata)) else {
 			return Self::default();
 		};
-		if let Ok(text) = fs::read_to_string(&path) {
-			for line in text.lines() {
-				let mut parts = line.splitn(7, '\t');
-				let (Some(hash), Some(len), Some(mtime), Some(ctime), Some(ino), Some(dev), Some(key), None) = (
-					parts.next(),
-					parts.next(),
-					parts.next(),
-					parts.next(),
-					parts.next(),
-					parts.next(),
-					parts.next(),
-					parts.next(),
-				) else {
-					return Self::default();
-				};
-				let (Ok(len), Ok(mtime), Ok(ctime), Ok(ino), Ok(dev)) =
-					(len.parse(), mtime.parse(), ctime.parse(), ino.parse(), dev.parse())
-				else {
-					return Self::default();
-				};
-				let stamp = FileStamp {
-					len,
-					mtime,
-					ctime,
-					ino,
-					dev,
-				};
-				if !stamp.racy(written.mtime) {
-					loaded.insert(key.to_owned(), (stamp, hash.to_owned()));
-				}
-			}
-		}
+		let Ok(bytes) = fs::read(&path) else {
+			return Self::default();
+		};
+		let Some(loaded) = decode_stamps(&bytes, written.mtime) else {
+			return Self::default();
+		};
 		Self {
 			loaded,
 			observed: Mutex::default(),
@@ -181,9 +190,8 @@ impl OutputStamps {
 	/// loaded. A failure leaves the old file, which the next build checks file by file anyway.
 	pub(crate) fn persist(&self, project_dir: &str, outputs: &BTreeMap<String, String>) {
 		let observed = lock(&self.observed);
-		let mut text = String::with_capacity(outputs.len() * 140);
+		let mut entries: Vec<(&str, FileStamp, &str)> = Vec::with_capacity(outputs.len());
 		let mut unchanged = true;
-		let mut count = 0;
 		for (key, hash) in outputs {
 			let Some((stamp, observed_hash)) = observed.get(key) else {
 				continue;
@@ -191,25 +199,74 @@ impl OutputStamps {
 			if observed_hash != hash {
 				continue;
 			}
-			count += 1;
 			unchanged &= self
 				.loaded
 				.get(key)
 				.is_some_and(|(loaded_stamp, loaded_hash)| loaded_stamp == stamp && loaded_hash == hash);
-			let _ = writeln!(
-				text,
-				"{hash}\t{}\t{}\t{}\t{}\t{}\t{key}",
-				stamp.len, stamp.mtime, stamp.ctime, stamp.ino, stamp.dev
-			);
+			entries.push((key.as_str(), *stamp, hash.as_str()));
 		}
-		drop(observed);
-		if unchanged && count == self.loaded.len() {
+		if unchanged && entries.len() == self.loaded.len() {
 			return;
 		}
+		let mut bytes = Vec::with_capacity(16 + entries.len() * 144);
+		bytes.extend_from_slice(STAMPS_MAGIC);
+		bytes.extend_from_slice(&STAMPS_VERSION.to_le_bytes());
+		let Ok(count) = u32::try_from(entries.len()) else {
+			return;
+		};
+		bytes.extend_from_slice(&count.to_le_bytes());
+		for (key, stamp, hash) in entries {
+			let (Ok(hash_len), Ok(key_len)) = (u16::try_from(hash.len()), u32::try_from(key.len())) else {
+				return;
+			};
+			stamp.write_to(&mut bytes);
+			bytes.extend_from_slice(&hash_len.to_le_bytes());
+			bytes.extend_from_slice(hash.as_bytes());
+			bytes.extend_from_slice(&key_len.to_le_bytes());
+			bytes.extend_from_slice(key.as_bytes());
+		}
+		drop(observed);
 		let path = stamps_path(project_dir);
 		let _ = fs::create_dir_all(gopath::dir(&path));
-		let _ = crate::envdecl::atomic_write_file(&path, text.as_bytes());
+		let _ = crate::envdecl::atomic_write_file(&path, &bytes);
 	}
+}
+
+fn decode_stamps(bytes: &[u8], written_mtime: i128) -> Option<FxHashMap<String, (FileStamp, String)>> {
+	if bytes.len() < 16 || &bytes[0..8] != STAMPS_MAGIC {
+		return None;
+	}
+	let version = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+	if version != STAMPS_VERSION {
+		return None;
+	}
+	let count = u32::from_le_bytes(bytes[12..16].try_into().ok()?) as usize;
+	let mut cursor = &bytes[16..];
+	let mut loaded = FxHashMap::with_capacity_and_hasher(count, rustc_hash::FxBuildHasher);
+	for _ in 0..count {
+		let stamp = FileStamp::read_from(&mut cursor)?;
+		if cursor.len() < 2 {
+			return None;
+		}
+		let hash_len = usize::from(u16::from_le_bytes(cursor[0..2].try_into().ok()?));
+		cursor = &cursor[2..];
+		if cursor.len() < hash_len + 4 {
+			return None;
+		}
+		let hash = std::str::from_utf8(&cursor[..hash_len]).ok()?;
+		cursor = &cursor[hash_len..];
+		let key_len = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+		cursor = &cursor[4..];
+		if cursor.len() < key_len {
+			return None;
+		}
+		let key = std::str::from_utf8(&cursor[..key_len]).ok()?;
+		cursor = &cursor[key_len..];
+		if !stamp.racy(written_mtime) {
+			loaded.insert(key.to_owned(), (stamp, hash.to_owned()));
+		}
+	}
+	cursor.is_empty().then_some(loaded)
 }
 
 // Uses Unix nanosecond timestamps; Windows FILETIME margin behavior is covered in `racy_margin_tests`.
@@ -267,6 +324,17 @@ mod tests {
 			.map(|(key, _)| *key)
 			.collect();
 		assert_eq!(trusted, ["old.luau"], "trusted stamps");
+	}
+
+	#[test]
+	fn legacy_text_or_corrupt_stamps_fall_back_to_empty() {
+		let temp = crate::tests::Temp::new();
+		let dir = temp.dir();
+		let path = stamps_path(&dir);
+		std::fs::create_dir_all(rotor_support::gopath::dir(&path)).expect("create cache dir");
+		std::fs::write(&path, "deadbeef\t10\t100\t100\t1\t2\tout/main.luau\n").expect("write legacy text");
+		let loaded = OutputStamps::load(&dir);
+		assert!(!loaded.holds("out/main.luau", Some(stamp(100, 100)), "deadbeef"));
 	}
 }
 

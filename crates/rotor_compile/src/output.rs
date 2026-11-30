@@ -114,6 +114,9 @@ fn io_message(error: &std::io::Error) -> Error {
 ///
 /// A [`BuildFailure`] carrying the diagnostics and the error that stopped the build.
 pub fn build_project_with_options(project_dir: &str, opts: &ProjectOptions) -> Result<BuildResult, BuildFailure> {
+	if let Some(hit) = crate::fast_noop::try_fast_noop_project(project_dir, opts) {
+		return hit;
+	}
 	let result = build_project(project_dir, opts.clone());
 	if let Some(timings) = &opts.timings {
 		timings.finish();
@@ -339,6 +342,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			&mut opts,
 			&writer,
 			&path_translator,
+			&root_dirs,
 			&source_files,
 			&selected_files,
 			signature_declarations,
@@ -346,6 +350,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			previous_manifest.as_ref(),
 			&previous_presence,
 			&manifest_path,
+			incremental,
 			rojo_cache.clone(),
 			&copy_files_gate,
 			&include_outputs,
@@ -378,6 +383,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				&mut opts,
 				&writer,
 				&path_translator,
+				&root_dirs,
 				&source_files,
 				&selected_files,
 				signature_declarations,
@@ -385,6 +391,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				previous_manifest.as_ref(),
 				&previous_presence,
 				&manifest_path,
+				incremental,
 				rojo_cache.clone(),
 				&copy_files_gate,
 				&include_outputs,
@@ -412,6 +419,7 @@ fn build_after_copy(
 	opts: &mut ProjectOptions,
 	writer: &OutputWriter,
 	path_translator: &PathTranslator,
+	root_dirs: &[String],
 	source_files: &[P<SourceFile>],
 	selected_files: &[P<SourceFile>],
 	signature_declarations: Option<Vec<DeclarationEmitFile>>,
@@ -419,6 +427,7 @@ fn build_after_copy(
 	previous_manifest: Option<&IncrementalManifest>,
 	previous_presence: &crate::outputwriter_manifest::OutputPresenceIndex,
 	manifest_path: &str,
+	incremental: bool,
 	rojo_cache: Option<Arc<RojoResolverCache>>,
 	copy_files_gate: &crate::copyfilesgate::CopyFilesGateOutputs,
 	include_outputs: &[String],
@@ -684,12 +693,7 @@ fn build_after_copy(
 			}
 		}
 	}
-	stop_persistence.stop();
-	if let Some(timings) = timings {
-		timings.set_emitted_entries(emitted_files.len());
-	}
-
-	Ok(BuildResult {
+	let build_result = BuildResult {
 		owned_outputs: collect_owned_output_paths(
 			dir,
 			&current_manifest.outputs,
@@ -702,7 +706,52 @@ fn build_after_copy(
 		uses_macros,
 		wrote_rotor_types,
 		diagnostics: Vec::new(),
-	})
+	};
+	let fast_noop_eligible = incremental
+		&& opts.overlays.is_empty()
+		&& !opts.emit_declaration_only
+		&& opts.census.is_none()
+		&& native_pipeline.is_none()
+		&& opts.pending_solution_persists.is_none()
+		&& !source_files.is_empty()
+		&& !project_uses_transformer_plugins(Some(&original_program.command_line()))
+		&& original_program.get_resolved_project_references().is_empty();
+	if fast_noop_eligible {
+		let package_json_path = opts.cached_package_info.as_ref().map(|(path, _)| path.as_str());
+		let rojo_config_path = opts.cached_rojo_config.as_ref().and_then(|(path, _)| path.as_deref());
+		let mut rojo_warnings = opts
+			.cached_rojo_config
+			.as_ref()
+			.map_or_else(Vec::new, |(_, warnings)| warnings.clone());
+		rojo_warnings.extend(pctx.rojo_context.resolver.warnings().iter().cloned());
+		let rojo_state = pctx.rojo_context.resolver.state();
+		crate::fast_noop::write_fast_noop_snapshot(&crate::fast_noop::FastNoopCapture {
+			dir,
+			program: original_program,
+			opts,
+			manifest: &manifest,
+			manifest_path,
+			path_translator,
+			root_dirs,
+			package_json_path,
+			rojo_config_path,
+			rojo_warnings: &rojo_warnings,
+			rojo_walked_configs: &rojo_state.walked_configs,
+			rojo_walked_directories: &rojo_state.walked_directories,
+			copy_files_gate,
+			include_outputs,
+			source_files,
+			result: &build_result,
+		});
+	} else if opts.overlays.is_empty() && !opts.emit_declaration_only && opts.census.is_none() {
+		crate::fast_noop::remove_fast_noop_snapshot(dir, &opts.ts_config_path);
+	}
+	stop_persistence.stop();
+	if let Some(timings) = timings {
+		timings.set_emitted_entries(build_result.emitted_files.len());
+	}
+
+	Ok(build_result)
 }
 
 /// The compiled output and source map writes, fanned out across the write workers.

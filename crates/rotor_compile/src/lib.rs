@@ -18,6 +18,7 @@ pub mod declaration_prefetch;
 pub mod declmap;
 pub mod declpaths;
 pub mod envdecl;
+pub mod fast_noop;
 pub mod filemacro;
 pub mod flamework_config;
 pub mod flamework_pipeline;
@@ -76,6 +77,7 @@ pub mod transformer_order;
 mod tests;
 
 pub use compile::{DiagnosticInfo, Error, Failure, FileOutput, InternalCompilerError};
+pub use fast_noop::try_fast_noop_project;
 pub use output::{BuildFailure, BuildResult, build_project_with_options};
 pub use project::{ProjectOptions, compile_project, compile_project_with_options};
 pub use solution::{SolutionCoordinator, SolutionGraph, SolutionProject, build_solution_graph};
