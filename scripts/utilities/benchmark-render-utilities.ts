@@ -59,11 +59,13 @@ const NOTICEABLE_DIFFERENCE = 0.01;
 
 const TITLES: Record<Scenario, string> = {
 	cold: "COLD BUILD",
+	edit: "ONE-FILE EDIT",
 	incremental: "NO-OP REBUILD",
 };
 
 const DESCRIPTIONS: Record<Scenario, string> = {
 	cold: "outputs, include/ and .rotor wiped before every run",
+	edit: "one leaf file edited before every run",
 	incremental: "nothing changed since the previous build",
 };
 
