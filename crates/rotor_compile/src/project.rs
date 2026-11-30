@@ -29,8 +29,6 @@ use crate::crossproject::add_project_real_path_aliases;
 use crate::declaration_prefetch::DeclarationPrefetch;
 use crate::filemacro::FileResolver;
 use crate::flamework_pipeline::prepare_compile_pipeline;
-use crate::luau_types::effective_luau_types;
-use crate::native_types::effective_native_types;
 use crate::output::maybe_copy_include;
 use crate::overlayfs::{match_program_overlays, rekey_overlays_to_program};
 use crate::package_layout::{PackageLayout, prepare_package_layout};
@@ -39,6 +37,14 @@ use crate::rbxts_options::{RbxtsOptions, merge_rbxts_options, read_rbxts_options
 use crate::solution::canonical_explicit_path;
 use crate::source_trace::DiagnosticTraces;
 use crate::timings::{BuildTimings, Stage};
+
+/// Per-build cached config read: distinguishes "not loaded yet" from "loaded and absent".
+#[derive(Clone, Debug, Default)]
+pub(crate) enum CachedConfig<T> {
+	#[default]
+	Unloaded,
+	Loaded(Option<Arc<T>>),
+}
 
 /// `packageNameRegex` (`createProjectData.ts` `PACKAGE_REGEX`, `^@[a-z0-9-]*/`): a scoped package
 /// name compiles as `ProjectType.Package`.
@@ -251,6 +257,8 @@ pub struct ProjectOptions {
 	pub leak_program_on_exit: bool,
 	pub(crate) cached_package_info: Option<(String, bool)>,
 	pub(crate) cached_rojo_config: Option<(Option<String>, Vec<String>)>,
+	pub(crate) cached_rbxts_options: CachedConfig<RbxtsOptions>,
+	pub(crate) cached_rotor_config: CachedConfig<rotor_config::config::Config>,
 	pub(crate) skip_global_diagnostics: bool,
 }
 
@@ -556,13 +564,8 @@ pub(crate) fn new_project_context_with_import_context(
 		project_type,
 		env: Env::load(&env_dir),
 		files: Arc::new(FileResolver::new(&env_dir)),
-		native_types: effective_native_types(dir, &options.config_file_path, opts.native_types),
-		luau_types: effective_luau_types(
-			dir,
-			&options.config_file_path,
-			opts.solution_argv.as_ref(),
-			opts.luau_types,
-		),
+		native_types: crate::native_types::effective_native_types_cached(dir, &options.config_file_path, opts),
+		luau_types: crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts),
 		rojo_context: RojoContext {
 			resolver: rojo_resolver,
 			path_translator,

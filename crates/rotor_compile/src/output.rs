@@ -140,6 +140,8 @@ fn build_project(project_dir: &str, opts: ProjectOptions) -> Result<BuildResult,
 fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result<BuildResult, BuildFailure> {
 	opts.cached_package_info = None;
 	opts.cached_rojo_config = None;
+	opts.cached_rbxts_options = crate::project::CachedConfig::Unloaded;
+	opts.cached_rotor_config = crate::project::CachedConfig::Unloaded;
 	opts.skip_global_diagnostics = false;
 	let mut writer = OutputWriter::new();
 	if let Some(timings) = &opts.timings {
@@ -174,6 +176,14 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	};
 	opts.rojo_cache.clone_from(&rojo_cache);
 	opts.cached_package_info = project_is_package(&dir).ok();
+	opts.cached_rbxts_options = crate::project::CachedConfig::Loaded(
+		crate::rbxts_options::read_rbxts_options(&program.options().config_file_path)
+			.ok()
+			.flatten()
+			.map(Arc::new),
+	);
+	opts.cached_rotor_config =
+		crate::project::CachedConfig::Loaded(rotor_config::config::load(&dir).ok().map(Arc::new));
 	let native_pipeline = prepare_flamework_pipeline(&dir, program, &opts)?;
 	let flamework_inputs = flamework_incremental_inputs(native_pipeline.as_ref())
 		.map_err(|error| Error::message(format!("compile: collect native Flamework incremental inputs: {error}")))?;
