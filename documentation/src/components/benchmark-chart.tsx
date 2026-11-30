@@ -32,17 +32,43 @@ const SERIES: ReadonlyArray<Series> = [
 
 // A log axis has no zero, so every bar starts half a step below sloptor's 1×.
 // That gives sloptor a bar of its own instead of a line.
-const AXIS_DOMAIN: [number, number] = [0.5, 32];
-const AXIS_TICKS = [0.5, 1, 2, 4, 8, 16, 32];
+const AXIS_FLOOR = 0.5;
+const MINIMUM_AXIS_CEILING = 32;
+const DENSE_TICK_CEILING = 128;
 const ROW_HEIGHT = 80;
 const AXIS_HEIGHT = 56;
 const ANIMATION_DURATION = 320;
 const MONO = "var(--font-mono)";
 
-const CHART_MARGIN = { bottom: 4, left: 0, right: 48, top: 8 };
+const CHART_MARGIN = { bottom: 4, left: 0, right: 56, top: 8 };
 const AXIS_TICK = { fill: "var(--ink-3)", fontFamily: MONO, fontSize: 12 };
 const HOVER_CURSOR = { fill: "var(--marker)", opacity: 0.6 };
 const PROJECT_TICK = <BenchmarkProjectTick />;
+
+interface AxisScale {
+	readonly domain: [number, number];
+	readonly ticks: Array<number>;
+}
+
+function getAxisScale(rows: ReadonlyArray<ChartRow>): AxisScale {
+	let largest = 1;
+	for (const row of rows) {
+		largest = Math.max(largest, row.sloptor, row.rbxtsgo ?? 0, row["rbxtsc-rs"] ?? 0, row.rbxtsc ?? 0);
+	}
+
+	const ceiling = Math.max(MINIMUM_AXIS_CEILING, 2 ** Math.ceil(Math.log2(largest)));
+	const ticks = [AXIS_FLOOR];
+	const factor = ceiling <= DENSE_TICK_CEILING ? 2 : 4;
+	for (let tick = 1; tick <= ceiling; tick *= factor) {
+		ticks.push(tick);
+	}
+
+	if (ticks.at(-1) !== ceiling) {
+		ticks.push(ceiling);
+	}
+
+	return { domain: [AXIS_FLOOR, ceiling], ticks };
+}
 
 function formatAxisTick(value: number): string {
 	return `${value}×`;
@@ -55,6 +81,7 @@ function formatBarLabel(value: RenderableText): string {
 
 export function BenchmarkChart({ animate, rows }: Readonly<BenchmarkChartProperties>): ReactNode {
 	const height = rows.length * ROW_HEIGHT + AXIS_HEIGHT;
+	const { domain, ticks } = getAxisScale(rows);
 	const series = SERIES.map(({ name, color, dash, delay }) => (
 		<Bar
 			key={name}
@@ -95,12 +122,12 @@ export function BenchmarkChart({ animate, rows }: Readonly<BenchmarkChartPropert
 				<CartesianGrid horizontal={false} stroke="var(--rule)" />
 				<XAxis
 					axisLine={false}
-					domain={AXIS_DOMAIN}
+					domain={domain}
 					scale="log"
 					tick={AXIS_TICK}
 					tickFormatter={formatAxisTick}
 					tickLine={false}
-					ticks={AXIS_TICKS}
+					ticks={ticks}
 					type="number"
 				/>
 				<YAxis
