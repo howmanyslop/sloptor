@@ -6,7 +6,6 @@ import nodePath from "node:path";
 import process from "node:process";
 import { EnumType } from "@cliffy/command";
 import { type } from "arktype";
-import { Predicate } from "effect";
 
 import { renderScenario, renderSummary, renderTitle } from "$utilities/benchmark-render-utilities";
 import { getComparison, isHyperfineOutput, RIVALS, SCENARIOS } from "$utilities/benchmark-statistics-utilities";
@@ -55,6 +54,11 @@ interface SummaryOptions {
 }
 
 const DEFAULT_PROJECTS = ["hello", "algorithms", "containers", "async", "roblox-api", "obby", "wide"];
+
+// Only the keys rewritten for rbxts-rs are declared; arktype keeps the rest.
+const parseTsconfig = type("string.json.parse").to({
+	"compilerOptions?": { "baseUrl?": "string" },
+});
 
 // Everything a build leaves behind, so a cold run starts from nothing.
 const BUILD_OUTPUTS = ["out", "include", ".rotor"];
@@ -194,22 +198,25 @@ function getPrepareParameters(scenario: Scenario, directory: string, editPrepare
 }
 
 async function writeRbxtsRsTsconfigAsync(directory: string): Promise<string> {
-	const raw = await readFile(nodePath.join(directory, "tsconfig.json"), "utf8");
-	const config = JSON.parse(raw) as { compilerOptions?: Record<string, unknown> };
-	const options = config.compilerOptions ?? {};
-	options.module = "preserve";
-	options.moduleResolution = "bundler";
-	delete options.downlevelIteration;
-
-	if (Predicate.isString(options.baseUrl)) {
-		const base = options.baseUrl;
-		delete options.baseUrl;
-		options.paths = { "*": [`./${base}/*`] };
+	const path = nodePath.join(directory, "tsconfig.json");
+	const config = parseTsconfig(await readFile(path, "utf8"));
+	if (config instanceof type.errors) {
+		throw new TypeError(`Unexpected tsconfig in ${path}: ${config.summary}`);
 	}
 
-	config.compilerOptions = options;
+	const baseUrl = config.compilerOptions?.baseUrl;
+	// JSON.stringify drops undefined properties, removing them from the file.
+	const compilerOptions = {
+		...config.compilerOptions,
+		baseUrl: undefined,
+		downlevelIteration: undefined,
+		module: "preserve",
+		moduleResolution: "bundler",
+		...(baseUrl === undefined ? undefined : { paths: { "*": [`./${baseUrl}/*`] } }),
+	};
+
 	const targetPath = nodePath.join(directory, RBXTS_RS_TSCONFIG_NAME);
-	await writeFile(targetPath, `${JSON.stringify(config, undefined, "\t")}\n`, "utf8");
+	await writeFile(targetPath, `${JSON.stringify({ ...config, compilerOptions }, undefined, "\t")}\n`, "utf8");
 	return targetPath;
 }
 
