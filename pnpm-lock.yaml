@@ -630,6 +630,9 @@ importers:
       consola:
         specifier: catalog:scripts
         version: 3.4.2
+      effect:
+        specifier: catalog:runtime
+        version: 4.0.1
       tinyexec:
         specifier: catalog:scripts
         version: 1.3.1
