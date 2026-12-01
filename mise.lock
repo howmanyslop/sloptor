@@ -191,6 +191,10 @@ specifiers = ["latest"]
 version = "1.8.0"
 backend = "packslip:github.com/jdx/communique"
 specifiers = ["latest"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools.communique."platforms.linux-arm64"]
 checksum = "sha256:365f67f2bb21f31966d265ad42516fb14e423411e36fadab8f99002046a6310e"
@@ -320,6 +324,10 @@ url_api = "https://api.github.com/repos/bnjbvr/cargo-machete/releases/assets/397
 version = "3.0.0-beta.5"
 backend = "github:howmanyslop/sloptor"
 specifiers = ["3.0.0-beta.5"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools."github:howmanyslop/sloptor"."platforms.linux-arm64"]
 checksum = "sha256:2201d8eed939187674cbe812f8a06c780a4b1c4d53b42d96e64b81c68342a622"
@@ -580,6 +588,10 @@ provenance = "github-attestations"
 version = "2.9.0"
 backend = "packslip:github.com/jdx/hk"
 specifiers = ["2.9.0"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools.hk."platforms.linux-arm64"]
 checksum = "sha256:1ed0259505fab94bc4f90b42f36e38b61b316c20f2f6f7589d0b090cc42068d3"
@@ -781,6 +793,10 @@ repository_ids = { repository = "1404951382" }
 version = "0.745"
 backend = "aqua:luau-lang/luau"
 specifiers = ["latest"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools.luau."platforms.linux-arm64"]
 checksum = "sha256:186e5ddaa2b048ebc7390c11ed1b00c04e7d3beaffed429250329e3575d2ece2"
@@ -839,6 +855,10 @@ url_api = "https://api.github.com/repos/luau-lang/luau/releases/assets/693154689
 version = "1.29.2"
 backend = "packslip:github.com/jdx/mr-boxington"
 specifiers = ["latest"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools.mr-boxington."platforms.linux-arm64"]
 checksum = "sha256:1b6fbaebe0ea2c9b565c862a2b46e4756394ad530ce95b07333743104750a6fb"
@@ -1283,6 +1303,10 @@ url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320827"
 version = "0.0.13"
 backend = "github:jdx/tak"
 specifiers = ["0.0.13"]
+unsupported_platforms = [
+    "macos-x64",
+    "macos-x64-baseline",
+]
 
 [tools.tak."platforms.linux-arm64"]
 checksum = "sha256:514c890ad2f34d5fbfa7e9327537a3d96a20ba863c9e45e74e210de13fa4b2aa"
