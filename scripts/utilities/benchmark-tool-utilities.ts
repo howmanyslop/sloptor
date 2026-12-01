@@ -2,6 +2,7 @@ import { access, mkdir } from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
 import process from "node:process";
+import { regex } from "arktype";
 import { exec } from "tinyexec";
 
 import type { Rival } from "./benchmark-statistics-utilities";
@@ -261,7 +262,7 @@ async function buildRbxtsRsAsync(log: ToolLog): Promise<string> {
 
 	log.start(`building rbxts-rs ${RBXTS_RS_COMMIT.slice(0, 7)}`);
 
-	const cargoArgs = [
+	const cargoArguments = [
 		"build",
 		"--release",
 		"-p",
@@ -269,23 +270,27 @@ async function buildRbxtsRsAsync(log: ToolLog): Promise<string> {
 		"--target-dir",
 		nodePath.join(RBXTS_RS_DIRECTORY, "target"),
 	];
+
 	if (process.platform === "darwin") {
-		cargoArgs.push("--features", "notify/macos_kqueue");
+		cargoArguments.push("--features", "notify/macos_kqueue");
 	} else {
-		cargoArgs.push("--locked");
+		cargoArguments.push("--locked");
 	}
 
-	await runAsync("cargo", cargoArgs, { cwd: RBXTS_RS_DIRECTORY });
+	await runAsync("cargo", cargoArguments, { cwd: RBXTS_RS_DIRECTORY });
 	log.success("built rbxts-rs");
 
 	return RBXTS_RS_BINARY;
 }
 
+// oxlint-disable-next-line unicorn/prefer-string-raw -- arkregex
+const RBXTS_RS_VERSION_REGEXP = regex("^rbxts-rs-version:\\s*(?<version>\\S+)", "mu");
+
 async function getRbxtsRsVersionAsync(binary: string): Promise<string> {
 	try {
 		const info = await runAsync(binary, ["--build-info"]);
-		const match = /^rbxts-rs-version:\s*(\S+)/mu.exec(info);
-		if (match?.[1] !== undefined) return match[1];
+		const match = RBXTS_RS_VERSION_REGEXP.exec(info);
+		if (match?.groups.version !== undefined) return match.groups.version;
 	} catch {
 		// Fall through to git hash.
 	}
@@ -320,9 +325,9 @@ async function resolveRbxtsRsAsync(options: ResolveRivalsOptions): Promise<Bench
  * record type makes a missing entry a compile error.
  */
 const RIVAL_RESOLVERS: Readonly<Record<Rival, (options: ResolveRivalsOptions) => Promise<BenchmarkTool>>> = {
+	"rbxts-rs": resolveRbxtsRsAsync,
 	rbxtsc: resolveRbxtscAsync,
 	"rbxtsc-rs": resolveRbxtscRsAsync,
-	"rbxts-rs": resolveRbxtsRsAsync,
 	rbxtsgo: resolveRbxtsgoAsync,
 };
 

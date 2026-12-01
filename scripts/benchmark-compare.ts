@@ -6,6 +6,7 @@ import nodePath from "node:path";
 import process from "node:process";
 import { EnumType } from "@cliffy/command";
 import { type } from "arktype";
+import { Predicate } from "effect";
 
 import { renderScenario, renderSummary, renderTitle } from "$utilities/benchmark-render-utilities";
 import { getComparison, isHyperfineOutput, RIVALS, SCENARIOS } from "$utilities/benchmark-statistics-utilities";
@@ -59,7 +60,7 @@ const DEFAULT_PROJECTS = ["hello", "algorithms", "containers", "async", "roblox-
 const BUILD_OUTPUTS = ["out", "include", ".rotor"];
 
 const { command, log } = createScriptCommand(
-	"1.4.0",
+	"1.5.0",
 	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc. rbxtsc-rs has no releases, so it is cloned and built into ~/.cache/sloptor-benchmark unless you pass --rbxtsc-rs.",
 );
 
@@ -199,11 +200,13 @@ async function writeRbxtsRsTsconfigAsync(directory: string): Promise<string> {
 	options.module = "preserve";
 	options.moduleResolution = "bundler";
 	delete options.downlevelIteration;
-	if (typeof options.baseUrl === "string") {
+
+	if (Predicate.isString(options.baseUrl)) {
 		const base = options.baseUrl;
 		delete options.baseUrl;
 		options.paths = { "*": [`./${base}/*`] };
 	}
+
 	config.compilerOptions = options;
 	const targetPath = nodePath.join(directory, RBXTS_RS_TSCONFIG_NAME);
 	await writeFile(targetPath, `${JSON.stringify(config, undefined, "\t")}\n`, "utf8");
