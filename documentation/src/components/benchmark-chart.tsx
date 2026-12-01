@@ -17,7 +17,7 @@ interface BenchmarkChartProperties {
 }
 
 interface Series {
-	readonly name: "rbxtsc" | "rbxtsc-rs" | "rbxts-rs" | "rbxtsgo" | "sloptor";
+	readonly name: "rbxts-rs" | "rbxtsc" | "rbxtsc-rs" | "rbxtsgo" | "sloptor";
 	readonly color: string;
 	readonly dash: string | undefined;
 	readonly delay: number;
