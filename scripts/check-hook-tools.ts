@@ -11,15 +11,15 @@ interface RunResult {
 	readonly output: string;
 }
 
-async function runAsync(command: string, parameters: ReadonlyArray<string>, captureOutput = false): Promise<RunResult> {
+async function runAsync(command: string, parameters: ReadonlyArray<string>): Promise<RunResult> {
 	try {
 		const result = exec(command, [...parameters], {
 			nodeOptions: {
-				stdio: captureOutput ? ["ignore", "pipe", "inherit"] : "inherit",
+				stdio: ["ignore", "pipe", "inherit"],
 			},
 		});
 		const output = await result;
-		return { code: output.exitCode ?? 1, output: captureOutput ? output.stdout : "" };
+		return { code: output.exitCode ?? 1, output: output.stdout };
 	} catch (error) {
 		log.fail(error instanceof Error ? error.message : String(error));
 		return { code: 1, output: "" };
@@ -32,7 +32,7 @@ const enum HookTool {
 }
 
 async function runShfmtAsync(files: ReadonlyArray<string>): Promise<void> {
-	const { code, output } = await runAsync("shfmt", ["-i", "4", "-l", "--apply-ignore", ...files], true);
+	const { code, output } = await runAsync("shfmt", ["-i", "4", "-l", "--apply-ignore", ...files]);
 	if (output) {
 		process.stdout.write(output);
 	}
@@ -43,7 +43,7 @@ async function runShfmtAsync(files: ReadonlyArray<string>): Promise<void> {
 }
 
 async function runTyposAsync(files: ReadonlyArray<string>): Promise<void> {
-	const { code, output } = await runAsync("typos", ["--force-exclude", "--diff", ...files], true);
+	const { code, output } = await runAsync("typos", ["--force-exclude", "--diff", ...files]);
 	if (output) {
 		process.stdout.write(output);
 	}

@@ -38,7 +38,7 @@ export async function getEslintAsync(tsconfigPath: string): Promise<LintConfigur
 				yaml: true,
 			},
 			gitignore: true,
-			ignores: [...baseIgnores, ".rumdl_cache/**"] satisfies ReadonlyArray<string>,
+			ignores: [...baseIgnores, ".rumdl_cache/**", "tools/sidecar/package.json"] satisfies ReadonlyArray<string>,
 			jsdoc: false,
 			jsonc: true,
 			markdown: false,
