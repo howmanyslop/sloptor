@@ -21,7 +21,7 @@ bun = "latest"
 cargo-deny = "latest"
 communique = "latest"
 container = { version = "latest", os = ["macos/arm64"] }
-hk = { version = "2.9.0", workflow = "release.yml" }
+hk = { version = "2.15.0", workflow = "release.yml" }
 hyperfine = "2.0.0"
 jactionlint = "latest"
 luau = "latest"

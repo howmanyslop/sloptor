@@ -457,7 +457,8 @@ fn pinned_compiler() -> PathBuf {
 		.prefix(".roblox-ts-install-")
 		.tempdir_in(parent)
 		.expect("a staging directory");
-	let view = run(npm().args([
+	// Run npm from the staging directory: the repo root's `devEngines` demands pnpm, which makes npm refuse.
+	let view = run(npm().current_dir(staging.path()).args([
 		"view",
 		&format!("roblox-ts@{PINNED_ROBLOX_TS_VERSION}"),
 		"gitHead",
@@ -469,13 +470,18 @@ fn pinned_compiler() -> PathBuf {
 		commit, PINNED_ROBLOX_TS_COMMIT,
 		"roblox-ts@{PINNED_ROBLOX_TS_VERSION} gitHead"
 	);
-	let installed = run(npm().arg("install").arg("--prefix").arg(staging.path()).args([
-		"--no-save",
-		"--ignore-scripts",
-		"--package-lock=false",
-		&format!("roblox-ts@{PINNED_ROBLOX_TS_VERSION}"),
-		&format!("@rbxts/types@{PINNED_ROBLOX_TYPES}"),
-	]));
+	let installed = run(npm()
+		.current_dir(staging.path())
+		.arg("install")
+		.arg("--prefix")
+		.arg(staging.path())
+		.args([
+			"--no-save",
+			"--ignore-scripts",
+			"--package-lock=false",
+			&format!("roblox-ts@{PINNED_ROBLOX_TS_VERSION}"),
+			&format!("@rbxts/types@{PINNED_ROBLOX_TYPES}"),
+		]));
 	expect_success(&installed, "npm install of the pinned roblox-ts");
 	write_file(
 		&staging.path().join(".git-head"),

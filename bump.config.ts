@@ -1,6 +1,18 @@
 import { defineConfig } from "bumpp";
 import { exec } from "tinyexec";
 
+function getTagNameFromPorcelainLine(line: string): string {
+	const firstTab = line.indexOf("\t");
+	if (firstTab === -1) return line;
+
+	const secondTab = line.indexOf("\t", firstTab + 1);
+	const refs = line.slice(firstTab + 1, secondTab === -1 ? undefined : secondTab);
+	const colon = refs.indexOf(":");
+	const source = colon === -1 ? refs : refs.slice(0, colon);
+
+	return source.slice("refs/tags/".length);
+}
+
 async function getUnpushedTagsAsync(): Promise<ReadonlyArray<string>> {
 	const { stdout } = await exec("git", ["push", "--tags", "--dry-run", "--porcelain"], {
 		throwOnError: true,
@@ -11,7 +23,7 @@ async function getUnpushedTagsAsync(): Promise<ReadonlyArray<string>> {
 
 	for (const line of stdout.split("\n")) {
 		if (!line.startsWith("*\trefs/tags/")) continue;
-		unpushedTags[size++] = line.split("\t", 2)[1]?.split(":", 1)[0]?.slice("refs/tags/".length) ?? line;
+		unpushedTags[size++] = getTagNameFromPorcelainLine(line);
 	}
 
 	// Same push target as bumpp's `git push --tags`. Porcelain marks refs the

@@ -1,17 +1,17 @@
 diff --git a/dist/oxlint.mjs b/dist/oxlint.mjs
-index d5ac1e0722da7de1b909b8f76a62613cf5af7b2e..097057cfcddfa59e1a6fb5d0efb8c4eae90ef604 100644
+index bc2bf8e137ed84dd5bd10bef3daaeccb418c2ec6..d9b023a7f1d432cd5f5f5485d019ac146b54604d 100644
 --- a/dist/oxlint.mjs
 +++ b/dist/oxlint.mjs
-@@ -8185,7 +8185,7 @@ function oxlintOxfmt(options) {
- 		specifier: resolveJsPluginSpecifier("eslint-plugin-oxfmt")
- 	};
+@@ -1128,7 +1128,7 @@ function oxlintOxfmt(options) {
+ 	const inlineOverrides = oxfmtOptions["overrides"];
+ 	const ruleOverrides = [...editorConfigOverrides, ...Array.isArray(inlineOverrides) ? inlineOverrides : []];
  	const jsFiles = oxfmtFiles?.flat() ?? [...FORMATTED_FILES.javascript];
 -	const tsFiles = oxfmtFiles?.flat() ?? [...FORMATTED_FILES.typescript, ...componentExtensions.map((extension) => `**/*.${extension}`)];
 +	const tsFiles = oxfmtFiles?.flat() ?? [...FORMATTED_FILES.typescript];
  	function createFragments(name, files) {
  		return [{
  			name,
-@@ -9996,7 +9996,7 @@ function isentinel(factoryOptions, ...userConfigs) {
+@@ -1705,7 +1705,7 @@ function isentinel(factoryOptions, ...userConfigs) {
  	if (Object.keys(rules).length > 0) {
  		const optionsFragments = createOxlintConfigs({
  			name: "isentinel/options-rules",

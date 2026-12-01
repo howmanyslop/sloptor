@@ -10,6 +10,8 @@ import type { OxlintConfig, OxlintFactoryOptions } from "@isentinel/eslint-confi
 
 const CONFIGURATION_FILES = `**/*.config.${GLOB_SRC_EXT}`;
 const SCRIPT_FILES = `scripts/${GLOB_SRC}`;
+const NON_BENCHMARKS = GLOB_TESTS.filter((glob) => !glob.includes(".bench."));
+
 const REACT_DOCTOR_PLUGIN = { name: "react-doctor", specifier: "oxlint-plugin-react-doctor" };
 
 const MANUAL_BANNED = "Manual React memoization is banned. Let React Compiler derive it.";
@@ -598,7 +600,7 @@ export async function getOxlintAsync({
 				"vue/no-dupe-keys": "off",
 			},
 			settings: {
-				react: { version: "19.2.8" },
+				react: { version: "19.3.1" },
 				"small-rules": { tsgolintVersion: "7.0.2002" },
 				vitest: { typecheck: true },
 			},
@@ -606,7 +608,7 @@ export async function getOxlintAsync({
 			stylistic: true,
 			test: {
 				vitest: {
-					files: GLOB_TESTS.filter((glob) => !glob.includes(".bench.")),
+					files: NON_BENCHMARKS,
 					typecheck: true,
 				},
 			},
@@ -699,7 +701,7 @@ export async function getOxlintAsync({
 		},
 		{
 			name: "sloptor/vitest",
-			files: GLOB_TESTS.filter((glob) => !glob.includes(".bench.")),
+			files: NON_BENCHMARKS,
 			plugins: ["vitest"],
 			rules: {
 				"flawless/no-conditional-in-test": "off",
@@ -771,7 +773,7 @@ export async function getOxlintAsync({
 		{
 			name: "sloptor/unit-tests",
 			excludeFiles: ["**/*.integration.test.{ts,tsx}"],
-			files: GLOB_TESTS.filter((glob) => !glob.includes(".bench.")),
+			files: NON_BENCHMARKS,
 			rules: {
 				"small-rules/no-real-temporary-directory": "error",
 				"small-rules/no-test-timeout": "error",
@@ -863,7 +865,7 @@ export async function getOxlintAsync({
 		},
 		{
 			name: "sloptor/allow-null",
-			files: [...GLOB_TESTS.filter((glob) => !glob.includes(".bench.")), "**/*.tsx"],
+			files: [...NON_BENCHMARKS, "**/*.tsx"],
 			rules: { "unicorn/no-null": "off" },
 		},
 		{
