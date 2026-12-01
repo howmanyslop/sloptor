@@ -1,6 +1,6 @@
 diff --git a/dist/oxlint.mjs b/dist/oxlint.mjs
 index bc2bf8e137ed84dd5bd10bef3daaeccb418c2ec6..d9b023a7f1d432cd5f5f5485d019ac146b54604d 100644
---- a/dist/oxlint.mjs	
+--- a/dist/oxlint.mjs
 +++ b/dist/oxlint.mjs
 @@ -1128,7 +1128,7 @@ function oxlintOxfmt(options) {
  	const inlineOverrides = oxfmtOptions["overrides"];
