@@ -8,7 +8,7 @@ export type ProjectComparison = ScenarioReport["comparisons"][number];
 
 export type ToolStatistics = ProjectComparison["sloptor"];
 
-export const RIVAL_NAMES = ["rbxtsgo", "rbxtsc-rs", "rbxtsc"] as const;
+export const RIVAL_NAMES = ["rbxtsgo", "rbxtsc-rs", "rbxts-rs", "rbxtsc"] as const;
 
 export type RivalName = (typeof RIVAL_NAMES)[number];
 

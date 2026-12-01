@@ -39,6 +39,7 @@ export interface ChartRow {
 	readonly meta: string;
 	readonly rbxtsc: number | undefined;
 	readonly "rbxtsc-rs": number | undefined;
+	readonly "rbxts-rs": number | undefined;
 	readonly rbxtsgo: number | undefined;
 	readonly size: string;
 	readonly sloptor: number;
@@ -127,6 +128,7 @@ export function getRows(scenario: ScenarioName, metric: Metric): Array<ChartRow>
 			meta: label.meta,
 			rbxtsc: getRatio("rbxtsc"),
 			"rbxtsc-rs": getRatio("rbxtsc-rs"),
+			"rbxts-rs": getRatio("rbxts-rs"),
 			rbxtsgo: getRatio("rbxtsgo"),
 			size: label.size,
 			sloptor: 1,

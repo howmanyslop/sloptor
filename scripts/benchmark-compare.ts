@@ -12,6 +12,7 @@ import { getComparison, isHyperfineOutput, RIVALS, SCENARIOS } from "$utilities/
 import {
 	compareDirectory,
 	quoteForHyperfine,
+	RBXTS_RS_TSCONFIG_NAME,
 	resolveRivalsAsync,
 	resolveSloptorAsync,
 	runAsync,
@@ -191,6 +192,24 @@ function getPrepareParameters(scenario: Scenario, directory: string, editPrepare
 	return [];
 }
 
+async function writeRbxtsRsTsconfigAsync(directory: string): Promise<string> {
+	const raw = await readFile(nodePath.join(directory, "tsconfig.json"), "utf8");
+	const config = JSON.parse(raw) as { compilerOptions?: Record<string, unknown> };
+	const options = config.compilerOptions ?? {};
+	options.module = "preserve";
+	options.moduleResolution = "bundler";
+	delete options.downlevelIteration;
+	if (typeof options.baseUrl === "string") {
+		const base = options.baseUrl;
+		delete options.baseUrl;
+		options.paths = { "*": [`./${base}/*`] };
+	}
+	config.compilerOptions = options;
+	const targetPath = nodePath.join(directory, RBXTS_RS_TSCONFIG_NAME);
+	await writeFile(targetPath, `${JSON.stringify(config, undefined, "\t")}\n`, "utf8");
+	return targetPath;
+}
+
 async function measureAsync(
 	project: string,
 	scenario: Scenario,
@@ -201,6 +220,9 @@ async function measureAsync(
 	if (reuse) return readHyperfineOutputAsync(output);
 
 	const editFixture = scenario === "edit" ? await setupEditFixtureAsync(directory) : undefined;
+	const rbxtsRsTsconfig = tools.some((tool) => tool.name === "rbxts-rs")
+		? await writeRbxtsRsTsconfigAsync(directory)
+		: undefined;
 
 	const parameters = [
 		"-N",
@@ -226,6 +248,10 @@ async function measureAsync(
 		if (editFixture !== undefined) {
 			await writeFile(editFixture.targetFile, editFixture.originalContent, "utf8");
 			await rm(editFixture.tempDirectory, { force: true, recursive: true });
+		}
+
+		if (rbxtsRsTsconfig !== undefined) {
+			await rm(rbxtsRsTsconfig, { force: true });
 		}
 
 		await cleanAsync(project);
@@ -309,7 +335,11 @@ command
 		"--rbxtsc-rs <path:string>",
 		"Explicit path to an rbxtsc-rs binary. Without it, the pinned commit is cloned into ~/.cache/sloptor-benchmark and built.",
 	)
-	.option("--no-build", "Don't build sloptor or rbxtsc-rs. Use whatever binary is already there.")
+	.option(
+		"--rbxts-rs <path:string>",
+		"Explicit path to an rbxts-rs binary. Without it, the pinned commit is cloned into ~/.cache/sloptor-benchmark and built.",
+	)
+	.option("--no-build", "Don't build sloptor, rbxtsc-rs, or rbxts-rs. Use whatever binary is already there.")
 	.option("--summary <file:string>", "Also write the documentation site's data to this file.")
 	.action(
 		async ({
@@ -319,6 +349,7 @@ command
 			out,
 			projects,
 			rbxtscRs: rbxtscRsPath,
+			rbxtsRs: rbxtsRsPath,
 			reuse,
 			runs,
 			scenarios,
@@ -341,6 +372,7 @@ command
 					log,
 					projects,
 					rbxtscRsPath,
+					rbxtsRsPath,
 					reuse: isReuse,
 				});
 				const tools = [sloptor, ...rivals];
