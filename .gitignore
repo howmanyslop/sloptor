@@ -64,6 +64,13 @@ documentation/playwright-report/
 .eslintcache-*
 .playwright-mcp/
 
+# Rust build output
+/target
+benchmarks/compare/*/out/
+benchmarks/compare/*/include/
+benchmarks/compare/results
+testdata/conformance/project/.*
+
 .agents/skills/agent-ci
 .agents/skills/animate
 .agents/skills/animation-performance
@@ -105,10 +112,7 @@ documentation/playwright-report/
 .agents/skills/wayfinder
 .agents/skills/wizard
 .agents/skills/writing-for-agents
-
-# Rust build output
-/target
-benchmarks/compare/*/out/
-benchmarks/compare/*/include/
-benchmarks/compare/results
-testdata/conformance/project/.*
+.agents/skills/ask-emil
+.agents/skills/gestures
+.agents/skills/learn-taste
+.agents/skills/mobile-native
