@@ -63,9 +63,9 @@ patchedDependencies:
 
 catalogs:
   commitlint:
-    "@commitlint/cli": 21.2.4
-    "@commitlint/config-conventional": 21.2.4
-    "@commitlint/types": 21.2.3
+    "@commitlint/cli": 21.3.0
+    "@commitlint/config-conventional": 21.3.0
+    "@commitlint/types": 21.3.0
   frontend:
     "@astrojs/check": 0.9.10
     "@astrojs/markdown-satteri": 0.4.4
