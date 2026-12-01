@@ -89,7 +89,7 @@ catalogs:
   lint:
     "@biomejs/biome": 2.6.9
     "@isentinel/eslint-config": 8.0.0
-    "@pobammer-ts/small-rules": 3.11.0
+    "@pobammer-ts/small-rules": 3.13.2
     "@typescript-eslint/parser": 8.65.0
     "@vitest/eslint-plugin": 1.6.28
     eslint: 10.14.0
