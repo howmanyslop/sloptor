@@ -139,6 +139,31 @@ pub(crate) fn encode_hex(digest: &[u8; 32]) -> String {
 	out
 }
 
+/// Decodes a 64-character hex string into a 32-byte SHA-256 digest.
+#[must_use]
+pub(crate) fn decode_hex(hex: &str) -> Option<[u8; 32]> {
+	if hex.len() != 64 {
+		return None;
+	}
+	let mut out = [0u8; 32];
+	let bytes = hex.as_bytes();
+	for (i, slot) in out.iter_mut().enumerate() {
+		let hi = hex_nibble(bytes[i * 2])?;
+		let lo = hex_nibble(bytes[i * 2 + 1])?;
+		*slot = (hi << 4) | lo;
+	}
+	Some(out)
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+	match byte {
+		b'0'..=b'9' => Some(byte - b'0'),
+		b'a'..=b'f' => Some(byte - b'a' + 10),
+		b'A'..=b'F' => Some(byte - b'A' + 10),
+		_ => None,
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::time::{Duration, SystemTime};

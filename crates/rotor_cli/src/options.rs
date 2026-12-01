@@ -176,11 +176,23 @@ pub fn find_ts_config_path(project: &str) -> Result<String, String> {
 ///
 /// An unparsable config or an invalid `rbxts` value.
 pub fn read_rbxts_layer(ts_config_path: &str) -> Result<Option<PartialOptions>, String> {
+	read_rbxts_layer_with_raw(ts_config_path).map(|(layer, _)| layer)
+}
+
+/// Like [`read_rbxts_layer`], returning both the CLI option layer and the raw parsed `RbxtsOptions`
+/// so callers can seed [`ProjectOptions`] without re-reading `tsconfig.json`.
+///
+/// # Errors
+///
+/// An unparsable config or an invalid `rbxts` value.
+pub fn read_rbxts_layer_with_raw(
+	ts_config_path: &str,
+) -> Result<(Option<PartialOptions>, Option<RbxtsOptions>), String> {
 	let options = read_rbxts_options(ts_config_path).map_err(|error| error.to_string())?;
-	Ok(options.map(|rbxts| PartialOptions {
-		include_path: rbxts.include_path,
-		rojo: rbxts.rojo,
-		type_name: rbxts.project_type,
+	let layer = options.as_ref().map(|rbxts| PartialOptions {
+		include_path: rbxts.include_path.clone(),
+		rojo: rbxts.rojo.clone(),
+		type_name: rbxts.project_type.clone(),
 		no_include: rbxts.no_include,
 		log_truthy_changes: rbxts.log_truthy_changes,
 		optimized_array_appends: rbxts.optimized_array_appends,
@@ -189,7 +201,8 @@ pub fn read_rbxts_layer(ts_config_path: &str) -> Result<Option<PartialOptions>, 
 		luau: rbxts.luau,
 		luau_types: rbxts.luau_types,
 		..PartialOptions::default()
-	}))
+	});
+	Ok((layer, options))
 }
 
 /// `projectCompileOptions`: the compile layer's options for `opts`.

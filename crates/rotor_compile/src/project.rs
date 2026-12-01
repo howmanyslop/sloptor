@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use rotor_config::dotenv::Env;
 use rotor_rojo::{NetworkType, PathTranslator, RbxPathLookup, RojoResolver, RojoResolverCache};
@@ -259,10 +260,24 @@ pub struct ProjectOptions {
 	pub(crate) cached_rojo_config: Option<(Option<String>, Vec<String>)>,
 	pub(crate) cached_rbxts_options: CachedConfig<RbxtsOptions>,
 	pub(crate) cached_rotor_config: CachedConfig<rotor_config::config::Config>,
+	/// Optional pre-parsed `rbxts` layer for `config_path` (normalized slash path), avoiding a
+	/// duplicate `tsconfig.json` parse during build setup.
+	pub preloaded_rbxts_options: Option<(String, Option<Arc<RbxtsOptions>>)>,
+	/// Skips the fast-noop check inside `build_project_with_options` (used when the caller already
+	/// checked [`crate::fast_noop::try_fast_noop_project`]).
+	pub skip_fast_noop: bool,
 	pub(crate) skip_global_diagnostics: bool,
 }
 
 impl ProjectOptions {
+	/// Seeds pre-parsed `rbxts` options for `config_path` so
+	/// [`crate::output::build_project_with_options`] does not re-read `tsconfig.json` during setup.
+	pub fn set_preloaded_rbxts_options(&mut self, config_path: &str, options: Option<RbxtsOptions>) {
+		let abs = gopath::abs(config_path).unwrap_or_else(|_| config_path.to_owned());
+		let normalized = tspath::normalize_path(&gopath::to_slash(&abs));
+		self.preloaded_rbxts_options = Some((normalized, options.map(Arc::new)));
+	}
+
 	/// `context().Err() != nil`
 	pub(crate) fn cancelled(&self) -> bool {
 		self.context.as_ref().is_some_and(Cancellation::is_cancelled)
@@ -922,6 +937,15 @@ pub(crate) struct CompiledProjectSourceFile {
 	pub(crate) transformed: bool,
 }
 
+/// Flat compiled output produced by [`compile_project_source_files_flat`] for direct consumption
+/// by [`crate::output`], avoiding `BTreeMap` lookups and duplicate path translation during writes.
+pub(crate) struct CompiledFileOutput {
+	pub(crate) rel_out: String,
+	pub(crate) text: Vec<u8>,
+	pub(crate) source_map: Option<String>,
+	pub(crate) source_file: P<SourceFile>,
+}
+
 /// `precheckedProjectSourceFile`
 #[derive(Default)]
 pub(crate) struct PrecheckedProjectSourceFile {
@@ -963,9 +987,33 @@ pub(crate) fn run_work_group<T: Send>(single_threaded: bool, count: usize, work:
 	})
 }
 
+type FusedWorkerEntry = (
+	usize,
+	PrecheckedProjectSourceFile,
+	Option<CompiledProjectSourceFile>,
+	Option<std::time::Duration>,
+);
+
+struct FusedWorkerState<'a> {
+	multi: MultiState,
+	entries: Vec<FusedWorkerEntry>,
+	check_ns: u64,
+	transform_ns: u64,
+	sink: &'a Mutex<Vec<(Vec<FusedWorkerEntry>, u64, u64)>>,
+}
+
+impl Drop for FusedWorkerState<'_> {
+	fn drop(&mut self) {
+		let entries = std::mem::take(&mut self.entries);
+		if entries.is_empty() && self.check_ns == 0 && self.transform_ns == 0 {
+			return;
+		}
+		lock(self.sink).push((entries, self.check_ns, self.transform_ns));
+	}
+}
+
 /// `compileProjectSourceFiles`: the four compile gates, then the transform of every file, one
 /// `MultiState` per checker group, and the drain in file order.
-#[expect(clippy::too_many_lines, reason = "one function in Go")]
 pub(crate) fn compile_project_source_files(
 	dir: &str,
 	program: &'static Program,
@@ -973,6 +1021,28 @@ pub(crate) fn compile_project_source_files(
 	source_files: &[P<SourceFile>],
 	opts: &ProjectOptions,
 ) -> Result<(Outputs, SourceMaps), Failure> {
+	let compiled = compile_project_source_files_flat(dir, program, pctx, source_files, opts)?;
+	let mut outputs = Outputs::new();
+	let mut source_maps = SourceMaps::new();
+	for entry in compiled {
+		if let Some(source_map) = entry.source_map {
+			source_maps.insert(format!("{}.map", entry.rel_out), source_map);
+		}
+		outputs.insert(entry.rel_out, entry.text);
+	}
+	Ok((outputs, source_maps))
+}
+
+/// Like [`compile_project_source_files`], returning flat file-ordered outputs to skip `BTreeMap`
+/// construction and re-lookup in the disk writer.
+#[expect(clippy::too_many_lines, reason = "fused check+transform+drain pipeline")]
+pub(crate) fn compile_project_source_files_flat(
+	dir: &str,
+	program: &'static Program,
+	pctx: &ProjectContext,
+	source_files: &[P<SourceFile>],
+	opts: &ProjectOptions,
+) -> Result<Vec<CompiledFileOutput>, Failure> {
 	let context = Context::default();
 	// A collector turns census mode on; none is stock.
 	let census = opts.census.as_deref();
@@ -980,19 +1050,22 @@ pub(crate) fn compile_project_source_files(
 		census.set_traces(pctx.source_traces.clone());
 	}
 
-	let stop_diagnostics = crate::timings::start_stage(opts.timings(), Stage::SemanticDiagnostics);
+	let timings = opts.timings();
 	let progress = opts.progress.as_deref();
 	if let Some(progress) = progress {
 		progress.set_phase(crate::progress::Phase::Checking);
 		progress.add_files(source_files.len());
 	}
+	let diag_started = std::time::Instant::now();
 	// Gate 1 of 4: program-level option diagnostics.
 	let ts_diags = program.get_program_diagnostics();
 	if !ts_diags.is_empty() {
 		let infos = ts_diagnostic_infos(&ts_diags, &pctx.source_traces);
 		match census {
 			None => {
-				stop_diagnostics.stop();
+				if let Some(timings) = timings {
+					timings.add_stage_duration(Stage::SemanticDiagnostics, diag_started.elapsed());
+				}
 				return Err(Failure {
 					diagnostics: infos,
 					error: Error::message("compile: TypeScript diagnostics"),
@@ -1006,37 +1079,119 @@ pub(crate) fn compile_project_source_files(
 	logservice::write_line_if_verbose(&[&format!("compiling as {}..", pctx.project_type.as_str())]);
 
 	let progress_labels = compile_project_progress_labels(source_files);
+	let file_times = progress.is_some_and(crate::progress::BuildProgress::collects_file_times);
+	let mut prechecks: Vec<PrecheckedProjectSourceFile> = Vec::new();
+	let mut compiled_results: Vec<Option<CompiledProjectSourceFile>> = Vec::new();
+	let mut times = Vec::new();
+	let mut total_check_ns: u64 = 0;
+	let mut total_transform_ns: u64 = 0;
+	let mut used_fallback = false;
+	let mut fallback_groups: Vec<CheckerSourceFileGroup> = Vec::new();
 
-	// Gate 2 precheck: use tsrs's work-stealing checker groups directly so heavy files rebalance
-	// across active checkers, unused checker slots stay lazy, and each checker stays locked for
-	// its entire batch instead of re-acquiring the mutex per file.
-	let mut prechecks: Vec<PrecheckedProjectSourceFile> = Vec::with_capacity(source_files.len());
-	let mut fallback_groups: Option<Vec<CheckerSourceFileGroup>> = None;
+	let pass_started = std::time::Instant::now();
 	if !source_files.is_empty() {
-		let precheck_slots: Vec<Mutex<PrecheckedProjectSourceFile>> = (0..source_files.len())
-			.map(|_| Mutex::new(PrecheckedProjectSourceFile::default()))
-			.collect();
-		let ran_stealing = program.for_each_checker_group_stealing(source_files, |checker, index, file| {
-			// A checker that saw a cancelled context panics on its next use.
-			if opts.cancelled() {
-				return;
-			}
-			let ctx = Context::default();
-			let checked = precheck_project_source_file_on_checker(&ctx, program, checker, file, opts);
-			*lock(&precheck_slots[index]) = checked;
-			if let Some(progress) = progress {
-				progress.file_checked();
-			}
-		});
+		let has_precheck_error = std::sync::atomic::AtomicBool::new(false);
+		let marked_transforming = std::sync::atomic::AtomicBool::new(false);
+		let worker_sink: Mutex<Vec<(Vec<FusedWorkerEntry>, u64, u64)>> = Mutex::new(Vec::new());
+		let ran_stealing = program.for_each_checker_group_stealing_with_state(
+			source_files,
+			|| FusedWorkerState {
+				multi: MultiState::new(),
+				entries: Vec::new(),
+				check_ns: 0,
+				transform_ns: 0,
+				sink: &worker_sink,
+			},
+			|state, checker, index, file| {
+				// A checker that saw a cancelled context panics on its next use.
+				if opts.cancelled() {
+					return;
+				}
+				let check_start = timings.is_some().then(std::time::Instant::now);
+				let ctx = Context::default();
+				let checked = precheck_project_source_file_on_checker(&ctx, program, checker, file, opts);
+				if let Some(start) = check_start {
+					state.check_ns = state
+						.check_ns
+						.saturating_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX));
+				}
+				if let Some(progress) = progress {
+					progress.file_checked();
+				}
+
+				let file_precheck_err = !checked.ts_diags.is_empty() || !checked.comment_diags.is_empty();
+				if file_precheck_err && census.is_none() {
+					has_precheck_error.store(true, std::sync::atomic::Ordering::Relaxed);
+				}
+
+				let should_transform = census.is_some()
+					|| (!file_precheck_err && !has_precheck_error.load(std::sync::atomic::Ordering::Relaxed));
+				let compiled = if should_transform && !opts.cancelled() {
+					if let Some(progress) = progress
+						&& !marked_transforming.swap(true, std::sync::atomic::Ordering::Relaxed)
+					{
+						progress.set_phase(crate::progress::Phase::Transforming);
+					}
+					let transform_start = (timings.is_some() || file_times).then(std::time::Instant::now);
+					let out = compile_project_source_file_on_checker(
+						dir,
+						program,
+						pctx,
+						checker,
+						file,
+						opts,
+						&mut state.multi,
+						&progress_labels[index],
+					);
+					let elapsed = transform_start.map(|start| start.elapsed());
+					if let Some(elapsed) = elapsed {
+						if timings.is_some() {
+							state.transform_ns = state
+								.transform_ns
+								.saturating_add(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX));
+						}
+						if file_times {
+							state.entries.push((index, checked, Some(out), Some(elapsed)));
+							if let Some(progress) = progress {
+								progress.file_transformed();
+							}
+							return;
+						}
+					}
+					if let Some(progress) = progress {
+						progress.file_transformed();
+					}
+					Some(out)
+				} else {
+					None
+				};
+				state.entries.push((index, checked, compiled, None));
+			},
+		);
+
 		if ran_stealing {
-			prechecks.extend(
-				precheck_slots
-					.into_iter()
-					.map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner)),
-			);
+			prechecks.resize_with(source_files.len(), PrecheckedProjectSourceFile::default);
+			compiled_results.resize_with(source_files.len(), || None);
+			let batches = std::mem::take(&mut *lock(&worker_sink));
+			for (entries, check_ns, transform_ns) in batches {
+				total_check_ns = total_check_ns.saturating_add(check_ns);
+				total_transform_ns = total_transform_ns.saturating_add(transform_ns);
+				for (index, checked, compiled, elapsed) in entries {
+					prechecks[index] = checked;
+					compiled_results[index] = compiled;
+					if let Some(elapsed) = elapsed {
+						times.push(crate::progress::FileTime {
+							file_name: source_files[index].file_name().to_owned(),
+							elapsed,
+						});
+					}
+				}
+			}
 		} else {
+			used_fallback = true;
 			let groups = group_source_files_by_checker(&context, program, source_files);
 			let single_threaded = program.single_threaded() || groups.len() <= 1;
+			let check_start = std::time::Instant::now();
 			let group_prechecks = run_work_group(single_threaded, groups.len(), |group_index| {
 				let group = &groups[group_index];
 				let context = Context::default();
@@ -1052,17 +1207,21 @@ pub(crate) fn compile_project_source_files(
 				}
 				group_out
 			});
+			total_check_ns = u64::try_from(check_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
 			prechecks.resize_with(source_files.len(), PrecheckedProjectSourceFile::default);
 			for (group, group_prechecks) in groups.iter().zip(group_prechecks) {
 				for (&index, precheck) in group.indices.iter().zip(group_prechecks) {
 					prechecks[index] = precheck;
 				}
 			}
-			fallback_groups = Some(groups);
+			fallback_groups = groups;
 		}
 	}
+	let pass_wall = pass_started.elapsed();
 	if opts.cancelled() {
-		stop_diagnostics.stop();
+		if let Some(timings) = timings {
+			timings.add_stage_duration(Stage::SemanticDiagnostics, diag_started.elapsed());
+		}
 		return Err(Failure::bare(Error::message("compile: context canceled")));
 	}
 
@@ -1076,14 +1235,18 @@ pub(crate) fn compile_project_source_files(
 			comment_diags.extend(string_diagnostics(precheck.comment_diags.clone()));
 		}
 		if !ts_diags.is_empty() {
-			stop_diagnostics.stop();
+			if let Some(timings) = timings {
+				timings.add_stage_duration(Stage::SemanticDiagnostics, diag_started.elapsed());
+			}
 			return Err(Failure {
 				diagnostics: ts_diags,
 				error: Error::message("compile: TypeScript diagnostics"),
 			});
 		}
 		if !comment_diags.is_empty() {
-			stop_diagnostics.stop();
+			if let Some(timings) = timings {
+				timings.add_stage_duration(Stage::SemanticDiagnostics, diag_started.elapsed());
+			}
 			return Err(Failure {
 				diagnostics: comment_diags,
 				error: Error::message("compile: comment directive diagnostics"),
@@ -1092,13 +1255,16 @@ pub(crate) fn compile_project_source_files(
 	}
 
 	// Gate 3 of 4: global diagnostics (skipped only on proven unchanged incremental builds).
+	let global_start = std::time::Instant::now();
 	if !opts.skip_global_diagnostics {
 		let ts_diags = program.get_global_diagnostics(&context);
 		if !ts_diags.is_empty() {
 			let infos = ts_diagnostic_infos(&ts_diags, &pctx.source_traces);
 			match census {
 				None => {
-					stop_diagnostics.stop();
+					if let Some(timings) = timings {
+						timings.add_stage_duration(Stage::SemanticDiagnostics, diag_started.elapsed());
+					}
 					return Err(Failure {
 						diagnostics: infos,
 						error: Error::message("compile: TypeScript diagnostics"),
@@ -1108,85 +1274,43 @@ pub(crate) fn compile_project_source_files(
 			}
 		}
 	}
-	stop_diagnostics.stop();
+	let global_wall = global_start.elapsed();
 
-	let stop_transform = crate::timings::start_stage(opts.timings(), Stage::NativeTransformRender);
-	if let Some(progress) = progress {
-		progress.set_phase(crate::progress::Phase::Transforming);
-	}
-	let file_times = progress.is_some_and(crate::progress::BuildProgress::collects_file_times);
-	if !source_files.is_empty()
-		&& let Some(timings) = opts.timings()
-	{
-		timings.mark_project_transformed();
-	}
-	let mut results: Vec<CompiledProjectSourceFile> = Vec::with_capacity(source_files.len());
-	let mut times = Vec::new();
-	if !source_files.is_empty() {
-		if let Some(groups) = fallback_groups {
-			let single_threaded = program.single_threaded() || groups.len() <= 1;
-			let group_results = run_work_group(single_threaded, groups.len(), |group_index| {
-				let group = &groups[group_index];
-				let mut multi = MultiState::new();
-				group
-					.files
-					.iter()
-					.zip(&group.indices)
-					.map(|(&file, &index)| {
-						let started = file_times.then(std::time::Instant::now);
-						let compiled = compile_project_source_file(
-							dir,
-							program,
-							pctx,
-							file,
-							opts,
-							&mut multi,
-							&progress_labels[index],
-						);
-						if let Some(progress) = progress {
-							progress.file_transformed();
-						}
-						(compiled, started.map(|started| started.elapsed()))
-					})
-					.collect::<Vec<_>>()
-			});
-			results.resize_with(source_files.len(), CompiledProjectSourceFile::default);
-			for (group, group_results) in groups.iter().zip(group_results) {
-				for (&index, (result, elapsed)) in group.indices.iter().zip(group_results) {
-					results[index] = result;
-					if let Some(elapsed) = elapsed {
-						times.push(crate::progress::FileTime {
-							file_name: source_files[index].file_name().to_owned(),
-							elapsed,
-						});
+	if used_fallback && !source_files.is_empty() {
+		if let Some(progress) = progress {
+			progress.set_phase(crate::progress::Phase::Transforming);
+		}
+		let transform_start = std::time::Instant::now();
+		let single_threaded = program.single_threaded() || fallback_groups.len() <= 1;
+		let group_results = run_work_group(single_threaded, fallback_groups.len(), |group_index| {
+			let group = &fallback_groups[group_index];
+			let mut multi = MultiState::new();
+			group
+				.files
+				.iter()
+				.zip(&group.indices)
+				.map(|(&file, &index)| {
+					let started = file_times.then(std::time::Instant::now);
+					let compiled = compile_project_source_file(
+						dir,
+						program,
+						pctx,
+						file,
+						opts,
+						&mut multi,
+						&progress_labels[index],
+					);
+					if let Some(progress) = progress {
+						progress.file_transformed();
 					}
-				}
-			}
-		} else {
-			let result_slots: Vec<Mutex<(CompiledProjectSourceFile, Option<std::time::Duration>)>> = (0..source_files
-				.len())
-				.map(|_| Mutex::new((CompiledProjectSourceFile::default(), None)))
-				.collect();
-			program.for_each_checker_group_with_state(source_files, MultiState::new, |multi, checker, index, file| {
-				let started = file_times.then(std::time::Instant::now);
-				let compiled = compile_project_source_file_on_checker(
-					dir,
-					program,
-					pctx,
-					checker,
-					file,
-					opts,
-					multi,
-					&progress_labels[index],
-				);
-				if let Some(progress) = progress {
-					progress.file_transformed();
-				}
-				*lock(&result_slots[index]) = (compiled, started.map(|started| started.elapsed()));
-			});
-			for (index, slot) in result_slots.into_iter().enumerate() {
-				let (result, elapsed) = slot.into_inner().unwrap_or_else(PoisonError::into_inner);
-				results.push(result);
+					(compiled, started.map(|started| started.elapsed()))
+				})
+				.collect::<Vec<_>>()
+		});
+		compiled_results.resize_with(source_files.len(), || None);
+		for (group, group_results) in fallback_groups.iter().zip(group_results) {
+			for (&index, (result, elapsed)) in group.indices.iter().zip(group_results) {
+				compiled_results[index] = Some(result);
 				if let Some(elapsed) = elapsed {
 					times.push(crate::progress::FileTime {
 						file_name: source_files[index].file_name().to_owned(),
@@ -1195,18 +1319,41 @@ pub(crate) fn compile_project_source_files(
 				}
 			}
 		}
+		if let Some(timings) = timings {
+			timings.add_stage_duration(
+				Stage::SemanticDiagnostics,
+				Duration::from_nanos(total_check_ns).saturating_add(global_wall),
+			);
+			timings.add_stage_duration(Stage::NativeTransformRender, transform_start.elapsed());
+		}
+	} else if let Some(timings) = timings {
+		let total_ns = total_check_ns.saturating_add(total_transform_ns);
+		let (check_wall, transform_wall) = if total_ns > 0 {
+			let check_nanos = pass_wall.as_nanos() * u128::from(total_check_ns) / u128::from(total_ns);
+			let check_dur = Duration::from_nanos(u64::try_from(check_nanos).unwrap_or(u64::MAX));
+			(check_dur, pass_wall.saturating_sub(check_dur))
+		} else {
+			(pass_wall, Duration::ZERO)
+		};
+		timings.add_stage_duration(Stage::SemanticDiagnostics, check_wall.saturating_add(global_wall));
+		timings.add_stage_duration(Stage::NativeTransformRender, transform_wall);
+	}
+
+	if !source_files.is_empty()
+		&& let Some(timings) = timings
+	{
+		timings.mark_project_transformed();
 	}
 	if let Some(progress) = progress
 		&& !times.is_empty()
 	{
 		progress.add_file_times(times);
 	}
-	stop_transform.stop();
 
 	// Gate 4 of 4: the transform drain, in file order.
-	let mut outputs = Outputs::new();
-	let mut source_maps = SourceMaps::new();
-	for (index, result) in results.into_iter().enumerate() {
+	let mut outputs = Vec::with_capacity(compiled_results.len());
+	for (index, result) in compiled_results.into_iter().enumerate() {
+		let result = result.unwrap_or_default();
 		if let Some(census) = census {
 			census.record(source_files[index], &prechecks[index], &result);
 			// Only a file that transformed cleanly has output worth keeping.
@@ -1219,12 +1366,14 @@ pub(crate) fn compile_project_source_files(
 				error,
 			});
 		}
-		if !result.source_map.is_empty() {
-			source_maps.insert(format!("{}.map", result.rel_out), result.source_map);
-		}
-		outputs.insert(result.rel_out, result.text);
+		outputs.push(CompiledFileOutput {
+			rel_out: result.rel_out,
+			text: result.text,
+			source_map: (!result.source_map.is_empty()).then_some(result.source_map),
+			source_file: source_files[index],
+		});
 	}
-	Ok((outputs, source_maps))
+	Ok(outputs)
 }
 
 /// `compileProjectProgressLabels`: the verbose `i/n compile <path>` labels.

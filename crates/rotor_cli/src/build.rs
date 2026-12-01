@@ -16,7 +16,7 @@ use crate::cli::{BuildCommand, NonNegative, Positive};
 use crate::json::{JsonDiagnostic, JsonResult};
 use crate::options::{
 	MergedOptions, PartialOptions, find_ts_config_path, merge_project_options, project_compile_options,
-	read_rbxts_layer,
+	read_rbxts_layer, read_rbxts_layer_with_raw,
 };
 use crate::term::Streams;
 use crate::{VERSION, live, report, ui};
@@ -127,6 +127,93 @@ pub fn check_implications(args: &BuildArgs) -> Result<(), Failure> {
 	Ok(())
 }
 
+/// Writes one JSON build result to stdout and returns the exit status.
+fn emit_json_outcome(streams: &mut Streams, dir: &str, outcome: &Outcome) -> Result<(), Failure> {
+	let _ = streams.out.write_all(json_result(dir, outcome).encode().as_bytes());
+	if outcome.error.is_some() {
+		Err(Failure::Reported)
+	} else {
+		Ok(())
+	}
+}
+
+/// Runs one `--json` build pass after fast-noop has been checked.
+fn run_json_build(
+	args: &BuildArgs,
+	opts: &MergedOptions,
+	streams: &mut Streams,
+	dir: &str,
+	ts_config_path: &str,
+	options: &ProjectOptions,
+	timings: Option<&BuildTimings>,
+) -> Result<(), Failure> {
+	// Go logs the concurrency and slot lines before moving the channel to stderr.
+	if opts.verbose {
+		log_concurrency(args, opts);
+	}
+	let _lease = admit(streams);
+	// stdout carries exactly one JSON object, so compiler warnings move to stderr.
+	let previous = logservice::set_output_stderr(true);
+	let outcome = run_build(dir, ts_config_path, options, args.build);
+	let written = finish_timings(timings, &args.timings, outcome.error.is_none());
+	logservice::set_output_stderr(previous);
+	if let Err(error) = written {
+		let _ = writeln!(streams.err, "write timings: {error}");
+		return Err(Failure::Reported);
+	}
+	emit_json_outcome(streams, dir, &outcome)
+}
+
+/// Handles an eligible non-verbose one-shot fast no-op hit before `admit` or `live::run`.
+fn try_run_fast_noop(
+	args: &BuildArgs,
+	opts: &MergedOptions,
+	streams: &mut Streams,
+	dir: &str,
+	ts_config_path: &str,
+	options: &mut ProjectOptions,
+	timings: Option<&BuildTimings>,
+) -> Option<Result<(), Failure>> {
+	if args.build || opts.watch || opts.verbose || opts.write_transformed_files {
+		return None;
+	}
+	let previous_stderr = args.json.then(|| logservice::set_output_stderr(true));
+	let started = Instant::now();
+	let hit = rotor_compile::try_fast_noop_project(dir, options);
+	let Some(built) = hit else {
+		if let Some(previous) = previous_stderr {
+			logservice::set_output_stderr(previous);
+		}
+		options.skip_fast_noop = true;
+		return None;
+	};
+	let outcome = outcome_from_built(built, started.elapsed());
+	let written = finish_timings(timings, &args.timings, outcome.error.is_none());
+	if let Some(previous) = previous_stderr {
+		logservice::set_output_stderr(previous);
+	}
+	if let Err(error) = written {
+		if args.json {
+			let _ = writeln!(streams.err, "write timings: {error}");
+			return Some(Err(Failure::Reported));
+		}
+		return Some(Err(Failure::Runtime(format!("write timings: {error}"))));
+	}
+	if args.json {
+		return Some(emit_json_outcome(streams, dir, &outcome));
+	}
+	let out = streams.out_paint();
+	ui::header(streams.out, out, &["build", &ui::project_name(ts_config_path), ""]);
+	let progress = BuildProgress::new(false);
+	let shown = report::Shown {
+		config_path: ts_config_path,
+		solution: false,
+		max_errors: args.max_errors,
+	};
+	let failed = report::build(streams, &shown, &outcome, &progress);
+	Some(if failed { Err(Failure::Reported) } else { Ok(()) })
+}
+
 /// `sloptor build`
 ///
 /// # Errors
@@ -146,7 +233,7 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 		&args.build_path
 	};
 	let ts_config_path = find_ts_config_path(project_path).map_err(Failure::Runtime)?;
-	let rbxts = read_rbxts_layer(&ts_config_path).map_err(Failure::Runtime)?;
+	let (rbxts, raw_rbxts) = read_rbxts_layer_with_raw(&ts_config_path).map_err(Failure::Runtime)?;
 	let mut opts = merge_project_options(MergedOptions::default(), &[rbxts.as_ref(), Some(&args.opts)]);
 	opts.argv = Some(args.opts.clone());
 	opts.emit_declaration_only = args.emit_declaration_only;
@@ -157,6 +244,9 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 	if opts.watch {
 		return run_watch(args, streams, &ts_config_path, opts);
 	}
+	if cfg!(not(test)) && !args.emit_declaration_only && !args.build {
+		rotor_tsrs::allow_lazy_dts_for_one_shot_build();
+	}
 	if !args.timings.is_empty() {
 		prepare_timings_path(&args.timings)
 			.map_err(|error| Failure::Runtime(format!("cannot prepare timings output: {error}")))?;
@@ -165,6 +255,7 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 	logservice::set_verbose(opts.verbose);
 	let dir = gopath::dir(&ts_config_path);
 	let mut options = project_compile_options(&ts_config_path, &opts);
+	options.set_preloaded_rbxts_options(&ts_config_path, raw_rbxts);
 	if cfg!(not(test)) {
 		options.leak_program_on_exit = true;
 	}
@@ -175,34 +266,48 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 	});
 	options.timings.clone_from(&timings);
 
-	if args.json {
-		// Go logs the concurrency and slot lines before moving the channel to stderr.
-		if opts.verbose {
-			log_concurrency(args, &opts);
-		}
-		let _lease = admit(streams);
-		// stdout carries exactly one JSON object, so compiler warnings move to stderr.
-		let previous = logservice::set_output_stderr(true);
-		let outcome = run_build(&dir, &ts_config_path, &options, args.build);
-		let written = finish_timings(timings.as_deref(), &args.timings, outcome.error.is_none());
-		logservice::set_output_stderr(previous);
-		if let Err(error) = written {
-			let _ = writeln!(streams.err, "write timings: {error}");
-			return Err(Failure::Reported);
-		}
-		let _ = streams.out.write_all(json_result(&dir, &outcome).encode().as_bytes());
-		return if outcome.error.is_some() {
-			Err(Failure::Reported)
-		} else {
-			Ok(())
-		};
+	if let Some(early) = try_run_fast_noop(
+		args,
+		&opts,
+		streams,
+		&dir,
+		&ts_config_path,
+		&mut options,
+		timings.as_deref(),
+	) {
+		return early;
 	}
 
+	if args.json {
+		return run_json_build(
+			args,
+			&opts,
+			streams,
+			&dir,
+			&ts_config_path,
+			&options,
+			timings.as_deref(),
+		);
+	}
+
+	run_styled_build(args, &opts, streams, &dir, &ts_config_path, options, timings.as_ref())
+}
+
+/// Runs one styled build pass after fast-noop has been checked.
+fn run_styled_build(
+	args: &BuildArgs,
+	opts: &MergedOptions,
+	streams: &mut Streams,
+	dir: &str,
+	ts_config_path: &str,
+	mut options: ProjectOptions,
+	timings: Option<&Arc<BuildTimings>>,
+) -> Result<(), Failure> {
 	let out = streams.out_paint();
 	let header_target = if args.build {
-		ui::rel_for_display(&ts_config_path)
+		ui::rel_for_display(ts_config_path)
 	} else {
-		ui::project_name(&ts_config_path)
+		ui::project_name(ts_config_path)
 	};
 	let builders = args.build.then(|| {
 		let mut entry = ProjectOptions::default();
@@ -223,7 +328,7 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 		],
 	);
 	if opts.verbose {
-		log_concurrency(args, &opts);
+		log_concurrency(args, opts);
 	}
 	let _lease = admit(streams);
 	if opts.write_transformed_files {
@@ -233,8 +338,8 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 			"--write-transformed-files is not supported by sloptor (rbxtsc transformer-plugin debug output); ignoring it",
 		);
 	}
-	if std::fs::metadata(gopath::join(&[&dir, "package.json"])).is_ok()
-		&& std::fs::metadata(gopath::join(&[&dir, "node_modules"])).is_err()
+	if std::fs::metadata(gopath::join(&[dir, "package.json"])).is_ok()
+		&& std::fs::metadata(gopath::join(&[dir, "node_modules"])).is_err()
 	{
 		ui::warn(
 			streams.out,
@@ -242,7 +347,7 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 			&format!(
 				"{} has a package.json but no node_modules, so type packages (@rbxts/*) cannot resolve; install \
 				 dependencies first",
-				gopath::base(&dir)
+				gopath::base(dir)
 			),
 		);
 	}
@@ -251,7 +356,7 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 	options.progress = Some(Arc::clone(&progress));
 	// --verbose reports the phases, so it keeps a timing report even without --timings.
 	let report_timings = timings
-		.clone()
+		.cloned()
 		.or_else(|| opts.verbose.then(|| Arc::new(BuildTimings::new())));
 	options.timings.clone_from(&report_timings);
 	let view = live::View {
@@ -261,12 +366,12 @@ fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
 		out,
 	};
 	let outcome = live::run(streams, &progress, view, || {
-		run_build(&dir, &ts_config_path, &options, args.build)
+		run_build(dir, ts_config_path, &options, args.build)
 	});
-	finish_timings(timings.as_deref(), &args.timings, outcome.error.is_none())
+	finish_timings(timings.map(Arc::as_ref), &args.timings, outcome.error.is_none())
 		.map_err(|error| Failure::Runtime(format!("write timings: {error}")))?;
 	let shown = report::Shown {
-		config_path: &ts_config_path,
+		config_path: ts_config_path,
 		solution: args.build,
 		max_errors: args.max_errors,
 	};
