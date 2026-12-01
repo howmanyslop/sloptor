@@ -40,6 +40,7 @@ const gray = ansi.hex("8b8b8b");
 const rule = ansi.hex("55595f");
 
 const TOOL_COLORS: ReadonlyMap<string, Paint> = new Map([
+	["rbxts-rs", ansi.hex("f08080")],
 	["rbxtsc", ansi.hex("8fb4ff")],
 	["rbxtsc-rs", ansi.hex("d99cff")],
 	["rbxtsgo", ansi.hex("ffb454")],

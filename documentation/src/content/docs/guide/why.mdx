@@ -1,6 +1,6 @@
 ---
 title: "Why sloptor"
-description: "How sloptor compares with rbxtsc, rbxtsgo, and rbxtsc-rs: benchmark numbers and extra features, plus the cases where rbxtsgo is the better pick."
+description: "How sloptor compares with rbxtsc, rbxtsgo, rbxtsc-rs, and rbxts-rs: benchmark numbers and extra features, plus the cases where rbxtsgo is the better pick."
 ---
 
 import BenchmarkSummary from "$components/benchmark-summary.astro";
@@ -17,6 +17,7 @@ import {
 export const mean = (scenario, metric, rival) => `${formatRatio(getAverage(scenario, METRICS[metric], rival).mean)}×`;
 export const rbxtscCold = getAverage("cold", METRICS.time, "rbxtsc");
 export const rbxtscRsFailed = getFailedProjects("cold", "rbxtsc-rs");
+export const rbxtsRsFailed = getFailedProjects("cold", "rbxts-rs");
 export const helloCold = getReport("cold").comparisons.find(({ project }) => project === "hello");
 export const helloGap = formatMilliseconds(getRival(helloCold, "rbxtsgo").median - helloCold.sloptor.median);
 export const wideCold = getReport("cold").comparisons.find(({ project }) => project === "wide");
@@ -27,7 +28,7 @@ There are already two other ways to build a roblox-ts project. One is `rbxtsc` i
 
 ## The numbers
 
-On the [benchmark projects](/sloptor/benchmarks/), a cold sloptor build is {mean("cold", "time", "rbxtsgo")} faster than rbxtsgo, {mean("cold", "time", "rbxtsc-rs")} faster than rbxtsc-rs, and {mean("cold", "time", "rbxtsc")} faster than rbxtsc. A no-op rebuild is {mean("incremental", "time", "rbxtsgo")}, {mean("incremental", "time", "rbxtsc-rs")}, and {mean("incremental", "time", "rbxtsc")} faster. Those are geometric means over seven projects, from one file to 401.{rbxtscRsFailed.length > 0 && ` rbxtsc-rs failed every run of ${rbxtscRsFailed.join(", ")}, so its means leave ${rbxtscRsFailed.length === 1 ? "that project" : "those projects"} out.`}
+On the [benchmark projects](/sloptor/benchmarks/), a cold sloptor build is {mean("cold", "time", "rbxtsgo")} faster than rbxtsgo, {mean("cold", "time", "rbxtsc-rs")} faster than rbxtsc-rs, {mean("cold", "time", "rbxts-rs")} faster than rbxts-rs, and {mean("cold", "time", "rbxtsc")} faster than rbxtsc. A no-op rebuild is {mean("incremental", "time", "rbxtsgo")}, {mean("incremental", "time", "rbxtsc-rs")}, {mean("incremental", "time", "rbxts-rs")}, and {mean("incremental", "time", "rbxtsc")} faster. Those are geometric means over seven projects, from one file to 401.{rbxtscRsFailed.length > 0 && ` rbxtsc-rs failed every run of ${rbxtscRsFailed.join(", ")}, so its means leave ${rbxtscRsFailed.length === 1 ? "that project" : "those projects"} out.`}{rbxtsRsFailed.length > 0 && ` rbxts-rs failed every run of ${rbxtsRsFailed.join(", ")}, so its means leave ${rbxtsRsFailed.length === 1 ? "that project" : "those projects"} out.`}
 
 <BenchmarkSummary />
 
@@ -68,5 +69,6 @@ And `rbxtsc` stays the reference. The numbers and byte-comparisons on this page 
 - [**typescript-go**](https://github.com/microsoft/typescript-go) and [**tsrs**](https://github.com/oxc-project/tsrs) are the native TypeScript compiler and its Rust port that sloptor type-checks with.
 - [**rbxtsgo**](https://github.com/plasma-node/rbxtsgo) is the other native roblox-ts compiler, written in Go on TypeScript 7's Go compiler. It's one of the other native tools in the benchmarks.
 - [**rbxtsc-rs**](https://github.com/michaelmitchell-bit/rbxtsc-rs) is an experimental Rust port of roblox-ts and Flamework, built on tsc-rs, a different Rust port of TypeScript 7 than tsrs. It's the third rival in the benchmarks.
+- [**rbxts-rs**](https://github.com/rbxts-rs/rbxts-rs) is a Rust port of roblox-ts built on tsrs (TypeScript 7.1), focused on byte-for-byte output parity with stock roblox-ts. It's the fourth rival in the benchmarks.
 
 See [Architecture](/sloptor/architecture/) for how the pieces fit, and [Migrate from rbxtsc](/sloptor/guide/migrate/) when you're ready to switch.

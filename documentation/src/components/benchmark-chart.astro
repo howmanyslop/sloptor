@@ -2,16 +2,26 @@
 import { HEADLINE_FILES, HEADLINE_TIMINGS } from "$data/benchmarks";
 
 const TICK_STEP = 400;
+
+// oxlint-disable-next-line small-rules/no-known-value-widening -- this is required.
 const TOOL_COLORS: Readonly<Record<string, string>> = {
 	rbxtsc: "var(--data-2)",
 	"rbxtsc-rs": "var(--data-4)",
+	"rbxts-rs": "var(--data-5)",
 	rbxtsgo: "var(--data-3)",
 	sloptor: "var(--data-1)",
 };
 
-const slowest = Math.max(...HEADLINE_TIMINGS.map(({ milliseconds }) => milliseconds));
+let slowest = 0;
+
+for (const { milliseconds } of HEADLINE_TIMINGS) {
+	if (milliseconds > slowest) {
+		slowest = milliseconds;
+	}
+}
+
 const scaleMax = Math.ceil(slowest / TICK_STEP) * TICK_STEP;
-const ticks = Array.from({ length: scaleMax / TICK_STEP + 1 }, (_, index) => index * TICK_STEP);
+const ticks = Array.from({ length: scaleMax / TICK_STEP + 1 }, (__, index) => index * TICK_STEP);
 
 function toPercent(milliseconds: number): string {
 	return `${(milliseconds / scaleMax) * 100}%`;

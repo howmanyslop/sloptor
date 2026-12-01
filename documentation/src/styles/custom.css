@@ -15,6 +15,7 @@
 	--grape: #7a2e8f;
 	--ts-blue: #1f5f9e;
 	--copper: #a8431f;
+	--teal: #0f6b6b;
 	--slime: #c3ec6a;
 	--tangerine: #ffb070;
 	--focus: var(--brine);
@@ -22,6 +23,7 @@
 	--data-2: var(--ts-blue);
 	--data-3: var(--copper);
 	--data-4: var(--brine);
+	--data-5: var(--teal);
 	--riso-a: var(--slime);
 	--riso-b: var(--tangerine);
 
@@ -94,6 +96,7 @@
 	--grape: #d59be6;
 	--ts-blue: #7fb4ec;
 	--copper: #f2a073;
+	--teal: #6fd0c8;
 	--slime: #5c8a1a;
 	--tangerine: #b8642a;
 
@@ -909,6 +912,11 @@ main:has(.note-row) .sl-container {
 	border-top-style: dashed;
 }
 
+.legend-item--rbxts-rs::before {
+	border-top-color: var(--data-5);
+	border-top-style: dashed;
+}
+
 .figure-links {
 	display: flex;
 	flex-direction: column;
@@ -1266,6 +1274,10 @@ main:has(.note-row) .sl-container {
 
 .bench-tooltip-row--rbxtsc-rs span:first-child::before {
 	border-top: 2px dashed var(--data-4);
+}
+
+.bench-tooltip-row--rbxts-rs span:first-child::before {
+	border-top: 2px dashed var(--data-5);
 }
 
 .bench-tooltip-row span:last-child {

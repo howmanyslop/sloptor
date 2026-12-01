@@ -2,6 +2,7 @@ import { access, mkdir } from "node:fs/promises";
 import os from "node:os";
 import nodePath from "node:path";
 import process from "node:process";
+import { regex } from "arktype";
 import { exec } from "tinyexec";
 
 import type { Rival } from "./benchmark-statistics-utilities";
@@ -37,6 +38,7 @@ export interface ResolveRivalsOptions {
 	 */
 	readonly projects: ReadonlyArray<string>;
 	readonly rbxtscRsPath: string | undefined;
+	readonly rbxtsRsPath: string | undefined;
 	readonly reuse: boolean;
 }
 
@@ -59,6 +61,17 @@ const RBXTSC_RS_COMMIT = "3f53d667153766a60958ec910210d4bf9ba75162";
 // it isn't under the temp directory either.
 const RBXTSC_RS_DIRECTORY = nodePath.join(os.homedir(), ".cache", "sloptor-benchmark", "rbxtsc-rs");
 const RBXTSC_RS_BINARY = nodePath.join(RBXTSC_RS_DIRECTORY, "target", "rbxts", "rbxtsc-rs");
+
+const RBXTS_RS_REPOSITORY = "https://github.com/rbxts-rs/rbxts-rs";
+const RBXTS_RS_COMMIT = "1f83eba0d93dfef4bf984ec57cfc3be653df9b96";
+const RBXTS_RS_DIRECTORY = nodePath.join(os.homedir(), ".cache", "sloptor-benchmark", "rbxts-rs");
+const RBXTS_RS_BINARY = nodePath.join(
+	RBXTS_RS_DIRECTORY,
+	"target",
+	"release",
+	process.platform === "win32" ? "rbxtsc.exe" : "rbxtsc",
+);
+export const RBXTS_RS_TSCONFIG_NAME = "tsconfig.rbxts-rs.json";
 
 const WHITESPACE_PATTERN = /\s/u;
 const ESCAPED_DOUBLE_QUOTE = String.raw`\"`;
@@ -232,11 +245,87 @@ async function resolveRbxtscRsAsync(options: ResolveRivalsOptions): Promise<Benc
 	};
 }
 
+async function buildRbxtsRsAsync(log: ToolLog): Promise<string> {
+	if (!(await checkPathExistsAsync(nodePath.join(RBXTS_RS_DIRECTORY, ".git")))) {
+		log.start("cloning rbxts-rs");
+		await mkdir(nodePath.dirname(RBXTS_RS_DIRECTORY), { recursive: true });
+		await runAsync("git", ["clone", RBXTS_RS_REPOSITORY, RBXTS_RS_DIRECTORY]);
+	}
+
+	const checkout = ["-C", RBXTS_RS_DIRECTORY, "checkout", "--detach", RBXTS_RS_COMMIT];
+	try {
+		await runAsync("git", checkout);
+	} catch {
+		await runAsync("git", ["-C", RBXTS_RS_DIRECTORY, "fetch", "origin"]);
+		await runAsync("git", checkout);
+	}
+
+	log.start(`building rbxts-rs ${RBXTS_RS_COMMIT.slice(0, 7)}`);
+
+	const cargoArguments = [
+		"build",
+		"--release",
+		"-p",
+		"rbxts_cli",
+		"--target-dir",
+		nodePath.join(RBXTS_RS_DIRECTORY, "target"),
+	];
+
+	if (process.platform === "darwin") {
+		cargoArguments.push("--features", "notify/macos_kqueue");
+	} else {
+		cargoArguments.push("--locked");
+	}
+
+	await runAsync("cargo", cargoArguments, { cwd: RBXTS_RS_DIRECTORY });
+	log.success("built rbxts-rs");
+
+	return RBXTS_RS_BINARY;
+}
+
+// oxlint-disable-next-line unicorn/prefer-string-raw -- arkregex
+const RBXTS_RS_VERSION_REGEXP = regex("^rbxts-rs-version:\\s*(?<version>\\S+)", "mu");
+
+async function getRbxtsRsVersionAsync(binary: string): Promise<string> {
+	try {
+		const info = await runAsync(binary, ["--build-info"]);
+		const match = RBXTS_RS_VERSION_REGEXP.exec(info);
+		if (match?.groups.version !== undefined) return match.groups.version;
+	} catch {
+		// Fall through to git hash.
+	}
+
+	try {
+		return await runAsync("git", ["rev-parse", "--short", "HEAD"], { cwd: nodePath.dirname(binary) });
+	} catch {
+		return "unknown";
+	}
+}
+
+async function findRbxtsRsBinaryAsync({ build, log, rbxtsRsPath, reuse }: ResolveRivalsOptions): Promise<string> {
+	if (rbxtsRsPath !== undefined) return nodePath.resolve(repositoryRoot, rbxtsRsPath);
+	if (reuse || !build) return RBXTS_RS_BINARY;
+
+	return buildRbxtsRsAsync(log);
+}
+
+async function resolveRbxtsRsAsync(options: ResolveRivalsOptions): Promise<BenchmarkTool> {
+	const binary = await findRbxtsRsBinaryAsync(options);
+
+	return {
+		name: "rbxts-rs",
+		getCommand: (directory, checkers) =>
+			`${quoteForHyperfine(binary)} -p ${quoteForHyperfine(nodePath.join(directory, RBXTS_RS_TSCONFIG_NAME))} --checkers ${checkers}`,
+		version: await getRbxtsRsVersionAsync(binary),
+	};
+}
+
 /**
  * Adding a rival means adding it to `RIVALS` and writing its resolver here. The
  * record type makes a missing entry a compile error.
  */
 const RIVAL_RESOLVERS: Readonly<Record<Rival, (options: ResolveRivalsOptions) => Promise<BenchmarkTool>>> = {
+	"rbxts-rs": resolveRbxtsRsAsync,
 	rbxtsc: resolveRbxtscAsync,
 	"rbxtsc-rs": resolveRbxtscRsAsync,
 	rbxtsgo: resolveRbxtsgoAsync,

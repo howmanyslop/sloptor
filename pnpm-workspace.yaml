@@ -130,7 +130,7 @@ catalogs:
     jiti: 2.7.0
     pncat: 0.13.4
     skills: 1.7.6
-    tsrs: 0.22.0-ts7.1.0-beta
+    tsrs: 7.1.0-beta.tsrs7
     typescript: ^6
   types:
     "@total-typescript/ts-reset": 0.6.1

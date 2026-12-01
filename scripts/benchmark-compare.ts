@@ -12,6 +12,7 @@ import { getComparison, isHyperfineOutput, RIVALS, SCENARIOS } from "$utilities/
 import {
 	compareDirectory,
 	quoteForHyperfine,
+	RBXTS_RS_TSCONFIG_NAME,
 	resolveRivalsAsync,
 	resolveSloptorAsync,
 	runAsync,
@@ -54,11 +55,16 @@ interface SummaryOptions {
 
 const DEFAULT_PROJECTS = ["hello", "algorithms", "containers", "async", "roblox-api", "obby", "wide"];
 
+// Only the keys rewritten for rbxts-rs are declared; arktype keeps the rest.
+const parseTsconfig = type("string.json.parse").to({
+	"compilerOptions?": { "baseUrl?": "string" },
+});
+
 // Everything a build leaves behind, so a cold run starts from nothing.
 const BUILD_OUTPUTS = ["out", "include", ".rotor"];
 
 const { command, log } = createScriptCommand(
-	"1.4.0",
+	"1.5.0",
 	"Benchmarks sloptor against rivals on the fixtures in benchmarks/compare. Defaults to building and running the local release sloptor binary; pass --use-mise to opt into mise's sloptor. Needs hyperfine 2.x, mise for rbxtsgo, and `pnpm install --ignore-workspace` run once inside each fixture for rbxtsc. rbxtsc-rs has no releases, so it is cloned and built into ~/.cache/sloptor-benchmark unless you pass --rbxtsc-rs.",
 );
 
@@ -191,6 +197,29 @@ function getPrepareParameters(scenario: Scenario, directory: string, editPrepare
 	return [];
 }
 
+async function writeRbxtsRsTsconfigAsync(directory: string): Promise<string> {
+	const path = nodePath.join(directory, "tsconfig.json");
+	const config = parseTsconfig(await readFile(path, "utf8"));
+	if (config instanceof type.errors) {
+		throw new TypeError(`Unexpected tsconfig in ${path}: ${config.summary}`);
+	}
+
+	const baseUrl = config.compilerOptions?.baseUrl;
+	// JSON.stringify drops undefined properties, removing them from the file.
+	const compilerOptions = {
+		...config.compilerOptions,
+		baseUrl: undefined,
+		downlevelIteration: undefined,
+		module: "preserve",
+		moduleResolution: "bundler",
+		...(baseUrl === undefined ? undefined : { paths: { "*": [`./${baseUrl}/*`] } }),
+	};
+
+	const targetPath = nodePath.join(directory, RBXTS_RS_TSCONFIG_NAME);
+	await writeFile(targetPath, `${JSON.stringify({ ...config, compilerOptions }, undefined, "\t")}\n`, "utf8");
+	return targetPath;
+}
+
 async function measureAsync(
 	project: string,
 	scenario: Scenario,
@@ -201,6 +230,9 @@ async function measureAsync(
 	if (reuse) return readHyperfineOutputAsync(output);
 
 	const editFixture = scenario === "edit" ? await setupEditFixtureAsync(directory) : undefined;
+	const rbxtsRsTsconfig = tools.some((tool) => tool.name === "rbxts-rs")
+		? await writeRbxtsRsTsconfigAsync(directory)
+		: undefined;
 
 	const parameters = [
 		"-N",
@@ -226,6 +258,10 @@ async function measureAsync(
 		if (editFixture !== undefined) {
 			await writeFile(editFixture.targetFile, editFixture.originalContent, "utf8");
 			await rm(editFixture.tempDirectory, { force: true, recursive: true });
+		}
+
+		if (rbxtsRsTsconfig !== undefined) {
+			await rm(rbxtsRsTsconfig, { force: true });
 		}
 
 		await cleanAsync(project);
@@ -309,7 +345,11 @@ command
 		"--rbxtsc-rs <path:string>",
 		"Explicit path to an rbxtsc-rs binary. Without it, the pinned commit is cloned into ~/.cache/sloptor-benchmark and built.",
 	)
-	.option("--no-build", "Don't build sloptor or rbxtsc-rs. Use whatever binary is already there.")
+	.option(
+		"--rbxts-rs <path:string>",
+		"Explicit path to an rbxts-rs binary. Without it, the pinned commit is cloned into ~/.cache/sloptor-benchmark and built.",
+	)
+	.option("--no-build", "Don't build sloptor, rbxtsc-rs, or rbxts-rs. Use whatever binary is already there.")
 	.option("--summary <file:string>", "Also write the documentation site's data to this file.")
 	.action(
 		async ({
@@ -319,6 +359,7 @@ command
 			out,
 			projects,
 			rbxtscRs: rbxtscRsPath,
+			rbxtsRs: rbxtsRsPath,
 			reuse,
 			runs,
 			scenarios,
@@ -341,6 +382,7 @@ command
 					log,
 					projects,
 					rbxtscRsPath,
+					rbxtsRsPath,
 					reuse: isReuse,
 				});
 				const tools = [sloptor, ...rivals];
