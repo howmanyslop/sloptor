@@ -273,8 +273,12 @@ impl ProjectOptions {
 	/// Seeds pre-parsed `rbxts` options for `config_path` so
 	/// [`crate::output::build_project_with_options`] does not re-read `tsconfig.json` during setup.
 	pub fn set_preloaded_rbxts_options(&mut self, config_path: &str, options: Option<RbxtsOptions>) {
-		let abs = gopath::abs(config_path).unwrap_or_else(|_| config_path.to_owned());
-		let normalized = tspath::normalize_path(&gopath::to_slash(&abs));
+		let normalized = if Path::new(config_path).is_absolute() {
+			tspath::normalize_path(&gopath::to_slash(config_path))
+		} else {
+			let abs = gopath::abs(config_path).unwrap_or_else(|_| config_path.to_owned());
+			tspath::normalize_path(&gopath::to_slash(&abs))
+		};
 		self.preloaded_rbxts_options = Some((normalized, options.map(Arc::new)));
 	}
 

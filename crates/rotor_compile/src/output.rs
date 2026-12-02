@@ -772,46 +772,64 @@ fn build_after_copy(
 				FxHashMap::default(),
 			)
 		} else {
+			type ManifestStampResult = Result<Option<(Option<crate::output_stamps::FileStamp>, [u8; 32])>, Error>;
 			let has_rojo_or_gate = rojo_cache.is_some() || gate.persist.is_some();
 			let input_stamps_ref = &input_stamps;
 			let rojo_cache_ref = &rojo_cache;
 			let gate_ref = &gate;
-			let (stamps_ok, gate_result, manifest_result, owned_outputs, output_stamps) =
+			let persist_stamps = || {
+				writer.persist_stamps();
+				if !input_stamps_ref.is_empty() {
+					crate::input_stamps::InputStampCache::save(dir, input_stamps_ref);
+				}
+			};
+			let persist_rojo_and_gate = || {
+				if let Some(cache) = rojo_cache_ref {
+					if refresh_rojo_cache {
+						cache.refresh();
+					}
+					cache.persist();
+				}
+				if fast_noop_eligible {
+					gate_ref.persist_with_stamp()
+				} else {
+					gate_ref.persist().map(|()| None)
+				}
+			};
+			let persist_manifest = || -> ManifestStampResult {
+				if !manifest_changed {
+					return Ok(None);
+				}
+				let data = encode_incremental_manifest(&manifest, original_program);
+				if incremental || fast_noop_eligible {
+					let written = write_incremental_manifest_data_with_stamp(manifest_path, &data)?;
+					if incremental
+						&& !manifest.files.is_empty()
+						&& let (Some(stamp), digest) = written
+					{
+						write_manifest_mirror(
+							original_program.get_current_directory(),
+							manifest_path,
+							original_program.options().preserve_symlinks.is_true(),
+							stamp,
+							digest,
+							&manifest,
+						);
+					}
+					Ok(Some(written))
+				} else {
+					write_incremental_manifest_data(manifest_path, &data)?;
+					Ok(None)
+				}
+			};
+			let parallel_persist = rotor_tsrs::threads::worker_pool_threads() > 1
+				&& !opts.single_threaded.unwrap_or(false)
+				&& (has_rojo_or_gate || manifest_changed || fast_noop_eligible);
+			let (stamps_ok, gate_result, manifest_result, owned_outputs, output_stamps) = if parallel_persist {
 				rotor_tsrs::threads::scope_io(|scope| {
-					let stamps_handle = scope.spawn(|| {
-						writer.persist_stamps();
-						if !input_stamps_ref.is_empty() {
-							crate::input_stamps::InputStampCache::save(dir, input_stamps_ref);
-						}
-					});
-					let gate_handle = has_rojo_or_gate.then(|| {
-						scope.spawn(|| {
-							if let Some(cache) = rojo_cache_ref {
-								if refresh_rojo_cache {
-									cache.refresh();
-								}
-								cache.persist();
-							}
-							gate_ref.persist_with_stamp()
-						})
-					});
-					let manifest_result = manifest_changed
-						.then(|| {
-							let data = encode_incremental_manifest(&manifest, original_program);
-							let written = write_incremental_manifest_data_with_stamp(manifest_path, &data)?;
-							if let (Some(stamp), digest) = written {
-								write_manifest_mirror(
-									original_program.get_current_directory(),
-									manifest_path,
-									original_program.options().preserve_symlinks.is_true(),
-									stamp,
-									digest,
-									&manifest,
-								);
-							}
-							Ok::<_, Error>(written)
-						})
-						.transpose();
+					let stamps_handle = scope.spawn(persist_stamps);
+					let gate_handle = has_rojo_or_gate.then(|| scope.spawn(persist_rojo_and_gate));
+					let manifest_result = persist_manifest();
 					let owned_outputs = collect_owned_output_paths(
 						dir,
 						&current_manifest.outputs,
@@ -829,7 +847,27 @@ fn build_after_copy(
 							.unwrap_or_else(|_| Err(Error::message("compile: persist copy-files gate panicked")))
 					});
 					(stamps_ok, gate_result, manifest_result, owned_outputs, output_stamps)
-				});
+				})
+			} else {
+				persist_stamps();
+				let gate_result = if has_rojo_or_gate {
+					persist_rojo_and_gate()
+				} else {
+					Ok(None)
+				};
+				let manifest_result = persist_manifest();
+				let owned_outputs = collect_owned_output_paths(
+					dir,
+					&current_manifest.outputs,
+					&[&copy_files_gate.owned_outputs, include_outputs],
+				);
+				let output_stamps = if fast_noop_eligible {
+					writer.known_output_stamps()
+				} else {
+					FxHashMap::default()
+				};
+				(true, gate_result, manifest_result, owned_outputs, output_stamps)
+			};
 			if !stamps_ok {
 				stop_persistence.stop();
 				return Err(Error::message("compile: persist output stamps panicked").into());

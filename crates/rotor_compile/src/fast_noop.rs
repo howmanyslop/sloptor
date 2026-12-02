@@ -62,7 +62,7 @@ struct FastNoopFileRef<'a> {
 	sha256: Option<&'a [u8; 32]>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 impl FastNoopFileEntry {
 	fn as_ref(&self) -> FastNoopFileRef<'_> {
 		FastNoopFileRef {
@@ -751,7 +751,7 @@ fn validate_metadata_against_ref(
 /// Validates a directory batch via a single `fs::read_dir` scan. On Windows, `DirEntry::metadata`
 /// reads cached `WIN32_FIND_DATAW` with zero extra `CreateFileW` syscalls, avoiding per-file
 /// NTFS/Defender overhead while also handling reparse points (junctions/symlinks).
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn validate_dir_batch(
 	parent: &str,
 	entries: &[&FastNoopFileEntry],

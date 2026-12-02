@@ -26,16 +26,10 @@ use crate::tsconfig;
 /// File name of the synthetic `$env` declaration (`envdecl.go`).
 pub const ENV_DECL_FILE_NAME: &str = "__rotor_env.d.ts";
 
-/// Configures process-wide `tsrs` fast defaults while keeping Go checker assignment and fork orderings.
+/// Configures process-wide `tsrs` compatibility defaults for rotor's fork orderings.
 pub fn init_tsrs_defaults() {
 	static INIT: Once = Once::new();
 	INIT.call_once(|| {
-		if std::env::var_os("TSRS_FAST").is_none_or(|v| v != "0") {
-			tsrs_core::fast::set_enabled(true);
-		}
-		if std::env::var_os("TSRS_CHECKER_ASSIGNMENT").is_none_or(|v| v.is_empty()) {
-			let _ = tsrs_compiler::set_checker_assignment_from_cli("go");
-		}
 		tsrs_core::compat::set_rotor_fork(true);
 	});
 }
@@ -755,10 +749,17 @@ pub fn load_project_in_cached(
 	let fs = project_fs(&config_path);
 	let parsed = parse_command_line(&directory, &config_path, &fs, options)?;
 	init_tsrs_defaults();
+	let has_empty_types = parsed
+		.compiler_options()
+		.is_some_and(|o| o.types.as_ref().is_some_and(Vec::is_empty));
+	let lazy_dts_env = std::env::var_os("TSRS_LAZY_DTS");
 	let use_lazy_dts = cache.is_none()
+		&& !has_empty_types
 		&& (ALLOW_ONE_SHOT_LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed)
-			|| std::env::var_os("TSRS_LAZY_DTS").is_some_and(|v| v == "1"));
-	if use_lazy_dts && tsrs_compiler::lazy_dts_allowed() {
+			|| lazy_dts_env.as_deref().is_some_and(|v| v == "1"))
+		&& lazy_dts_env.as_deref().is_none_or(|v| v != "0" && v != "off")
+		&& !tsrs_core::ptr::shared_check::enabled();
+	if use_lazy_dts {
 		tsrs_compiler::enable_lazy_dts();
 		tsrs_compiler::set_force_global_libs(false);
 	}
