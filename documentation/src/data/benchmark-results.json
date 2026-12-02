@@ -52,54 +52,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 69.769,
+							"cpu": 67.587,
 							"failed": 0,
-							"instructions": 776.71,
-							"median": 36.241,
-							"memory": 59.766,
+							"instructions": 791.974,
+							"median": 32.621,
+							"memory": 60.573,
 							"runs": 40,
-							"spread": 8.433
+							"spread": 0.958
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 39.328,
+							"cpu": 39.124,
 							"failed": 0,
-							"instructions": 504.373,
-							"median": 25.706,
-							"memory": 58.728,
+							"instructions": 502.29,
+							"median": 25.631,
+							"memory": 58.762,
 							"runs": 40,
-							"spread": 1.025
+							"spread": 2.371
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 40.302,
+							"cpu": 37.468,
 							"failed": 0,
-							"instructions": 378.269,
-							"median": 26.609,
-							"memory": 38.863,
+							"instructions": 373.506,
+							"median": 24.313,
+							"memory": 38.784,
 							"runs": 40,
-							"spread": 26.835
+							"spread": 2.872
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 878.81,
+							"cpu": 871.718,
 							"failed": 0,
-							"instructions": 10574.193,
-							"median": 464.361,
-							"memory": 237.767,
+							"instructions": 10545.019,
+							"median": 468.165,
+							"memory": 238.532,
 							"runs": 40,
-							"spread": 96.644
+							"spread": 110.587
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 27.392,
+						"cpu": 25.69,
 						"failed": 0,
-						"instructions": 339.773,
-						"median": 21.229,
-						"memory": 35.752,
+						"instructions": 315.181,
+						"median": 19.563,
+						"memory": 31.784,
 						"runs": 40,
-						"spread": 1.401
+						"spread": 1.411
 					}
 				},
 				{
@@ -107,54 +107,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 112.221,
+							"cpu": 113.929,
 							"failed": 0,
-							"instructions": 1245.333,
-							"median": 44.42,
-							"memory": 76.204,
+							"instructions": 1262.04,
+							"median": 43.261,
+							"memory": 76.428,
 							"runs": 40,
-							"spread": 4.394
+							"spread": 1.312
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 62.365,
+							"cpu": 62.221,
 							"failed": 0,
-							"instructions": 749.075,
-							"median": 31.888,
-							"memory": 66.862,
+							"instructions": 748.798,
+							"median": 31.302,
+							"memory": 67.004,
 							"runs": 40,
-							"spread": 0.865
+							"spread": 3.299
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 48.742,
+							"cpu": 52.289,
 							"failed": 40,
-							"instructions": 450.604,
-							"median": 27.32,
-							"memory": 42.732,
+							"instructions": 449.936,
+							"median": 27.563,
+							"memory": 42.78,
 							"runs": 40,
-							"spread": 0.624
+							"spread": 0.597
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1531.588,
+							"cpu": 1524.297,
 							"failed": 0,
-							"instructions": 16946.488,
-							"median": 749.639,
-							"memory": 260.668,
+							"instructions": 16974.927,
+							"median": 753.731,
+							"memory": 259.334,
 							"runs": 40,
-							"spread": 46.002
+							"spread": 44.149
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 44.114,
+						"cpu": 42.09,
 						"failed": 0,
-						"instructions": 498.172,
-						"median": 25.657,
-						"memory": 44.629,
+						"instructions": 470.96,
+						"median": 23.956,
+						"memory": 40.135,
 						"runs": 40,
-						"spread": 0.925
+						"spread": 0.434
 					}
 				},
 				{
@@ -162,54 +162,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 97.387,
+							"cpu": 94.501,
 							"failed": 0,
-							"instructions": 1055.887,
-							"median": 39.76,
-							"memory": 67.407,
+							"instructions": 1057.276,
+							"median": 40.84,
+							"memory": 67.73,
 							"runs": 40,
-							"spread": 1.517
+							"spread": 3.612
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 59.867,
+							"cpu": 57.624,
 							"failed": 0,
-							"instructions": 665.021,
-							"median": 31.482,
-							"memory": 65.607,
+							"instructions": 663.67,
+							"median": 31.229,
+							"memory": 65.658,
 							"runs": 40,
-							"spread": 1.147
+							"spread": 2.965
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 50.289,
+							"cpu": 45.657,
 							"failed": 40,
-							"instructions": 422.855,
-							"median": 26.64,
-							"memory": 42.302,
+							"instructions": 419.975,
+							"median": 26.573,
+							"memory": 42.182,
 							"runs": 40,
-							"spread": 1.555
+							"spread": 0.602
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1295.091,
+							"cpu": 1307.354,
 							"failed": 0,
-							"instructions": 14723.078,
-							"median": 668.451,
-							"memory": 254.651,
+							"instructions": 14726.66,
+							"median": 665.51,
+							"memory": 253.813,
 							"runs": 40,
-							"spread": 54.521
+							"spread": 109.723
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 39.637,
+						"cpu": 36.312,
 						"failed": 0,
-						"instructions": 441.023,
-						"median": 24.374,
-						"memory": 42.932,
+						"instructions": 412.487,
+						"median": 22.033,
+						"memory": 38.705,
 						"runs": 40,
-						"spread": 2.594
+						"spread": 0.384
 					}
 				},
 				{
@@ -217,54 +217,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 96.437,
+							"cpu": 91.869,
 							"failed": 0,
-							"instructions": 1014.421,
-							"median": 42.517,
-							"memory": 66.389,
+							"instructions": 1005.303,
+							"median": 40.712,
+							"memory": 67.321,
 							"runs": 40,
-							"spread": 5.115
+							"spread": 9.7
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 52.191,
+							"cpu": 53.965,
 							"failed": 40,
-							"instructions": 611.32,
-							"median": 28.213,
-							"memory": 66.589,
+							"instructions": 613.031,
+							"median": 29.389,
+							"memory": 66.495,
 							"runs": 40,
-							"spread": 0.896
+							"spread": 2.885
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 50.243,
+							"cpu": 44.774,
 							"failed": 40,
-							"instructions": 436.049,
-							"median": 27.412,
-							"memory": 42.775,
+							"instructions": 431.454,
+							"median": 27.056,
+							"memory": 42.663,
 							"runs": 40,
-							"spread": 2.898
+							"spread": 1.344
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1167.749,
+							"cpu": 1205.79,
 							"failed": 0,
-							"instructions": 13337.632,
-							"median": 627.353,
-							"memory": 252.27,
+							"instructions": 13347.932,
+							"median": 650.699,
+							"memory": 251.8,
 							"runs": 40,
-							"spread": 41.735
+							"spread": 35.579
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 39.616,
+						"cpu": 35.373,
 						"failed": 0,
-						"instructions": 425.443,
-						"median": 25.753,
-						"memory": 43.021,
+						"instructions": 393.854,
+						"median": 22.144,
+						"memory": 38.628,
 						"runs": 40,
-						"spread": 4.857
+						"spread": 0.841
 					}
 				},
 				{
@@ -272,54 +272,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 277.486,
+							"cpu": 274.801,
 							"failed": 0,
-							"instructions": 3538.789,
-							"median": 86.331,
-							"memory": 117.52,
+							"instructions": 3558.163,
+							"median": 88.522,
+							"memory": 117.761,
 							"runs": 40,
-							"spread": 3.099
+							"spread": 3.968
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 115.836,
+							"cpu": 118.954,
 							"failed": 0,
-							"instructions": 1639.725,
-							"median": 50.741,
-							"memory": 104.315,
+							"instructions": 1644.139,
+							"median": 52.426,
+							"memory": 104.453,
 							"runs": 40,
-							"spread": 3.069
+							"spread": 6.396
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 85.144,
+							"cpu": 84.464,
 							"failed": 40,
-							"instructions": 998.498,
-							"median": 49.027,
-							"memory": 59.307,
+							"instructions": 999.084,
+							"median": 50.774,
+							"memory": 59.155,
 							"runs": 40,
-							"spread": 2.266
+							"spread": 5.127
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 2665.882,
+							"cpu": 2642.452,
 							"failed": 0,
-							"instructions": 31047.096,
-							"median": 1242.388,
-							"memory": 320.014,
+							"instructions": 31242.075,
+							"median": 1260.323,
+							"memory": 323.545,
 							"runs": 40,
-							"spread": 122.832
+							"spread": 56.307
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 89.875,
+						"cpu": 94.171,
 						"failed": 0,
-						"instructions": 1246.977,
-						"median": 40.929,
-						"memory": 67.133,
+						"instructions": 1260.42,
+						"median": 43.081,
+						"memory": 64.97,
 						"runs": 40,
-						"spread": 5.425
+						"spread": 2.096
 					}
 				},
 				{
@@ -327,54 +327,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 262.473,
+							"cpu": 257.476,
 							"failed": 0,
-							"instructions": 2956.55,
-							"median": 88.919,
-							"memory": 119.026,
+							"instructions": 2948.425,
+							"median": 90.552,
+							"memory": 118.884,
 							"runs": 40,
-							"spread": 5.194
+							"spread": 3.954
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 139.016,
+							"cpu": 132.172,
 							"failed": 0,
-							"instructions": 1607.127,
-							"median": 59.561,
-							"memory": 100.929,
+							"instructions": 1615.967,
+							"median": 57.901,
+							"memory": 101.97,
 							"runs": 40,
-							"spread": 6.041
+							"spread": 2.588
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 102.514,
+							"cpu": 97.573,
 							"failed": 40,
-							"instructions": 1030.014,
-							"median": 43.666,
-							"memory": 62.919,
+							"instructions": 1029.794,
+							"median": 44.747,
+							"memory": 62.762,
 							"runs": 40,
-							"spread": 3.746
+							"spread": 4.939
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 2505.83,
+							"cpu": 2580.75,
 							"failed": 0,
-							"instructions": 27705.148,
-							"median": 1074.323,
-							"memory": 303.975,
+							"instructions": 27799.126,
+							"median": 1126.778,
+							"memory": 303.13,
 							"runs": 40,
-							"spread": 82.547
+							"spread": 83.392
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 98.229,
+						"cpu": 93.951,
 						"failed": 0,
-						"instructions": 1092.347,
-						"median": 47.649,
-						"memory": 63.446,
+						"instructions": 1100.607,
+						"median": 44.169,
+						"memory": 60.488,
 						"runs": 40,
-						"spread": 4.119
+						"spread": 2.376
 					}
 				},
 				{
@@ -382,54 +382,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 438.701,
+							"cpu": 422.504,
 							"failed": 0,
-							"instructions": 4581.23,
-							"median": 125.26,
-							"memory": 150.327,
+							"instructions": 4525.593,
+							"median": 119.731,
+							"memory": 147.292,
 							"runs": 40,
-							"spread": 19.488
+							"spread": 11.957
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 255.041,
+							"cpu": 260.397,
 							"failed": 0,
-							"instructions": 2872.557,
-							"median": 77.245,
-							"memory": 105.746,
+							"instructions": 2878.752,
+							"median": 80.448,
+							"memory": 105.863,
 							"runs": 40,
-							"spread": 7.402
+							"spread": 13.652
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 361.243,
+							"cpu": 312.588,
 							"failed": 0,
-							"instructions": 2616.964,
-							"median": 109.38,
-							"memory": 80.892,
+							"instructions": 2611.374,
+							"median": 121.384,
+							"memory": 80.774,
 							"runs": 40,
-							"spread": 7.644
+							"spread": 18.945
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 3189.753,
+							"cpu": 3077.084,
 							"failed": 0,
-							"instructions": 32975.532,
-							"median": 1631.161,
-							"memory": 318.543,
+							"instructions": 32943.093,
+							"median": 1570.058,
+							"memory": 322.75,
 							"runs": 40,
-							"spread": 130.988
+							"spread": 79.421
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 183.383,
+						"cpu": 197.02,
 						"failed": 0,
-						"instructions": 1901.84,
-						"median": 74.254,
-						"memory": 70.824,
+						"instructions": 1874.013,
+						"median": 72.571,
+						"memory": 66.857,
 						"runs": 40,
-						"spread": 6.366
+						"spread": 16.296
 					}
 				}
 			],
@@ -444,54 +444,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 69.461,
+							"cpu": 68.305,
 							"failed": 0,
-							"instructions": 790.331,
-							"median": 33.039,
-							"memory": 60.157,
+							"instructions": 803.276,
+							"median": 33.102,
+							"memory": 60.402,
 							"runs": 40,
-							"spread": 3.568
+							"spread": 1.378
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 37.852,
+							"cpu": 39.211,
 							"failed": 0,
-							"instructions": 496.523,
-							"median": 24.904,
-							"memory": 58.889,
+							"instructions": 496.448,
+							"median": 25.757,
+							"memory": 58.866,
 							"runs": 40,
-							"spread": 0.495
+							"spread": 2.344
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 39.372,
+							"cpu": 36.599,
 							"failed": 0,
-							"instructions": 372.055,
-							"median": 24.182,
-							"memory": 39.117,
+							"instructions": 369.542,
+							"median": 23.947,
+							"memory": 39.114,
 							"runs": 40,
-							"spread": 31.238
+							"spread": 2.167
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 888.507,
+							"cpu": 845.555,
 							"failed": 0,
-							"instructions": 10516.112,
-							"median": 465.359,
-							"memory": 238.127,
+							"instructions": 10465.423,
+							"median": 451.361,
+							"memory": 238.783,
 							"runs": 40,
-							"spread": 91.715
+							"spread": 9.907
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 23.75,
+						"cpu": 21.723,
 						"failed": 0,
-						"instructions": 311.361,
-						"median": 18.901,
-						"memory": 35.316,
+						"instructions": 284.589,
+						"median": 17.387,
+						"memory": 31.418,
 						"runs": 40,
-						"spread": 2.554
+						"spread": 1.542
 					}
 				},
 				{
@@ -499,54 +499,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 86.611,
+							"cpu": 86.018,
 							"failed": 0,
-							"instructions": 969.493,
-							"median": 36.866,
-							"memory": 64.082,
+							"instructions": 968.398,
+							"median": 36.882,
+							"memory": 63.791,
 							"runs": 40,
-							"spread": 0.636
+							"spread": 1.78
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 64.262,
+							"cpu": 61.1,
 							"failed": 0,
-							"instructions": 733.369,
-							"median": 31.648,
-							"memory": 66.774,
+							"instructions": 732.585,
+							"median": 30.465,
+							"memory": 67.004,
 							"runs": 40,
-							"spread": 4.353
+							"spread": 3.721
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 52.652,
+							"cpu": 51.654,
 							"failed": 40,
-							"instructions": 455.093,
-							"median": 28.613,
-							"memory": 42.75,
+							"instructions": 453.497,
+							"median": 27.538,
+							"memory": 42.792,
 							"runs": 40,
-							"spread": 3.821
+							"spread": 3.73
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1034.64,
+							"cpu": 996.028,
 							"failed": 0,
-							"instructions": 11989.32,
-							"median": 551.075,
-							"memory": 249.915,
+							"instructions": 11924.51,
+							"median": 521.772,
+							"memory": 249.599,
 							"runs": 40,
-							"spread": 26.868
+							"spread": 20.423
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 28.754,
+						"cpu": 26.027,
 						"failed": 0,
-						"instructions": 353.464,
-						"median": 21.723,
-						"memory": 38.02,
+						"instructions": 323.858,
+						"median": 19.659,
+						"memory": 33.646,
 						"runs": 40,
-						"spread": 9.9
+						"spread": 4.959
 					}
 				},
 				{
@@ -554,54 +554,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 86.633,
+							"cpu": 81.022,
 							"failed": 0,
-							"instructions": 921.351,
-							"median": 40.696,
-							"memory": 62.179,
+							"instructions": 902.349,
+							"median": 35.829,
+							"memory": 62.342,
 							"runs": 40,
-							"spread": 3.554
+							"spread": 6.792
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 57.677,
+							"cpu": 56.54,
 							"failed": 0,
-							"instructions": 650.59,
-							"median": 30.335,
-							"memory": 65.756,
+							"instructions": 650.194,
+							"median": 29.726,
+							"memory": 65.734,
 							"runs": 40,
-							"spread": 3.063
+							"spread": 3.277
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 48.383,
+							"cpu": 48.319,
 							"failed": 40,
-							"instructions": 421.865,
-							"median": 26.248,
-							"memory": 42.362,
+							"instructions": 425.749,
+							"median": 26.607,
+							"memory": 42.346,
 							"runs": 40,
-							"spread": 1.031
+							"spread": 2.778
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 953.755,
+							"cpu": 947.221,
 							"failed": 0,
-							"instructions": 11388.385,
-							"median": 512.92,
-							"memory": 247.504,
+							"instructions": 11351.75,
+							"median": 507.945,
+							"memory": 247.557,
 							"runs": 40,
-							"spread": 122.182
+							"spread": 9.019
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 27.45,
+						"cpu": 24.222,
 						"failed": 0,
-						"instructions": 338.981,
-						"median": 21.912,
-						"memory": 37.006,
+						"instructions": 309.144,
+						"median": 18.741,
+						"memory": 32.844,
 						"runs": 40,
-						"spread": 7.699
+						"spread": 2.889
 					}
 				},
 				{
@@ -609,54 +609,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 79.691,
+							"cpu": 78.914,
 							"failed": 0,
-							"instructions": 896.964,
-							"median": 37.048,
-							"memory": 62.141,
+							"instructions": 893.636,
+							"median": 36.905,
+							"memory": 62.336,
 							"runs": 40,
-							"spread": 1.103
+							"spread": 0.72
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 51.617,
+							"cpu": 52.129,
 							"failed": 40,
-							"instructions": 612.247,
-							"median": 28.086,
-							"memory": 66.593,
+							"instructions": 612.191,
+							"median": 28.354,
+							"memory": 66.632,
 							"runs": 40,
-							"spread": 1.373
+							"spread": 1.282
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 47.738,
+							"cpu": 48.139,
 							"failed": 40,
-							"instructions": 433.156,
-							"median": 26.466,
-							"memory": 42.741,
+							"instructions": 433.662,
+							"median": 26.568,
+							"memory": 42.776,
 							"runs": 40,
-							"spread": 1.273
+							"spread": 1.604
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 986.376,
+							"cpu": 994.448,
 							"failed": 0,
-							"instructions": 11716.997,
-							"median": 530.797,
-							"memory": 246.023,
+							"instructions": 11709.17,
+							"median": 544.951,
+							"memory": 246.092,
 							"runs": 40,
-							"spread": 28.964
+							"spread": 26.319
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 27.322,
+						"cpu": 25.245,
 						"failed": 0,
-						"instructions": 345.038,
-						"median": 21.425,
-						"memory": 37.45,
+						"instructions": 312.733,
+						"median": 19.726,
+						"memory": 33.189,
 						"runs": 40,
-						"spread": 4.106
+						"spread": 2.739
 					}
 				},
 				{
@@ -664,54 +664,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 85.415,
+							"cpu": 88.395,
 							"failed": 0,
-							"instructions": 948.699,
-							"median": 37.191,
-							"memory": 62.914,
+							"instructions": 966.365,
+							"median": 39.784,
+							"memory": 62.99,
 							"runs": 40,
-							"spread": 1.61
+							"spread": 1.395
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 115.027,
+							"cpu": 117.652,
 							"failed": 0,
-							"instructions": 1643.703,
-							"median": 50.376,
-							"memory": 103.959,
+							"instructions": 1629.77,
+							"median": 51.164,
+							"memory": 104.138,
 							"runs": 40,
-							"spread": 3.091
+							"spread": 4.975
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 85.658,
+							"cpu": 87.388,
 							"failed": 40,
-							"instructions": 999.963,
-							"median": 49.066,
-							"memory": 59.326,
+							"instructions": 1003.052,
+							"median": 50.554,
+							"memory": 59.287,
 							"runs": 40,
-							"spread": 1.121
+							"spread": 5.082
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 952.38,
+							"cpu": 952.911,
 							"failed": 0,
-							"instructions": 11481.769,
-							"median": 507.113,
-							"memory": 247.832,
+							"instructions": 11482.861,
+							"median": 512.88,
+							"memory": 247.646,
 							"runs": 40,
-							"spread": 24.795
+							"spread": 15.712
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 27.165,
+						"cpu": 29.276,
 						"failed": 0,
-						"instructions": 354.469,
-						"median": 21.115,
-						"memory": 38.306,
+						"instructions": 339.19,
+						"median": 22.172,
+						"memory": 34.412,
 						"runs": 40,
-						"spread": 0.591
+						"spread": 2.795
 					}
 				},
 				{
@@ -719,54 +719,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 93.777,
+							"cpu": 93.186,
 							"failed": 0,
-							"instructions": 972.785,
-							"median": 40.907,
-							"memory": 69.281,
+							"instructions": 968.304,
+							"median": 38.624,
+							"memory": 69.47,
 							"runs": 40,
-							"spread": 16.88
+							"spread": 0.651
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 128.274,
+							"cpu": 130.679,
 							"failed": 0,
-							"instructions": 1563.931,
-							"median": 55.67,
-							"memory": 101.53,
+							"instructions": 1562.053,
+							"median": 56.549,
+							"memory": 101.348,
 							"runs": 40,
-							"spread": 2.429
+							"spread": 3.378
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 100.69,
+							"cpu": 101.272,
 							"failed": 40,
-							"instructions": 1038.42,
-							"median": 43.184,
-							"memory": 62.853,
+							"instructions": 1035.169,
+							"median": 43.607,
+							"memory": 62.818,
 							"runs": 40,
-							"spread": 2.775
+							"spread": 4.461
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1039.149,
+							"cpu": 1033.272,
 							"failed": 0,
-							"instructions": 12424.71,
-							"median": 547.228,
-							"memory": 251.807,
+							"instructions": 12415.034,
+							"median": 548.277,
+							"memory": 251.821,
 							"runs": 40,
-							"spread": 155.077
+							"spread": 12.088
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 32.075,
+						"cpu": 30.769,
 						"failed": 0,
-						"instructions": 400.262,
-						"median": 23.563,
-						"memory": 40.719,
+						"instructions": 368.919,
+						"median": 21.61,
+						"memory": 36.07,
 						"runs": 40,
-						"spread": 3.658
+						"spread": 4.622
 					}
 				},
 				{
@@ -774,54 +774,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 195.904,
+							"cpu": 190.183,
 							"failed": 0,
-							"instructions": 1838.843,
-							"median": 58.242,
-							"memory": 90.593,
+							"instructions": 1846.804,
+							"median": 57.884,
+							"memory": 90.178,
 							"runs": 40,
-							"spread": 4.76
+							"spread": 3.001
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 223.729,
+							"cpu": 218.008,
 							"failed": 0,
-							"instructions": 2623.859,
-							"median": 68.149,
-							"memory": 105.932,
+							"instructions": 2616.413,
+							"median": 66.687,
+							"memory": 105.872,
 							"runs": 40,
-							"spread": 4.272
+							"spread": 2.096
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 128.08,
+							"cpu": 120.499,
 							"failed": 0,
-							"instructions": 840.105,
-							"median": 45.128,
-							"memory": 55.731,
+							"instructions": 831.261,
+							"median": 42.432,
+							"memory": 55.801,
 							"runs": 40,
-							"spread": 6.44
+							"spread": 3.27
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1402.26,
+							"cpu": 1287.621,
 							"failed": 0,
-							"instructions": 15418.303,
-							"median": 706.872,
-							"memory": 273.127,
+							"instructions": 15239.651,
+							"median": 635.63,
+							"memory": 275.748,
 							"runs": 40,
-							"spread": 136.266
+							"spread": 17.118
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 65.244,
+						"cpu": 59.014,
 						"failed": 0,
-						"instructions": 743.627,
-						"median": 39.362,
-						"memory": 58.079,
+						"instructions": 679.481,
+						"median": 35.013,
+						"memory": 53.297,
 						"runs": 40,
-						"spread": 4.048
+						"spread": 7.102
 					}
 				}
 			],
@@ -836,54 +836,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 47.288,
+							"cpu": 49.8,
 							"failed": 0,
-							"instructions": 552.698,
-							"median": 23.844,
-							"memory": 47.924,
+							"instructions": 565.873,
+							"median": 24.802,
+							"memory": 48.026,
 							"runs": 40,
-							"spread": 0.506
+							"spread": 6.033
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 38.204,
+							"cpu": 38.849,
 							"failed": 0,
-							"instructions": 496.431,
-							"median": 24.927,
-							"memory": 58.858,
+							"instructions": 496.867,
+							"median": 25.375,
+							"memory": 58.826,
 							"runs": 40,
-							"spread": 0.896
+							"spread": 1.386
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 37.242,
+							"cpu": 36.525,
 							"failed": 0,
-							"instructions": 361.74,
-							"median": 23.449,
-							"memory": 37.089,
+							"instructions": 359.374,
+							"median": 22.963,
+							"memory": 37.102,
 							"runs": 40,
-							"spread": 1.841
+							"spread": 2.451
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 849.846,
+							"cpu": 838.02,
 							"failed": 0,
-							"instructions": 10368.618,
-							"median": 443.624,
-							"memory": 237.875,
+							"instructions": 10341.005,
+							"median": 439.631,
+							"memory": 237.817,
 							"runs": 40,
-							"spread": 31.981
+							"spread": 9.223
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 3.338,
+						"cpu": 3.372,
 						"failed": 0,
-						"instructions": 38.506,
-						"median": 4.039,
-						"memory": 8.297,
+						"instructions": 37.382,
+						"median": 4.09,
+						"memory": 8.313,
 						"runs": 40,
-						"spread": 1.918
+						"spread": 0.17
 					}
 				},
 				{
@@ -891,54 +891,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 58.244,
+							"cpu": 58.792,
 							"failed": 0,
-							"instructions": 633.986,
-							"median": 26.506,
-							"memory": 50.228,
+							"instructions": 635.225,
+							"median": 25.878,
+							"memory": 50.264,
 							"runs": 40,
-							"spread": 3.597
+							"spread": 0.489
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 63.636,
+							"cpu": 60.361,
 							"failed": 0,
-							"instructions": 734.92,
-							"median": 32.203,
-							"memory": 66.747,
+							"instructions": 731.977,
+							"median": 30.27,
+							"memory": 67.007,
 							"runs": 40,
-							"spread": 1.816
+							"spread": 0.39
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 53.087,
+							"cpu": 52.176,
 							"failed": 40,
-							"instructions": 458.084,
-							"median": 29.154,
-							"memory": 42.755,
+							"instructions": 452.716,
+							"median": 27.467,
+							"memory": 42.834,
 							"runs": 40,
-							"spread": 3.793
+							"spread": 0.292
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1057.765,
+							"cpu": 901.195,
 							"failed": 0,
-							"instructions": 11227.531,
-							"median": 539.283,
-							"memory": 241.345,
+							"instructions": 11035.771,
+							"median": 459.688,
+							"memory": 242.328,
 							"runs": 40,
-							"spread": 156.931
+							"spread": 14.847
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 3.273,
+						"cpu": 3.435,
 						"failed": 0,
-						"instructions": 38.95,
-						"median": 3.917,
-						"memory": 8.324,
+						"instructions": 37.963,
+						"median": 4.116,
+						"memory": 8.339,
 						"runs": 40,
-						"spread": 0.207
+						"spread": 0.222
 					}
 				},
 				{
@@ -946,54 +946,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 56.918,
+							"cpu": 57.417,
 							"failed": 0,
-							"instructions": 600.657,
-							"median": 26.193,
-							"memory": 49.414,
+							"instructions": 610.441,
+							"median": 26.002,
+							"memory": 49.439,
 							"runs": 40,
-							"spread": 3.553
+							"spread": 4.656
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 57.001,
+							"cpu": 55.485,
 							"failed": 0,
-							"instructions": 651.402,
-							"median": 29.558,
-							"memory": 65.743,
+							"instructions": 648.035,
+							"median": 29.088,
+							"memory": 65.879,
 							"runs": 40,
-							"spread": 0.859
+							"spread": 3.018
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 48.757,
+							"cpu": 48.355,
 							"failed": 40,
-							"instructions": 422.395,
-							"median": 25.96,
-							"memory": 42.318,
+							"instructions": 421.184,
+							"median": 26.005,
+							"memory": 42.306,
 							"runs": 40,
-							"spread": 1.326
+							"spread": 0.252
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 902.605,
+							"cpu": 880.653,
 							"failed": 0,
-							"instructions": 10702.257,
-							"median": 473,
-							"memory": 241.815,
+							"instructions": 10676.234,
+							"median": 460.133,
+							"memory": 241.686,
 							"runs": 40,
-							"spread": 36.092
+							"spread": 15.597
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 3.542,
+						"cpu": 3.717,
 						"failed": 0,
-						"instructions": 38.897,
-						"median": 4.244,
-						"memory": 8.315,
+						"instructions": 37.785,
+						"median": 4.536,
+						"memory": 8.33,
 						"runs": 40,
-						"spread": 0.31
+						"spread": 0.247
 					}
 				},
 				{
@@ -1001,54 +1001,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 58.307,
+							"cpu": 54.763,
 							"failed": 0,
-							"instructions": 594.167,
-							"median": 28.302,
-							"memory": 48.908,
+							"instructions": 590.718,
+							"median": 25.228,
+							"memory": 49.05,
 							"runs": 40,
-							"spread": 17.925
+							"spread": 0.738
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 53.243,
+							"cpu": 52.295,
 							"failed": 40,
-							"instructions": 612.261,
-							"median": 29.21,
-							"memory": 66.467,
+							"instructions": 612.139,
+							"median": 28.346,
+							"memory": 66.577,
 							"runs": 40,
-							"spread": 2.084
+							"spread": 0.894
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 48.766,
+							"cpu": 49.208,
 							"failed": 40,
-							"instructions": 433.427,
-							"median": 26.842,
-							"memory": 42.802,
+							"instructions": 433.482,
+							"median": 26.981,
+							"memory": 42.752,
 							"runs": 40,
-							"spread": 0.591
+							"spread": 1.918
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 884.625,
+							"cpu": 848.116,
 							"failed": 0,
-							"instructions": 10529.625,
-							"median": 477.003,
-							"memory": 237.637,
+							"instructions": 10434.916,
+							"median": 447.497,
+							"memory": 238.133,
 							"runs": 40,
-							"spread": 59.736
+							"spread": 14.024
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 3.663,
+						"cpu": 3.332,
 						"failed": 0,
-						"instructions": 38.709,
-						"median": 4.542,
-						"memory": 8.314,
+						"instructions": 37.566,
+						"median": 4.031,
+						"memory": 8.328,
 						"runs": 40,
-						"spread": 0.392
+						"spread": 0.241
 					}
 				},
 				{
@@ -1056,54 +1056,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 60.463,
+							"cpu": 60.02,
 							"failed": 0,
-							"instructions": 624.776,
-							"median": 28.109,
-							"memory": 49.899,
+							"instructions": 627.652,
+							"median": 26.094,
+							"memory": 50.05,
 							"runs": 40,
-							"spread": 1.666
+							"spread": 0.77
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 118.384,
+							"cpu": 115.601,
 							"failed": 0,
-							"instructions": 1628.355,
-							"median": 52.066,
-							"memory": 105.098,
+							"instructions": 1632.022,
+							"median": 50.305,
+							"memory": 104.06,
 							"runs": 40,
-							"spread": 3.881
+							"spread": 3.642
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 90.153,
+							"cpu": 86.966,
 							"failed": 40,
-							"instructions": 1001.519,
-							"median": 51.501,
-							"memory": 59.36,
+							"instructions": 999.765,
+							"median": 49.728,
+							"memory": 59.231,
 							"runs": 40,
-							"spread": 4.677
+							"spread": 4.766
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 882.709,
+							"cpu": 870.977,
 							"failed": 0,
-							"instructions": 10636.966,
-							"median": 466.551,
-							"memory": 241.154,
+							"instructions": 10634.259,
+							"median": 454.585,
+							"memory": 240.738,
 							"runs": 40,
-							"spread": 48.896
+							"spread": 56.29
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 4.516,
+						"cpu": 2.91,
 						"failed": 0,
-						"instructions": 39.699,
-						"median": 5.447,
-						"memory": 8.327,
+						"instructions": 37.831,
+						"median": 3.483,
+						"memory": 8.34,
 						"runs": 40,
-						"spread": 1.532
+						"spread": 0.28
 					}
 				},
 				{
@@ -1111,54 +1111,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 79.579,
+							"cpu": 79.727,
 							"failed": 0,
-							"instructions": 779.331,
-							"median": 29.933,
-							"memory": 54.59,
+							"instructions": 779.596,
+							"median": 29.607,
+							"memory": 54.523,
 							"runs": 40,
-							"spread": 1.131
+							"spread": 2.273
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 132.153,
+							"cpu": 125.742,
 							"failed": 0,
-							"instructions": 1569.741,
-							"median": 57.949,
-							"memory": 101.674,
+							"instructions": 1568.68,
+							"median": 54.293,
+							"memory": 102.002,
 							"runs": 40,
-							"spread": 2.924
+							"spread": 3.923
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 100.599,
+							"cpu": 104.947,
 							"failed": 40,
-							"instructions": 1036.28,
-							"median": 43.396,
-							"memory": 62.813,
+							"instructions": 1043.35,
+							"median": 43.314,
+							"memory": 62.863,
 							"runs": 40,
-							"spread": 4.327
+							"spread": 7.16
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 994.164,
+							"cpu": 957.596,
 							"failed": 0,
-							"instructions": 12039.734,
-							"median": 504.369,
-							"memory": 248.404,
+							"instructions": 12011.631,
+							"median": 488.657,
+							"memory": 249.593,
 							"runs": 40,
-							"spread": 36.474
+							"spread": 12.624
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 3.379,
+						"cpu": 3.299,
 						"failed": 0,
-						"instructions": 40.227,
-						"median": 3.946,
-						"memory": 8.363,
+						"instructions": 39.196,
+						"median": 3.833,
+						"memory": 8.367,
 						"runs": 40,
-						"spread": 0.364
+						"spread": 0.377
 					}
 				},
 				{
@@ -1166,54 +1166,54 @@
 					"rivals": [
 						{
 							"name": "rbxtsgo",
-							"cpu": 146.709,
+							"cpu": 150.172,
 							"failed": 0,
-							"instructions": 1340.781,
-							"median": 42.508,
-							"memory": 72.218,
+							"instructions": 1351.064,
+							"median": 41.614,
+							"memory": 72.046,
 							"runs": 40,
-							"spread": 2.247
+							"spread": 1.729
 						},
 						{
 							"name": "rbxtsc-rs",
-							"cpu": 216.991,
+							"cpu": 207.332,
 							"failed": 0,
-							"instructions": 2608.049,
-							"median": 66.067,
-							"memory": 105.841,
+							"instructions": 2603.969,
+							"median": 63.532,
+							"memory": 105.907,
 							"runs": 40,
-							"spread": 5.525
+							"spread": 4.381
 						},
 						{
 							"name": "rbxts-rs",
-							"cpu": 139.197,
+							"cpu": 125.82,
 							"failed": 0,
-							"instructions": 848.792,
-							"median": 71.169,
-							"memory": 53.305,
+							"instructions": 799.85,
+							"median": 38.506,
+							"memory": 53.81,
 							"runs": 40,
-							"spread": 64.432
+							"spread": 2.035
 						},
 						{
 							"name": "rbxtsc",
-							"cpu": 1310.028,
+							"cpu": 1236.91,
 							"failed": 0,
-							"instructions": 15073.637,
-							"median": 652.946,
-							"memory": 274.523,
+							"instructions": 14992.62,
+							"median": 598.695,
+							"memory": 274.289,
 							"runs": 40,
-							"spread": 30.998
+							"spread": 23.88
 						}
 					],
 					"sloptor": {
 						"name": "sloptor",
-						"cpu": 5.24,
+						"cpu": 4.631,
 						"failed": 0,
-						"instructions": 50.5,
-						"median": 4.515,
-						"memory": 9.211,
+						"instructions": 49.388,
+						"median": 3.943,
+						"memory": 9.168,
 						"runs": 40,
-						"spread": 0.338
+						"spread": 0.205
 					}
 				}
 			],

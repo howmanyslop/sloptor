@@ -19,6 +19,23 @@ pub(crate) fn write_workers() -> usize {
 	write_workers_from(|name| std::env::var(name).ok())
 }
 
+/// Scales write concurrency up to 6 workers on Unix when writes span at least 4 distinct parent
+/// directories and at least 64 files (disjoint directories avoid APFS inode-lock contention without
+/// triggering kernel lock thrashing), unless overridden via `RBXTSC_WRITE_CONCURRENCY` or
+/// `ROTOR_WRITE_WORKERS`.
+pub(crate) fn write_workers_for_dirs(dir_count: usize, file_count: usize) -> usize {
+	for name in ["RBXTSC_WRITE_CONCURRENCY", "ROTOR_WRITE_WORKERS"] {
+		if let Some(workers) = std::env::var(name).ok().and_then(|raw| parse_write_concurrency(&raw)) {
+			return workers;
+		}
+	}
+	if cfg!(not(windows)) && dir_count >= 4 && file_count >= 64 {
+		let cpus = std::thread::available_parallelism().map_or(WRITE_CONCURRENCY_DEFAULT, std::num::NonZero::get);
+		return dir_count.min(cpus).clamp(WRITE_CONCURRENCY_DEFAULT, 6);
+	}
+	WRITE_CONCURRENCY_DEFAULT
+}
+
 /// [`write_workers`] over an environment lookup.
 pub(crate) fn write_workers_from(lookup: impl Fn(&str) -> Option<String>) -> usize {
 	for name in ["RBXTSC_WRITE_CONCURRENCY", "ROTOR_WRITE_WORKERS"] {

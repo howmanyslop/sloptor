@@ -1,0 +1,46 @@
+diff --git a/crates/tsrs_compiler/src/fileregions.rs b/crates/tsrs_compiler/src/fileregions.rs
+index f763d5e1..cdcffbfe 100644
+--- a/crates/tsrs_compiler/src/fileregions.rs
++++ b/crates/tsrs_compiler/src/fileregions.rs
+@@ -126,8 +126,16 @@ pub fn enable_lazy_dts() {
+     LAZY_DTS.store(true, std::sync::atomic::Ordering::Relaxed);
+ }
+ 
++/// rotor: controls whether `force_shared_lists` eagerly forces every global library declaration's lazy lists.
++pub fn set_force_global_libs(on: bool) {
++    // Relaxed: set before program creation / checking.
++    FORCE_GLOBAL_LIBS.store(on, std::sync::atomic::Ordering::Relaxed);
++}
++
+ // Relaxed (stores and loads): set by the CLI before the program is created.
+ static LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++// Relaxed (stores and loads): set before creating checkers.
++static FORCE_GLOBAL_LIBS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+ 
+ /// Before the checkers of a multi-checker pass are created: parses and binds, in parallel on the worker pool,
+ /// the lazy member lists that every checker asks for at the start, so that the checkers do not wait for one
+@@ -153,7 +161,9 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
+         return;
+     }
+     let mut lists: Vec<P<tsrs_ast::lazylist::LazyNodeList>> = Vec::new();
+-    if std::env::var_os("TSRS_LAZY_DTS_SHARED").is_none_or(|v| v != "0") {
++    if FORCE_GLOBAL_LIBS.load(std::sync::atomic::Ordering::Relaxed)
++        && std::env::var_os("TSRS_LAZY_DTS_SHARED").is_none_or(|v| v != "0")
++    {
+         lists.extend(global_library_files(program).into_iter().flat_map(|file| {
+             file.lazy_lists
+                 .get()
+diff --git a/crates/tsrs_compiler/src/lib.rs b/crates/tsrs_compiler/src/lib.rs
+index 294f5b93..d20bcaf2 100644
+--- a/crates/tsrs_compiler/src/lib.rs
++++ b/crates/tsrs_compiler/src/lib.rs
+@@ -34,7 +34,8 @@ pub use fileloader::{
+ };
+ pub use fileregions::{
+     LeafMode, LeafSettings, bind_in_file_regions, enable as enable_file_regions, enable_lazy_dts,
+-    lazy_dts_allowed, leaf_settings_from_env, stats_report as leaf_stats_report,
++    lazy_dts_allowed, leaf_settings_from_env, set_force_global_libs,
++    stats_report as leaf_stats_report,
+ };
+ pub use host::{
+     CompilerHost, TraceFn, get_content_mapped_source_files_with, new_cached_fs_compiler_host,
