@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -203,6 +205,59 @@ test("API transformer plugins resolve project modules from outside the project l
 	});
 	assert.deepEqual(outputArtifactsForProject(apiProject), outputArtifactsForProject(cliProject));
 });
+
+for (const mode of ["-p", "-b"]) {
+	for (const placement of ["relative", "linked"]) {
+		test(`watch ${mode} reloads a changed ${placement} transformer entry`, async () => {
+			const project = path.join(temporaryRoot, `watch-${mode.slice(1)}-${placement}`);
+			const linked = placement === "linked";
+			if (linked) createLinkedTransformerProject(project);
+			else createTransformerProject(project);
+			const entry = linked
+				? path.join(`${project}-store`, "linked-transformer", "index.js")
+				: path.join(project, "transformer.js");
+			const plugin = fs.readFileSync(entry, "utf8").replace("config.prefix", '`pkg1@${process.pid}`');
+			fs.writeFileSync(entry, plugin);
+
+			const child = spawn(executable, ["build", mode, "tsconfig.json", "-w", "--json"], {
+				cwd: project,
+				env: { ...process.env, ROTOR_SIDECAR_PATH: path.join(repoRoot, "tools", "sidecar") },
+				timeout: 30_000,
+			});
+			const exited = once(child, "close");
+			const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+			let stderr = "";
+			child.stderr.setEncoding("utf8").on("data", (chunk) => {
+				stderr += chunk;
+			});
+			const output = () => fs.readFileSync(path.join(project, "out", "main.luau"), "utf8");
+			const waitForEvent = async (name) => {
+				for (;;) {
+					const { value, done } = await lines.next();
+					assert.equal(done, false, `watch exited before ${name}\n${stderr}`);
+					const event = JSON.parse(value);
+					if (event.event === "buildEnd") assert.equal(event.ok, true, JSON.stringify(event.diagnostics));
+					if (event.event === name) return;
+				}
+			};
+			try {
+				await waitForEvent("watching");
+				assert.match(output(), /pkg1@\d+:start/);
+				fs.writeFileSync(entry, plugin.replace("pkg1", "pkg2"));
+				await waitForEvent("buildEnd");
+				const reloaded = output().match(/pkg2@(\d+):start/);
+				assert.ok(reloaded, output());
+
+				fs.writeFileSync(path.join(project, "src", "main.ts"), 'export const phase = "edited";\n');
+				await waitForEvent("buildEnd");
+				assert.ok(output().includes(`pkg2@${reloaded[1]}:edited`), output());
+			} finally {
+				child.kill();
+				await exited;
+			}
+		});
+	}
+}
 
 test("concurrent solution projects keep transformer callback state isolated", async () => {
 	const firstProject = path.join(temporaryRoot, "transformer-union-first");

@@ -1,12 +1,13 @@
 //! `solution_watch.go`: what a solution watch subscribes to, and the coordinator operations the
 //! watch loop (`rotor_cli::solution_watch`) drives: watch sets, asset drains and reloads.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rotor_support::{fsutil, gopath};
 
 use crate::compile::Error;
 use crate::crossproject::path_within_any_root;
+use crate::incremental_plugin_salt::resolve_transformer_plugin_entry;
 use crate::output::{copy_item, try_remove_output};
 use crate::package_layout::prepare_package_layout;
 use crate::package_layout_watch::PackageWatchInputs;
@@ -18,6 +19,39 @@ use crate::project_config::parse_project_config;
 use crate::rbxts_options::read_rbxts_options_with_chain;
 use crate::reference_validation::ValidationError;
 use crate::solution::{SolutionCoordinator, SolutionProject, build_solution_graph};
+use crate::transformer_order::effective_transformer_plugins;
+
+/// Resolved plugin entries for a long-lived build watcher.
+#[derive(Default)]
+pub struct TransformerWatchFiles {
+	entries: BTreeMap<String, String>,
+}
+
+impl TransformerWatchFiles {
+	/// Refreshes effective plugin entries and returns their distinct physical paths.
+	/// Keep an unresolved entry's previous path so a deleted file can be watched for recreation.
+	pub fn refresh(&mut self, config_path: &str) -> Vec<String> {
+		if let Ok(plugins) = effective_transformer_plugins(config_path) {
+			let dir = gopath::dir(config_path);
+			let previous = std::mem::take(&mut self.entries);
+			for plugin in plugins {
+				let path = resolve_transformer_plugin_entry(&dir, &plugin.transform)
+					.ok()
+					.map(|(entry, _)| canonical_watch_directory(&entry))
+					.or_else(|| previous.get(&plugin.transform).cloned());
+				if let Some(path) = path {
+					self.entries.insert(plugin.transform, path);
+				}
+			}
+		}
+		self.entries
+			.values()
+			.cloned()
+			.collect::<BTreeSet<_>>()
+			.into_iter()
+			.collect()
+	}
+}
 
 /// `SolutionWatchSet`: the paths one project's watch subscribes to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,6 +72,8 @@ pub struct SolutionWatchSet {
 	pub package_inputs: Option<PackageWatchInputs>,
 	/// The files `$env` and `$file` read.
 	pub macro_files: Vec<String>,
+	/// The physical entry files of configured transformer plugins.
+	pub transformer_files: Vec<String>,
 }
 
 /// `WatchAssetEvent`
@@ -102,6 +138,11 @@ impl SolutionCoordinator {
 			set.ts_config_paths = vec![project.config_path.clone()];
 		}
 		set.ts_config_paths = canonical_watch_paths(&set.ts_config_paths);
+		set.transformer_files = self
+			.transformer_watch_files
+			.entry(project.config_path.clone())
+			.or_default()
+			.refresh(&project.config_path);
 		let pending = self.pending_projects.contains(&project.config_path);
 		let cached = self
 			.metadata

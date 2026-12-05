@@ -6,8 +6,8 @@
 //! on a 50 ms quiet timer, up to 500 ms, so an editor's "save all" lands in one rebuild. The
 //! baseline is taken before each build, so an edit made while a build runs triggers the next one.
 //!
-//! Each rebuild is a cold build in its own program scope, so nothing from rebuild N reaches
-//! rebuild N + 1.
+//! Each rebuild gets its own program scope. Transformer workers stay warm across source edits
+//! and restart when a configured entry changes.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -16,6 +16,8 @@ use std::time::{Duration, SystemTime};
 
 use rotor_compile::ProjectOptions;
 use rotor_compile::progress::BuildProgress;
+use rotor_compile::sidecar::restart_project_sidecar;
+use rotor_compile::solution_watch::TransformerWatchFiles;
 use rotor_support::gopath;
 use sha2::Digest as _;
 
@@ -125,7 +127,7 @@ pub struct WatchOptions {
 /// `treeWatcher`: polling snapshots of a project tree.
 pub struct TreeWatcher {
 	root: String,
-	/// Watched outside the walk (the macro inputs).
+	/// Explicitly watched files, including macro and transformer inputs.
 	pub extra_files: Vec<String>,
 	skip_dirs: Vec<String>,
 	walk_cost: Duration,
@@ -327,8 +329,11 @@ pub fn snapshot_files(files: &[String]) -> Stamps {
 }
 
 /// `pruneStamps`: drops entries under any of `skip_dirs`.
-pub fn prune_stamps(stamps: &mut Stamps, skip_dirs: &[String]) {
+pub fn prune_stamps(stamps: &mut Stamps, skip_dirs: &[String], extra_files: &[String]) {
 	stamps.retain(|path, _| {
+		if extra_files.contains(path) {
+			return true;
+		}
 		let lower = path.to_lowercase();
 		!skip_dirs.iter().any(|dir| {
 			path.eq_ignore_ascii_case(dir)
@@ -434,7 +439,10 @@ pub fn run_build_watch_loop(
 	reporter: &mut (dyn BuildWatchReporter + Send),
 ) {
 	let mut watcher = TreeWatcher::new(dir, &[guessed_output_dir(dir, None), include_dir.to_owned()]);
+	let mut transformers = TransformerWatchFiles::default();
+	let mut transformer_paths = transformers.refresh(ts_config_path);
 	watcher.extra_files = rotor_compile::macro_inputs::macro_watch_files(ts_config_path);
+	watcher.extra_files.extend(transformer_paths.iter().cloned());
 	// The baseline is taken before the build, so a save during the build still differs from it.
 	let mut baseline = watcher.snapshot();
 	let mut changed: Option<Vec<String>> = None;
@@ -448,10 +456,11 @@ pub fn run_build_watch_loop(
 		watcher.set_skip_dirs(&[guessed_output_dir(dir, outcome.result.as_ref()), include_dir.to_owned()]);
 		drop(outcome);
 		watcher.extra_files = rotor_compile::macro_inputs::macro_watch_files(ts_config_path);
+		watcher.extra_files.extend(transformer_paths.iter().cloned());
+		prune_stamps(&mut baseline, watcher.skip_dirs(), &watcher.extra_files);
 		for (path, stamp) in snapshot_files(&watcher.extra_files) {
 			baseline.entry(path).or_insert(stamp);
 		}
-		prune_stamps(&mut baseline, watcher.skip_dirs());
 		let count = baseline.len();
 		reporter.idle(&|| count);
 		if changed.is_none() {
@@ -472,6 +481,14 @@ pub fn run_build_watch_loop(
 			return;
 		};
 		baseline = next;
+		let resolved = transformers.refresh(ts_config_path);
+		if resolved != transformer_paths || paths.iter().any(|path| transformer_paths.contains(path)) {
+			restart_project_sidecar(ts_config_path);
+		}
+		for (path, stamp) in snapshot_files(&resolved) {
+			baseline.entry(path).or_insert(stamp);
+		}
+		transformer_paths = resolved;
 		changed = Some(paths);
 	}
 }
@@ -1088,7 +1105,7 @@ mod tests {
 			(&path(&["proj", "distance.ts"]), stamp(0)),
 			(&path(&["proj", "include", "r.lu"]), stamp(0)),
 		]);
-		prune_stamps(&mut entries, &[out, path(&["proj", "include"])]);
+		prune_stamps(&mut entries, &[out, path(&["proj", "include"])], &[]);
 		let mut kept: Vec<&String> = entries.keys().collect();
 		kept.sort();
 		assert_eq!(kept, [&path(&["proj", "distance.ts"]), &path(&["proj", "src", "a.ts"])]);

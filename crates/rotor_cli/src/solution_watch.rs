@@ -103,6 +103,8 @@ pub enum WatchKind {
 	PackageDirectory,
 	/// A file `$env` or `$file` reads.
 	Macro,
+	/// A configured transformer module's entry file.
+	Transformer,
 }
 
 /// `solutionWatchKey`: one logical watch.
@@ -140,7 +142,10 @@ impl WatchKey {
 	/// `fileWatch`
 	#[must_use]
 	pub const fn file_watch(&self) -> bool {
-		matches!(self.kind, WatchKind::Config | WatchKind::PackageFile | WatchKind::Macro)
+		matches!(
+			self.kind,
+			WatchKind::Config | WatchKind::PackageFile | WatchKind::Macro | WatchKind::Transformer
+		)
 	}
 }
 
@@ -157,6 +162,8 @@ pub struct SolutionWatchEvents {
 	pub paths: HashSet<String>,
 	/// Projects whose package layout inputs changed.
 	pub packages: HashSet<String>,
+	/// Projects whose transformer entries changed.
+	pub transformers: HashSet<String>,
 	/// The watches that stopped delivering: their path was deleted or the watch terminated.
 	pub dead: HashSet<WatchKey>,
 }
@@ -271,6 +278,9 @@ pub fn solution_watch_keys(sets: &[SolutionWatchSet]) -> Vec<WatchKey> {
 		let project = &set.project_path;
 		for path in &set.macro_files {
 			keys.push(WatchKey::new(WatchKind::Macro, project, path));
+		}
+		for path in &set.transformer_files {
+			keys.push(WatchKey::new(WatchKind::Transformer, project, path));
 		}
 		if let Some(inputs) = &set.package_inputs {
 			for path in &inputs.files {
@@ -462,6 +472,11 @@ fn worker(
 						recorded.add_watch_error(&key, &filtered, error);
 						recorded.projects.insert(key.project.clone());
 					}
+					WatchKind::Transformer => {
+						recorded.add_watch_error(&key, &filtered, error);
+						recorded.projects.insert(key.project.clone());
+						recorded.transformers.insert(key.project.clone());
+					}
 					WatchKind::Config => recorded.add_config(&key, &filtered, error),
 				}
 				drop(state);
@@ -486,6 +501,9 @@ fn worker(
 	let mut initial = true;
 	let mut cycle = || {
 		let mut events = std::mem::take(&mut lock(shared).events);
+		for project in &events.transformers {
+			rotor_compile::sidecar::restart_project_sidecar(project);
+		}
 		for project in &events.packages {
 			if coordinator.refresh_package_watch_inputs(project) {
 				events.projects.insert(project.clone());

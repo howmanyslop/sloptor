@@ -1669,10 +1669,31 @@ fn plugin_transform(plugin: &str) -> Option<String> {
 	(!transform.is_empty()).then(|| transform.to_owned())
 }
 
+/// Discards one project's warm workers so the next build loads edited transformer modules.
+pub fn restart_project_sidecar(config_path: &str) {
+	let (_, _, project_key) = canonical_transformer_request_paths(&gopath::dir(config_path), config_path);
+	let shard_prefix = format!("{project_key}#");
+	let project_slots: Vec<_> = lock(slots())
+		.iter()
+		.filter(|(key, _)| {
+			**key == project_key
+				|| key
+					.strip_prefix(&shard_prefix)
+					.is_some_and(|shard| shard.parse::<usize>().is_ok())
+		})
+		.map(|(_, slot)| Arc::clone(slot))
+		.collect();
+	close_sidecar_slots(project_slots);
+}
+
 /// `closeSidecarSessions`: closes every worker; the process is exiting or a test is done.
 pub fn close_sidecar_sessions() {
-	let taken: Vec<Arc<SidecarSlot>> = std::mem::take(&mut *lock(slots())).into_values().collect();
-	for slot in taken {
+	let taken: Vec<_> = std::mem::take(&mut *lock(slots())).into_values().collect();
+	close_sidecar_slots(taken);
+}
+
+fn close_sidecar_slots(slots: Vec<Arc<SidecarSlot>>) {
+	for slot in slots {
 		let mut guard = slot.acquire();
 		if let Some(mut session) = guard.session.take() {
 			session.close();
