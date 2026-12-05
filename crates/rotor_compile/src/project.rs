@@ -1711,14 +1711,16 @@ fn check_rojo_config(
 				// Resolve each source directory once, keeping its authored spelling for output suggestions.
 				let input_dirs = physical_input_dirs.get_or_init(|| {
 					let mut seen = HashSet::new();
-					inputs
+					let dirs = inputs
 						.iter()
-						.filter_map(|input| {
-							let dir = gopath::dir(&gopath::from_slash(input.file_name()));
-							seen.insert(dir.clone()).then(|| {
-								let real_dir = to_path(&crate::sidecar::realpath_or(&dir));
-								(dir, real_dir)
-							})
+						.map(|input| gopath::dir(&gopath::from_slash(input.file_name())))
+						.filter(|dir| seen.insert(dir.clone()))
+						.collect::<Vec<_>>();
+					let mut physical = PhysicalDirs::new(&dirs, case_sensitive);
+					dirs.into_iter()
+						.map(|dir| {
+							let real_dir = to_path(&physical.resolve(&dir));
+							(dir, real_dir)
 						})
 						.collect::<Vec<_>>()
 				});
@@ -1746,6 +1748,78 @@ fn check_rojo_config(
 		messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
 	}
 	messages
+}
+
+/// Physical paths of source directories. A directory that its parent's listing shows as a plain
+/// directory sits at the parent's physical path plus its name, so only links and the shared
+/// ancestor pay for a realpath. One listing per parent costs far less than one realpath per
+/// directory, which dominated mount validation on large projects.
+struct PhysicalDirs {
+	ancestor: String,
+	case_sensitive: bool,
+	resolved: HashMap<String, String>,
+	/// Physical directory to the names of its children that are plain directories.
+	plain_children: HashMap<String, HashSet<String>>,
+}
+
+impl PhysicalDirs {
+	fn new(dirs: &[String], case_sensitive: bool) -> Self {
+		Self {
+			ancestor: find_ancestor_dir(dirs),
+			case_sensitive,
+			resolved: HashMap::new(),
+			plain_children: HashMap::new(),
+		}
+	}
+
+	fn name_key(&self, name: &str) -> String {
+		if self.case_sensitive {
+			name.to_owned()
+		} else {
+			name.to_lowercase()
+		}
+	}
+
+	fn resolve(&mut self, dir: &str) -> String {
+		if let Some(real) = self.resolved.get(dir) {
+			return real.clone();
+		}
+		let parent = gopath::dir(dir);
+		let real = if dir == self.ancestor || parent == dir || !is_path_descendant_of(dir, &self.ancestor) {
+			crate::sidecar::realpath_or(dir)
+		} else {
+			let real_parent = self.resolve(&parent);
+			let name = gopath::base(dir);
+			let key = self.name_key(&name);
+			let case_sensitive = self.case_sensitive;
+			let plain = self
+				.plain_children
+				.entry(real_parent.clone())
+				.or_insert_with(|| list_plain_dirs(&real_parent, case_sensitive));
+			if plain.contains(&key) {
+				gopath::join(&[&real_parent, &name])
+			} else {
+				crate::sidecar::realpath_or(dir)
+			}
+		};
+		self.resolved.insert(dir.to_owned(), real.clone());
+		real
+	}
+}
+
+/// Names of the entries of `dir` that are directories and not links, keyed for comparison.
+fn list_plain_dirs(dir: &str, case_sensitive: bool) -> HashSet<String> {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return HashSet::new();
+	};
+	entries
+		.filter_map(Result::ok)
+		.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+		.map(|entry| {
+			let name = entry.file_name().to_string_lossy().into_owned();
+			if case_sensitive { name } else { name.to_lowercase() }
+		})
+		.collect()
 }
 
 /// `isPathDescendantOf` (`isPathDescendantOf.ts`).
