@@ -266,6 +266,8 @@ pub struct ProjectOptions {
 	/// Skips the fast-noop check inside `build_project_with_options` (used when the caller already
 	/// checked [`crate::fast_noop::try_fast_noop_project`]).
 	pub skip_fast_noop: bool,
+	/// Re-emits every source after a configured transformer may have changed mid-build.
+	pub force_reemit: bool,
 	pub(crate) skip_global_diagnostics: bool,
 }
 

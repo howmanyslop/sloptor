@@ -35,12 +35,12 @@ const HELPER_JOIN_TEXT: &str = r"	local function join(parts: { type }): type
 
 const HELPER_WITHOUT_NIL_TEXT: &str = r#"	local function withoutnil(value: type): type
 		local parts = {}
-		for _, component in distribute(value) do
+		for _, component in (distribute(value)) do
 			if not component:is("nil") then
 				table.insert(parts, component)
 			end
 		end
-		return join(parts)
+		return (join(parts))
 	end
 "#;
 
@@ -52,7 +52,7 @@ const HELPER_KEYS_TEXT: &str = r#"	local function keys(value: type): type
 		for key in value:properties() do
 			table.insert(parts, key)
 		end
-		return join(parts)
+		return (join(parts))
 	end
 "#;
 
@@ -60,9 +60,9 @@ const HELPER_INDEX_OF_TEXT: &str = r#"	local function indexof(object: type, key:
 		if key:is("union") then
 			local parts = {}
 			for _, component in key:components() do
-				table.insert(parts, indexof(object, component))
+				table.insert(parts, (indexof(object, component)))
 			end
-			return join(parts)
+			return (join(parts))
 		end
 		if not object:is("table") then
 			error("indexed access: expected a table type")
@@ -136,10 +136,10 @@ fn type_function_bodies() -> Vec<(&'static str, String)> {
 	local result = types.copy(T)
 	for key, prop in T:properties() do
 		if prop.read then
-			result:setreadproperty(key, withoutnil(prop.read))
+			result:setreadproperty(key, (withoutnil(prop.read)))
 		end
 		if prop.write then
-			result:setwriteproperty(key, withoutnil(prop.write))
+			result:setwriteproperty(key, (withoutnil(prop.write)))
 		end
 	end
 	return result
@@ -174,7 +174,7 @@ end
 			format!(
 				"export type function Elem(T: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_JOIN_TEXT}{}",
 				r#"	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		local indexer = if item:is("table") then item:indexer() else nil
 		if indexer and indexer.index == types.number then
 			table.insert(parts, indexer.readresult)
@@ -182,7 +182,7 @@ end
 			table.insert(parts, item)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 "#
 			),
@@ -194,8 +194,8 @@ end
 			format!(
 				"export type function Handlers(T: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_TEMPLATE_TEXT}{}",
 				r#"	local result = types.newtable()
-	for _, key in distribute(T) do
-		local name = template({ "on", key })
+	for _, key in (distribute(T)) do
+		local name = (template({ "on", key }))
 		local value = types.newfunction({}, {})
 		if name:is("singleton") then
 			result:setproperty(name, value)
@@ -216,14 +216,14 @@ end
 			format!(
 				"export type function Stringy(T: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_JOIN_TEXT}{}",
 				r#"	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.singleton("yes"))
 		else
 			table.insert(parts, types.singleton("no"))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 "#
 			),
@@ -234,15 +234,15 @@ end
 			format!(
 				"export type function Returned(T: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_JOIN_TEXT}{HELPER_RETURN_OF_TEXT}{}",
 				r#"	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:is("function") then
-			local R = returnof(item)
+			local R = (returnof(item))
 			table.insert(parts, R)
 		else
 			table.insert(parts, types.never)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 "#
 			),
@@ -252,7 +252,7 @@ end
 			"Greeting",
 			format!(
 				"export type function Greeting(T: type)\n{HELPER_TEMPLATE_TEXT}{}",
-				r#"	return template({ "hello ", T })
+				r#"	return (template({ "hello ", T }))
 end
 "#
 			),
@@ -263,14 +263,14 @@ end
 			format!(
 				"export type function Keys(T: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_JOIN_TEXT}{HELPER_KEYS_TEXT}{}",
 				r"	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.never)
 		else
-			table.insert(parts, keys(item))
+			table.insert(parts, (keys(item)))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 "
 			),
@@ -280,14 +280,14 @@ end
 			format!(
 				"export type function Lookup(T: type, K: type)\n{HELPER_DISTRIBUTE_TEXT}{HELPER_JOIN_TEXT}{HELPER_INDEX_OF_TEXT}{}",
 				r"	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.never)
 		else
-			table.insert(parts, indexof(item, K))
+			table.insert(parts, (indexof(item, K)))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 "
 			),

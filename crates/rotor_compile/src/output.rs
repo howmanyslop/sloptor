@@ -116,6 +116,7 @@ fn io_message(error: &std::io::Error) -> Error {
 /// A [`BuildFailure`] carrying the diagnostics and the error that stopped the build.
 pub fn build_project_with_options(project_dir: &str, opts: &ProjectOptions) -> Result<BuildResult, BuildFailure> {
 	if !opts.skip_fast_noop
+		&& !opts.force_reemit
 		&& let Some(hit) = crate::fast_noop::try_fast_noop_project(project_dir, opts)
 	{
 		return hit;
@@ -297,6 +298,8 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	let mut signature_declarations: Option<Vec<DeclarationEmitFile>> = None;
 	if incremental {
 		current_manifest.outputs = writer.current_outputs();
+	}
+	if incremental && !opts.force_reemit {
 		selected_files = select_incremental_source_files(&source_files, &current_manifest, previous_manifest.as_ref());
 		let recovered = recovered_input_paths(&dir, &path_translator, &previous_outputs, &previous_presence);
 		match narrow_selection_by_declaration_signature(
