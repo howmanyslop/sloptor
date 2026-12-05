@@ -207,35 +207,41 @@ test("API transformer plugins resolve project modules from outside the project l
 });
 
 for (const mode of ["-p", "-b"]) {
-	for (const placement of ["relative", "linked", "exported"]) {
+	for (const placement of ["relative", "linked", "exported", "directory"]) {
 		test(`watch ${mode} reloads a changed ${placement} transformer entry`, async () => {
 			const project = path.join(temporaryRoot, `watch-${mode.slice(1)}-${placement}`);
-			let entry = path.join(project, "transformer.js");
+			let entry = placement === "relative" || placement === "directory"
+				? createTransformerProject(project)
+				: createLinkedTransformerProject(project);
 			const configPath = path.join(project, "tsconfig.json");
-			if (placement === "relative") {
-				createTransformerProject(project);
-			} else {
-				createLinkedTransformerProject(project);
-				const pluginDir = path.join(`${project}-store`, "linked-transformer");
-				entry = path.join(pluginDir, "index.js");
-				if (placement === "exported") {
-					const dist = path.join(pluginDir, "dist");
-					fs.mkdirSync(dist);
-					fs.renameSync(entry, path.join(dist, "plugin.cjs"));
-					entry = path.join(dist, "plugin.cjs");
-					fs.writeFileSync(
-						path.join(pluginDir, "package.json"),
-						JSON.stringify({
-							name: "linked-transformer",
-							exports: { "./*": { import: "./dist/*.mjs", require: "./dist/*.cjs" } },
-						}),
-					);
-				}
+			if (placement === "exported") {
+				const pluginDir = path.dirname(entry);
+				const exportedEntry = path.join(pluginDir, "dist", "plugin entry.cjs");
+				fs.mkdirSync(path.dirname(exportedEntry));
+				fs.renameSync(entry, exportedEntry);
+				entry = exportedEntry;
+				fs.writeFileSync(
+					path.join(pluginDir, "package.json"),
+					JSON.stringify({
+						name: "linked-transformer",
+						exports: { "./*": { import: "./dist/*.mjs", require: "./dist/*%20entry.cjs" } },
+					}),
+				);
 			}
 			const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
 			config.compilerOptions.incremental = true;
 			config.compilerOptions.tsBuildInfoFile = "out/cache.tsbuildinfo";
 			if (placement === "exported") config.compilerOptions.plugins[0].transform = "linked-transformer/plugin";
+			if (placement === "directory") {
+				const pluginDir = path.join(project, "plugin");
+				const main = "dist/transformer.cjs";
+				const directoryEntry = path.join(pluginDir, main);
+				fs.mkdirSync(path.dirname(directoryEntry), { recursive: true });
+				fs.renameSync(entry, directoryEntry);
+				entry = directoryEntry;
+				fs.writeFileSync(path.join(pluginDir, "package.json"), JSON.stringify({ main }));
+				config.compilerOptions.plugins[0].transform = "./plugin";
+			}
 			fs.writeFileSync(configPath, JSON.stringify(config));
 			const plugin = fs.readFileSync(entry, "utf8").replace("config.prefix", '`pkg1@${process.pid}`');
 			fs.writeFileSync(entry, plugin);
@@ -274,14 +280,25 @@ for (const mode of ["-p", "-b"]) {
 				assert.ok(output().includes(`pkg2@${reloaded[1]}:edited`), output());
 				if (placement === "exported") {
 					const dist = path.dirname(entry);
-					const backup = `${dist}-backup`;
-					fs.renameSync(dist, backup);
+					fs.renameSync(dist, `${dist}-backup`);
 					await waitForEvent("buildEnd", false);
 
 					fs.mkdirSync(dist);
 					fs.writeFileSync(entry, plugin.replace("pkg1", "pkg3"));
 					await waitForEvent("buildEnd");
 					assert.match(output(), /pkg3@\d+:edited/);
+
+					const staging = `${dist}-staging`;
+					fs.mkdirSync(staging);
+					fs.writeFileSync(path.join(staging, path.basename(entry)), plugin.replace("pkg1", "pkg4"));
+					fs.renameSync(dist, `${dist}-previous`);
+					fs.renameSync(staging, dist);
+					await waitForEvent("buildEnd");
+					assert.match(output(), /pkg4@\d+:edited/);
+
+					fs.writeFileSync(entry, plugin.replace("pkg1", "pkg5"));
+					await waitForEvent("buildEnd");
+					assert.match(output(), /pkg5@\d+:edited/);
 				}
 			} finally {
 				child.kill();
@@ -876,24 +893,26 @@ function outputArtifacts(root, projects = ["shared", "production", "tests"]) {
 // Mirrors a pnpm layout: the plugin's realpath sits outside the project, so
 // its own `require("typescript")` only resolves through the project.
 function createLinkedTransformerProject(project) {
-	createTransformerProject(project, "linked");
-	const store = `${project}-store`;
-	const plugin = path.join(store, "linked-transformer");
+	const localEntry = createTransformerProject(project, "linked");
+	const plugin = path.join(`${project}-store`, "linked-transformer");
+	const entry = path.join(plugin, "index.js");
 	fs.mkdirSync(plugin, { recursive: true });
-	fs.renameSync(path.join(project, "transformer.js"), path.join(plugin, "index.js"));
+	fs.renameSync(localEntry, entry);
 	fs.writeFileSync(path.join(plugin, "package.json"), '{"name":"linked-transformer","main":"index.js"}\n');
 	fs.symlinkSync(plugin, path.join(project, "node_modules", "linked-transformer"), "junction");
 	const configPath = path.join(project, "tsconfig.json");
 	const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
 	config.compilerOptions.plugins = [{ transform: "linked-transformer", prefix: "linked" }];
 	fs.writeFileSync(configPath, JSON.stringify(config));
+	return entry;
 }
 
 function createTransformerProject(project, prefix = "callback", phase = "start") {
+	const entry = path.join(project, "transformer.js");
 	fs.cpSync(path.join(import.meta.dirname, "fixtures", "single-project"), project, { recursive: true });
 	fs.writeFileSync(path.join(project, "src", "main.ts"), `export const phase = ${JSON.stringify(phase)};\n`);
 	fs.writeFileSync(
-		path.join(project, "transformer.js"),
+		entry,
 		`const ts = require("typescript");
 module.exports = (program, config, helpers) => {
   if (helpers.ts !== ts || !program.getTypeChecker()) throw new Error("typescript instance mismatch");
@@ -917,6 +936,7 @@ module.exports = (program, config, helpers) => {
 		paths: [transformerFixture],
 	});
 	fs.symlinkSync(path.dirname(typescriptPackage), path.join(nodeModules, "typescript"), "junction");
+	return entry;
 }
 
 function outputArtifactsForProject(root) {

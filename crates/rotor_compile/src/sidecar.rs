@@ -536,8 +536,12 @@ fn slots() -> &'static Mutex<SidecarSlots> {
 	SLOTS.get_or_init(Mutex::default)
 }
 
-/// `sidecarSlotFor`
-pub(crate) fn sidecar_slot_for(project: &str, shard: usize) -> Arc<SidecarSlot> {
+/// `sidecarSlotFor`: the project's unsharded worker, also used as shard zero.
+pub(crate) fn sidecar_slot_for(project: &str) -> Arc<SidecarSlot> {
+	sidecar_shard_slot_for(project, 0)
+}
+
+pub(crate) fn sidecar_shard_slot_for(project: &str, shard: usize) -> Arc<SidecarSlot> {
 	Arc::clone(lock(slots()).entry((project.to_owned(), shard)).or_default())
 }
 
@@ -1315,7 +1319,7 @@ pub(crate) fn run_transformer_sidecar_shard(
 	let plugins = call.plugins.as_deref();
 	let round_trip_stage = transformer_round_trip_stage_name(config_path, plugins);
 	let (sidecar_dir_path, sidecar_config_path, key) = canonical_transformer_request_paths(&call.dir, config_path);
-	let slot = sidecar_slot_for(&key, shard);
+	let slot = sidecar_shard_slot_for(&key, shard);
 	let stop_wait = log_stage(config_path, Stage::SidecarSessionWait);
 	let mut guard = slot.acquire();
 	stats.wait = stop_wait();
@@ -1508,7 +1512,7 @@ pub(crate) fn run_transformer_sidecar_validation(
 	let sidecar_dir = crate::sidecar_install::resolve_sidecar_dir()?;
 	let timeout = sidecar_response_timeout()?;
 	let (request, sidecar_dir_path, _, key) = prepare_transformer_validation_request(dir, config_path);
-	let slot = sidecar_slot_for(&key, 0);
+	let slot = sidecar_slot_for(&key);
 	let stop_wait = log_stage(config_path, Stage::SidecarSessionWait);
 	let mut guard = slot.acquire();
 	stats.wait = stop_wait();

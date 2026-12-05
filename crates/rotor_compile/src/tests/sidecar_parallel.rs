@@ -527,7 +527,7 @@ fn run(
 	stats: &mut SidecarCallStats,
 	spawn: &dyn Fn(&str, &str, bool) -> Result<SidecarSession, Error>,
 ) -> (Outcome, bool) {
-	let slot = sidecar_slot_for(key, 0);
+	let slot = sidecar_slot_for(key);
 	let mut guard = slot.acquire();
 	guard.session = Some(first);
 	let result = outcome(run_parallel_transformer_with_spawner(
@@ -733,7 +733,7 @@ fn parallel_preflight_failure_keeps_bounded_serial_fallback() {
 	let first = Scripted::new(true, Some(r#"{"diagnostics":[],"transformed":[]}"#), "", true);
 	let second = Scripted::with_lines(&[], "", true);
 	let spawn = |_: &str, _: &str, _: bool| -> Result<SidecarSession, Error> { Ok(second.spawn()) };
-	let slot = sidecar_slot_for("aux-timeout", 0);
+	let slot = sidecar_slot_for("aux-timeout");
 	let mut guard = slot.acquire();
 	guard.session = Some(first.spawn());
 	let (handled, error) = outcome(run_parallel_transformer_with_spawner(

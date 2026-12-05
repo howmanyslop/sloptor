@@ -478,7 +478,7 @@ impl Shared {
 			.collect()
 	}
 
-	fn record(&self, path: &str, kind: Change, touched: &mut Vec<Arc<DirWatch>>) {
+	fn record(&self, path: &str, kind: Change, moved_away: bool, touched: &mut Vec<Arc<DirWatch>>) {
 		let path = canonicalize_path(&gopath::clean(path));
 		for watch in self.watches_of(&path) {
 			let mut state = lock(&watch.state);
@@ -492,8 +492,9 @@ impl Shared {
 					Change::Remove => state.events.remove(&path),
 				}
 			}
-			// The watched directory itself, or one containing it, went away.
-			if is_within(&path, &watch.dir) && !Path::new(&watch.dir).is_dir() {
+			// A replacement may already exist at the old path while the backend still watches
+			// the moved directory. Handle a known rename source before events coalesce.
+			if is_within(&path, &watch.dir) && (moved_away || !Path::new(&watch.dir).is_dir()) {
 				state.events.remove(&watch.dir);
 				state
 					.events
@@ -544,7 +545,16 @@ impl Shared {
 				}
 				for (index, path) in paths.iter().enumerate() {
 					if let Some(change) = change_of(event.kind, index, paths.len(), path) {
-						self.record(path, change, &mut touched);
+						use notify::event::{ModifyKind, RenameMode};
+						let moved_away = match event.kind {
+							// FSEvents can report a rename without distinguishing its endpoints.
+							notify::EventKind::Modify(ModifyKind::Name(RenameMode::From | RenameMode::Any)) => true,
+							notify::EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+								index == 0 && paths.len() == 2
+							}
+							_ => false,
+						};
+						self.record(path, change, moved_away, &mut touched);
 					}
 				}
 			}
@@ -630,16 +640,12 @@ impl Drop for NotifyWatch {
 	}
 }
 
-struct FileWatch {
-	directory: Box<dyn Watch>,
-	ancestor: Option<Box<dyn Watch>>,
-}
+struct FileWatch([Box<dyn Watch>; 2]);
 
 impl Watch for FileWatch {
 	fn close(&mut self) {
-		self.directory.close();
-		if let Some(ancestor) = &mut self.ancestor {
-			ancestor.close();
+		for watch in &mut self.0 {
+			watch.close();
 		}
 	}
 }
@@ -714,55 +720,34 @@ impl Watcher for NotifyWatcher {
 			directory = ancestor;
 		}
 		let recursive = directory != parent;
-		let directory_watch = self.watch_directory(
-			&directory,
-			file_callback(path, Arc::clone(&callback), recursive),
-			recursive,
-		)?;
+		let directory_watch = self.watch_directory(&directory, file_callback(path, callback), recursive)?;
 		let ancestor = gopath::dir(&directory);
 		if recursive || ancestor == directory {
 			return Ok(directory_watch);
 		}
-		// A watch on a moved directory can keep following the old handle. Watch its name from
-		// outside to rearm against the path the caller configured.
-		let parent_changed: WatchCallback = Arc::new(move |events, error| {
-			if events
-				.iter()
-				.any(|event| event.kind == EventKind::Delete && event.path == directory)
-			{
-				callback(
-					&[],
-					Some(&WatchError::Terminated(format!("directory {directory} was removed"))),
-				);
-			} else if error.is_some() {
-				callback(&[], error);
-			}
-		});
-		Ok(Box::new(FileWatch {
-			directory: directory_watch,
-			ancestor: self.watch_directory(&ancestor, parent_changed, false).ok(),
-		}))
+		// This registration lets the backend see a rename of the watched directory itself.
+		// Shared::record terminates the logical watch, so only one callback reports it.
+		match self.watch_directory(&ancestor, Arc::new(|_, _| {}), false) {
+			Ok(ancestor_watch) => Ok(Box::new(FileWatch([directory_watch, ancestor_watch]))),
+			Err(_) => Ok(directory_watch),
+		}
 	}
 }
 
 /// `fileCallback`: only events for `target`; errors always pass.
-fn file_callback(target: String, callback: WatchCallback, watching_ancestor: bool) -> WatchCallback {
+fn file_callback(target: String, callback: WatchCallback) -> WatchCallback {
 	Arc::new(move |events: &[Event], error: Option<&WatchError>| {
+		let file = Path::new(&target);
 		let filtered: Vec<Event> = events
 			.iter()
-			.filter_map(|event| {
-				if event.path == target {
-					return Some(event.clone());
-				}
-				let file = Path::new(&target);
+			.filter(|event| {
 				// Some backends only report a restored directory, not the files it contains.
-				(watching_ancestor
-					&& file.starts_with(&event.path)
-					&& (event.kind == EventKind::Delete || file.is_file()))
-				.then(|| Event {
-					kind: event.kind,
-					path: target.clone(),
-				})
+				event.path == target
+					|| (file.starts_with(&event.path) && (event.kind == EventKind::Delete || file.is_file()))
+			})
+			.map(|event| Event {
+				kind: event.kind,
+				path: target.clone(),
 			})
 			.collect();
 		if !filtered.is_empty() || error.is_some() {

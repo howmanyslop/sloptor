@@ -450,20 +450,14 @@ pub fn run_build_watch_loop(
 	// The baseline is taken before the build, so a save during the build still differs from it.
 	let mut baseline = watcher.snapshot();
 	let mut changed: Option<Vec<String>> = None;
-	let mut force_reemit = false;
+	let mut build_options = options.clone();
 	loop {
 		reporter.build_start(changed.as_deref());
-		let outcome = reporter.run(options, &|options| {
-			if force_reemit {
-				let mut options = options.clone();
-				options.force_reemit = true;
-				run_build_here(dir, ts_config_path, &options, false)
-			} else {
-				run_build_here(dir, ts_config_path, options, false)
-			}
+		let outcome = reporter.run(&build_options, &|options| {
+			run_build_here(dir, ts_config_path, options, false)
 		});
 		if outcome.error.is_none() {
-			force_reemit = false;
+			build_options.force_reemit = options.force_reemit;
 		}
 		reporter.build_end(&outcome);
 		crate::memory::trim();
@@ -497,11 +491,12 @@ pub fn run_build_watch_loop(
 		};
 		baseline = next;
 		let resolved = transformers.refresh(ts_config_path);
-		if resolved != transformer_paths || paths.iter().any(|path| transformer_paths.contains(path)) {
+		let entries_changed = resolved != transformer_paths;
+		if entries_changed || paths.iter().any(|path| transformer_paths.contains(path)) {
 			restart_project_sidecar(ts_config_path);
-			force_reemit = true;
+			build_options.force_reemit = true;
 		}
-		if resolved != transformer_paths {
+		if entries_changed {
 			watcher.extra_files = explicit_watch_files(&resolved);
 			baseline = merge_pre_stamps(watcher.snapshot(), &baseline);
 			transformer_paths = resolved;

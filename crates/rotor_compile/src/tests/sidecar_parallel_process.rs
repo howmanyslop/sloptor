@@ -112,7 +112,7 @@ fn parallel_real_node_whole_response_matches_serial() {
 	logservice::capture();
 	let first = spawn_sidecar_session_mode(&dir, &sidecar_dir, true).unwrap_or_else(|error| panic!("{error}"));
 	let spawn = |dir: &str, worker: &str, owned: bool| spawn_sidecar_session_mode(dir, worker, owned);
-	let slot = sidecar_slot_for("whole-response", 0);
+	let slot = sidecar_slot_for("whole-response");
 	let mut guard = slot.acquire();
 	guard.session = Some(first);
 	let outcome = run_parallel_transformer_with_spawner(
@@ -214,7 +214,7 @@ fn parallel_real_process_cleanup_cannot_be_green() {
 			second_spawned.store(true, std::sync::atomic::Ordering::Relaxed);
 			spawn_sidecar_session_mode(&other, &worker_dir, true)
 		};
-		let slot = sidecar_slot_for(mode, 0);
+		let slot = sidecar_slot_for(mode);
 		let mut guard = slot.acquire();
 		guard.session = Some(first);
 		let timeout = if timed_out {
