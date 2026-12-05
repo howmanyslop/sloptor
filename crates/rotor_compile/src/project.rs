@@ -491,13 +491,7 @@ pub(crate) fn new_project_context_with_import_context(
 
 	// checkRojoConfig + checkFileName queue project-level diagnostics (compileFiles.ts L69-75);
 	// upstream flushes them only after the emit failures below, so the queue is checked last.
-	let root_dirs = get_root_dirs(program).map_err(Failure::bare)?;
-	let mut check_diags = check_rojo_config(
-		rojo_config_path.as_deref(),
-		&rojo_resolver,
-		&root_dirs,
-		&path_translator,
-	);
+	let mut check_diags = check_rojo_config(rojo_config_path.as_deref(), &rojo_resolver, program, &path_translator);
 	let node_modules_path = gopath::join(&[&gopath::dir(&pkg_json_path), "node_modules"]);
 	for source_file in program.source_files() {
 		let file_name = gopath::from_slash(source_file.file_name());
@@ -1684,30 +1678,150 @@ pub(crate) fn check_file_name(file_path: &str) -> Option<String> {
 	Some(rotor_transformer::diagnostics::incorrect_file_name(&base_name, &suggestion, file_path).message)
 }
 
-/// `checkRojoConfig` (`checkRojoConfig.ts`): a Rojo `$path` partition inside a TypeScript root
-/// dir means the user mapped `src` instead of `out`.
-pub(crate) fn check_rojo_config(
+/// Reject Rojo directory mounts that cover TypeScript sources this project compiles to Luau.
+fn check_rojo_config(
 	rojo_config_path: Option<&str>,
 	resolver: &RojoResolver,
-	root_dirs: &[String],
+	program: &Program,
 	path_translator: &PathTranslator,
 ) -> Vec<String> {
 	let Some(rojo_config_path) = rojo_config_path else {
 		return Vec::new();
 	};
+	let current_dir = program.get_current_directory();
+	let case_sensitive = program.use_case_sensitive_file_names();
+	let to_path = |path: &str| tspath::to_path(path, current_dir, case_sensitive);
+	// A watch or incremental build may emit nothing even though a mount covers its inputs.
+	let inputs = project_source_files(program);
+	let source_root = to_path(&path_translator.root_dir);
+	let physical_input_dirs = std::cell::OnceCell::new();
+
 	let mut messages = Vec::new();
 	let rojo_config_dir = gopath::dir(rojo_config_path);
 	for partition in resolver.partitions() {
-		for root_dir in root_dirs {
-			if is_path_descendant_of(&partition.fs_path, &gopath::from_slash(root_dir)) {
-				let out_path = path_translator.get_output_path(&partition.fs_path);
-				let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
-				let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
-				messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
+		let mount = to_path(&partition.fs_path);
+		let (matched_path, is_file) = if let Some(input) = inputs.iter().find(|input| mount.contains_path(input.path()))
+		{
+			(partition.fs_path.clone(), &mount == input.path())
+		} else {
+			let real_mount = to_path(&crate::sidecar::realpath_or(&partition.fs_path));
+			if real_mount != mount
+				&& let Some(input) = inputs.iter().find(|input| &real_mount == input.path())
+			{
+				(gopath::from_slash(input.file_name()).into_owned(), true)
+			} else {
+				// Resolve each source directory once, keeping its authored spelling for output suggestions.
+				let input_dirs = physical_input_dirs.get_or_init(|| {
+					let mut seen = HashSet::new();
+					let dirs = inputs
+						.iter()
+						.map(|input| gopath::dir(&gopath::from_slash(input.file_name())))
+						.filter(|dir| seen.insert(dir.clone()))
+						.collect::<Vec<_>>();
+					let mut physical = PhysicalDirs::new(&dirs, case_sensitive);
+					dirs.into_iter()
+						.map(|dir| {
+							let real_dir = to_path(&physical.resolve(&dir));
+							(dir, real_dir)
+						})
+						.collect::<Vec<_>>()
+				});
+				let Some((logical_dir, real_dir)) = input_dirs.iter().find(|(_, dir)| real_mount.contains_path(dir))
+				else {
+					continue;
+				};
+				let depth = real_dir.as_str()[real_mount.as_str().len()..]
+					.split('/')
+					.filter(|part| !part.is_empty())
+					.count();
+				((0..depth).fold(logical_dir.clone(), |dir, _| gopath::dir(&dir)), false)
 			}
-		}
+		};
+		let out_path = if !source_root.contains_path(&to_path(&matched_path)) {
+			path_translator.out_dir.clone()
+		} else if is_file {
+			path_translator.get_output_path(&matched_path)
+		} else {
+			let relative_dir = rel_or_self(&path_translator.root_dir, &matched_path);
+			gopath::join(&[&path_translator.out_dir, &relative_dir])
+		};
+		let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
+		let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
+		messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
 	}
 	messages
+}
+
+/// Physical paths of source directories. A directory that its parent's listing shows as a plain
+/// directory sits at the parent's physical path plus its name, so only links and the shared
+/// ancestor pay for a realpath. One listing per parent costs far less than one realpath per
+/// directory, which dominated mount validation on large projects.
+struct PhysicalDirs {
+	ancestor: String,
+	case_sensitive: bool,
+	resolved: HashMap<String, String>,
+	/// Physical directory to the names of its children that are plain directories.
+	plain_children: HashMap<String, HashSet<String>>,
+}
+
+impl PhysicalDirs {
+	fn new(dirs: &[String], case_sensitive: bool) -> Self {
+		Self {
+			ancestor: find_ancestor_dir(dirs),
+			case_sensitive,
+			resolved: HashMap::new(),
+			plain_children: HashMap::new(),
+		}
+	}
+
+	fn name_key(&self, name: &str) -> String {
+		if self.case_sensitive {
+			name.to_owned()
+		} else {
+			name.to_lowercase()
+		}
+	}
+
+	fn resolve(&mut self, dir: &str) -> String {
+		if let Some(real) = self.resolved.get(dir) {
+			return real.clone();
+		}
+		let parent = gopath::dir(dir);
+		let real = if dir == self.ancestor || parent == dir || !is_path_descendant_of(dir, &self.ancestor) {
+			crate::sidecar::realpath_or(dir)
+		} else {
+			let real_parent = self.resolve(&parent);
+			let name = gopath::base(dir);
+			let key = self.name_key(&name);
+			let case_sensitive = self.case_sensitive;
+			let plain = self
+				.plain_children
+				.entry(real_parent.clone())
+				.or_insert_with(|| list_plain_dirs(&real_parent, case_sensitive));
+			if plain.contains(&key) {
+				gopath::join(&[&real_parent, &name])
+			} else {
+				crate::sidecar::realpath_or(dir)
+			}
+		};
+		self.resolved.insert(dir.to_owned(), real.clone());
+		real
+	}
+}
+
+/// Names of the entries of `dir` that are directories and not links, keyed for comparison.
+fn list_plain_dirs(dir: &str, case_sensitive: bool) -> HashSet<String> {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return HashSet::new();
+	};
+	entries
+		.filter_map(Result::ok)
+		.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+		.map(|entry| {
+			let name = entry.file_name().to_string_lossy().into_owned();
+			if case_sensitive { name } else { name.to_lowercase() }
+		})
+		.collect()
 }
 
 /// `isPathDescendantOf` (`isPathDescendantOf.ts`).

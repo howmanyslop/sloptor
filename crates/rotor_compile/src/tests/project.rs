@@ -8,7 +8,7 @@ use rotor_tsrs::{CompilerOptions, Tristate};
 
 use super::{
 	NO_LIB_GLOBAL_STUBS, Temp, expect_compiled, expect_failed, fixture_project_dir, keys, large_stack, output,
-	testdata, write_project,
+	set_compiler_options, testdata, write_project,
 };
 use crate::compiler_options::{apply_automatic_types, apply_checker_override, apply_single_threaded_override};
 use crate::project::{
@@ -84,6 +84,178 @@ fn compile_project_nested_rojo_project_file() {
 	assert!(
 		got.contains(r#"TS.import(script, script.Parent, "Pkg", "Dep").value"#),
 		"nested-project import did not use the mounted output path:\n{got}"
+	);
+}
+
+#[test]
+fn build_project_allows_rojo_mounts_without_source_inputs_under_root_dir() {
+	let temp = write_project("rojo-mount-fixture", "");
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	temp.write("assets/handwritten.luau", "return {}\n");
+	temp.write("assets/handwritten.d.ts", "export type Asset = number;\n");
+	temp.write(
+		"node_modules/@rbxts/dependency/index.d.ts",
+		"export type External = number;\n",
+	);
+	temp.write("node_modules/@rbxts/dependency/init.luau", "return {}\n");
+	temp.write(
+		"src/main.ts",
+		r#"import type { External } from "@rbxts/dependency";
+import type { Asset } from "../assets/handwritten";
+export const value: External | Asset = 42;"#,
+	);
+	temp.write(
+		"deployment/game.project.json",
+		r#"{"name":"game","tree":{"$className":"DataModel","ReplicatedStorage":{"Runtime":{"$path":"../include"},"Assets":{"$path":"../assets"},"Packages":{"$path":"../node_modules/@rbxts"}},"ServerScriptService":{"Game":{"$path":"../out"}}}}"#,
+	);
+	let opts = options(|opts| {
+		opts.rojo_config_path = temp.join("deployment/game.project.json").to_string_lossy().into_owned();
+	});
+
+	output::build(&temp.dir(), &opts);
+	assert!(temp.join("out/src/main.luau").is_file());
+}
+
+#[test]
+fn build_project_rejects_rojo_mount_of_imported_source_outside_root_dirs() {
+	let temp = write_project(
+		"rojo-imported-source-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Shared":{"$path":"shared"}}}"#,
+	);
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({"rootDir": null, "rootDirs": ["src"]}),
+	);
+	temp.write("shared/used.ts", "export const value = 42;\n");
+	temp.write("src/main.ts", "export { value } from '../shared/used';\n");
+
+	assert_rojo_mount_suggestion(&temp, "shared", "out/shared");
+}
+
+#[test]
+fn build_project_suggests_out_dir_for_rojo_mount_above_source_root() {
+	let temp = write_project(
+		"rojo-ancestor-mount-fixture",
+		r#"{"name":"game","tree":{"$path":"src","Runtime":{"$path":"include"}}}"#,
+	);
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({"rootDir": "src/nested"}),
+	);
+	fs::remove_file(temp.join("src/main.ts")).expect("remove original source");
+	temp.write("src/nested/main.ts", "export {};\n");
+
+	assert_rojo_mount_suggestion(&temp, "src", "out");
+}
+
+#[test]
+fn build_project_rejects_rojo_mount_of_symlinked_source_directory() {
+	let temp = write_project(
+		"rojo-linked-source-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Linked":{"$path":"linked-src"}}}"#,
+	);
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	super::packageexports::symlink_dir(
+		&temp.join("src").to_string_lossy(),
+		&temp.join("linked-src").to_string_lossy(),
+	)
+	.expect("link source directory");
+
+	assert_rojo_mount_suggestion(&temp, "linked-src", "out/src");
+}
+
+#[test]
+fn build_project_rejects_rojo_mount_of_source_loaded_through_a_link() {
+	let temp = write_project(
+		"rojo-source-alias-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Source":{"$path":"src"}}}"#,
+	);
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	let config = fs::read_to_string(temp.join("tsconfig.json")).expect("read tsconfig");
+	temp.write("tsconfig.json", config.replace(r#"["src"]"#, r#"["linked-src"]"#));
+	super::packageexports::symlink_dir(
+		&temp.join("src").to_string_lossy(),
+		&temp.join("linked-src").to_string_lossy(),
+	)
+	.expect("link source directory");
+
+	assert_rojo_mount_suggestion(&temp, "src", "out/linked-src");
+}
+
+#[test]
+fn build_project_keeps_typescript_suffix_on_rojo_directory_suggestion() {
+	let temp = write_project(
+		"rojo-directory-suffix-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Source":{"$path":"linked-features"}}}"#,
+	);
+	temp.write("src/features.ts/main.ts", "export {};\n");
+	super::packageexports::symlink_dir(
+		&temp.join("src/features.ts").to_string_lossy(),
+		&temp.join("linked-features").to_string_lossy(),
+	)
+	.expect("link source directory");
+
+	assert_rojo_mount_suggestion(&temp, "linked-features", "out/features.ts");
+}
+
+#[test]
+fn fast_noop_invalidates_when_a_nested_rojo_mount_link_is_retargeted() {
+	check_rojo_mount_retarget(false);
+}
+
+#[test]
+fn fast_noop_rechecks_a_dangling_rojo_mount_link() {
+	check_rojo_mount_retarget(true);
+}
+
+fn check_rojo_mount_retarget(dangling: bool) {
+	let temp = write_project(
+		"fast-noop-rojo-link",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Mount":{"$path":"deployment/mounts/linked"}}}"#,
+	);
+	output::enable_incremental_builds(&temp);
+	temp.write("assets/example.luau", "return {}\n");
+	fs::create_dir_all(temp.join("deployment/mounts")).expect("create mounts parent");
+	let link = temp.join("deployment/mounts/linked");
+	let link_to = |path| {
+		super::packageexports::symlink_dir(&temp.join(path).to_string_lossy(), &link.to_string_lossy())
+			.expect("link mount");
+	};
+	link_to("assets");
+	if dangling {
+		fs::rename(temp.join("assets"), temp.join("unmounted-assets")).expect("make mount link dangling");
+	}
+	let dir = temp.dir();
+	let opts = ProjectOptions::default();
+	output::try_build_settled(&dir, &opts).expect("seed build");
+	output::try_build_settled(&dir, &opts).expect("settling build");
+	let warm_build = crate::fast_noop::try_fast_noop_project(&dir, &opts);
+	if dangling {
+		assert!(warm_build.is_none());
+	} else {
+		assert!(warm_build.is_some_and(|result| result.is_ok()));
+	}
+
+	super::remove_directory_link(&link).expect("remove mount link");
+	link_to("src");
+	assert!(crate::fast_noop::try_fast_noop_project(&dir, &opts).is_none());
+	let failure = output::try_build_settled(&dir, &opts).expect_err("source mount fails");
+	assert!(
+		failure
+			.failure
+			.messages()
+			.join("\n")
+			.contains("Invalid Rojo configuration")
+	);
+}
+
+fn assert_rojo_mount_suggestion(temp: &Temp, from: &str, to: &str) {
+	let result = output::try_build(&temp.dir(), &ProjectOptions::default()).expect_err("source mount must fail");
+	let messages = result.failure.messages().join("\n");
+	let to = rotor_support::gopath::from_slash(to);
+	assert!(
+		messages.contains(&format!(r#"Change the value of $path from "{from}" to "{to}""#)),
+		"{messages}"
 	);
 }
 

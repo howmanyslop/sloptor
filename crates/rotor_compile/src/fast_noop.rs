@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use rotor_rojo::PathTranslator;
+use rotor_rojo::{PartitionInfo, PathTranslator, canonical_file_name};
 use rotor_support::{gopath, logservice};
 use rotor_tsrs::P;
 use rotor_tsrs::ast::SourceFile;
@@ -34,7 +34,7 @@ use crate::project::{ProjectOptions, resolve_include_path};
 use crate::rbxts_options::RbxtsOptions;
 
 const MAGIC: &[u8; 8] = b"SLOPNOOP";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 const KIND_INPUT: u8 = 0;
 const KIND_OUTPUT: u8 = 1;
@@ -114,6 +114,7 @@ pub(crate) struct FastNoopCapture<'a> {
 	pub(crate) rojo_warnings: &'a [String],
 	pub(crate) rojo_walked_configs: &'a [String],
 	pub(crate) rojo_walked_directories: &'a [String],
+	pub(crate) rojo_partitions: &'a [PartitionInfo],
 	pub(crate) copy_files_gate: &'a CopyFilesGateOutputs,
 	pub(crate) include_outputs: &'a [String],
 	pub(crate) source_files: &'a [P<SourceFile>],
@@ -1253,6 +1254,28 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 	for walked in capture.rojo_walked_directories {
 		let is_out = crate::project::is_path_descendant_of(walked, &capture.path_translator.out_dir);
 		record_dir(&mut dir_map, walked, is_out);
+	}
+	// Resolver walks record physical directories. Watch the lexical ancestors of aliases as
+	// well, since retargeting a nested link can leave its old target and the project root intact.
+	let case_sensitive = capture.program.use_case_sensitive_file_names();
+	for partition in capture.rojo_partitions {
+		let mut path = partition.fs_path.clone();
+		if fs::metadata(&path).is_err() {
+			// A dangling link makes the missing-path check miss until its target is resolved.
+			record_missing(&mut file_map, &path);
+			continue;
+		}
+		while canonical_file_name(&crate::sidecar::realpath_or(&path), case_sensitive)
+			!= canonical_file_name(&path, case_sensitive)
+		{
+			record_dir(&mut dir_map, &path, false);
+			let parent = gopath::dir(&path);
+			if parent == path {
+				break;
+			}
+			record_dir(&mut dir_map, &parent, false);
+			path = parent;
+		}
 	}
 	if let Some(type_roots) = &capture.program.options().type_roots {
 		for root in type_roots {

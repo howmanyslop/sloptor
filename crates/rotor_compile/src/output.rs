@@ -928,6 +928,7 @@ fn build_after_copy(
 			rojo_warnings: &rojo_warnings,
 			rojo_walked_configs: &rojo_state.walked_configs,
 			rojo_walked_directories: &rojo_state.walked_directories,
+			rojo_partitions: pctx.rojo_context.resolver.partitions(),
 			copy_files_gate,
 			include_outputs,
 			source_files,
