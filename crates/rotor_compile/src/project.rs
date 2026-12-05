@@ -493,6 +493,7 @@ pub(crate) fn new_project_context_with_import_context(
 	let mut check_diags = check_rojo_config(
 		rojo_config_path.as_deref(),
 		&rojo_resolver,
+		program,
 		&root_dirs,
 		&path_translator,
 	);
@@ -1682,27 +1683,61 @@ pub(crate) fn check_file_name(file_path: &str) -> Option<String> {
 	Some(rotor_transformer::diagnostics::incorrect_file_name(&base_name, &suggestion, file_path).message)
 }
 
-/// `checkRojoConfig` (`checkRojoConfig.ts`): a Rojo `$path` partition inside a TypeScript root
-/// dir means the user mapped `src` instead of `out`.
-pub(crate) fn check_rojo_config(
+/// Reject Rojo directory mounts that cover TypeScript inputs owned by this project.
+fn check_rojo_config(
 	rojo_config_path: Option<&str>,
 	resolver: &RojoResolver,
+	program: &Program,
 	root_dirs: &[String],
 	path_translator: &PathTranslator,
 ) -> Vec<String> {
 	let Some(rojo_config_path) = rojo_config_path else {
 		return Vec::new();
 	};
+	let to_path = |path: &str| {
+		tspath::to_path(
+			path,
+			program.get_current_directory(),
+			program.use_case_sensitive_file_names(),
+		)
+	};
+	let root_dirs: Vec<_> = root_dirs.iter().map(|root| to_path(root)).collect();
+	let options = program.options();
+	let synthetic_inputs = [
+		to_path(&crate::envdecl::env_decl_path(&options.config_file_path)),
+		to_path(&crate::macrodecl::macro_decl_path(&options.config_file_path)),
+	];
+	let declaration_outputs: Vec<_> = [&options.out_dir, &options.declaration_dir]
+		.into_iter()
+		.filter(|dir| !dir.is_empty())
+		.map(|dir| to_path(dir))
+		.collect();
+	// A watch or incremental build may emit nothing even though a mount covers its inputs.
+	let inputs: Vec<_> = program
+		.source_files()
+		.iter()
+		.filter(|&&file| {
+			let path = file.path();
+			tspath::has_ts_file_extension(file.file_name())
+				&& root_dirs.iter().any(|root| root.contains_path(path))
+				&& !program.is_source_file_default_library(path)
+				&& !program.is_source_file_from_external_library(file)
+				&& !program.is_source_from_project_reference(path)
+				&& !synthetic_inputs.contains(path)
+				&& !(file.is_declaration_file() && declaration_outputs.iter().any(|dir| dir.contains_path(path)))
+		})
+		.map(|file| file.path())
+		.collect();
+
 	let mut messages = Vec::new();
 	let rojo_config_dir = gopath::dir(rojo_config_path);
 	for partition in resolver.partitions() {
-		for root_dir in root_dirs {
-			if is_path_descendant_of(&partition.fs_path, &gopath::from_slash(root_dir)) {
-				let out_path = path_translator.get_output_path(&partition.fs_path);
-				let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
-				let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
-				messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
-			}
+		let mount = to_path(&partition.fs_path);
+		if inputs.iter().any(|input| mount.contains_path(input)) {
+			let out_path = path_translator.get_output_path(&partition.fs_path);
+			let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
+			let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
+			messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
 		}
 	}
 	messages

@@ -8,7 +8,7 @@ use rotor_tsrs::{CompilerOptions, Tristate};
 
 use super::{
 	NO_LIB_GLOBAL_STUBS, Temp, expect_compiled, expect_failed, fixture_project_dir, keys, large_stack, output,
-	testdata, write_project,
+	set_compiler_options, testdata, write_project,
 };
 use crate::compiler_options::{apply_automatic_types, apply_checker_override, apply_single_threaded_override};
 use crate::project::{
@@ -84,6 +84,54 @@ fn compile_project_nested_rojo_project_file() {
 	assert!(
 		got.contains(r#"TS.import(script, script.Parent, "Pkg", "Dep").value"#),
 		"nested-project import did not use the mounted output path:\n{got}"
+	);
+}
+
+#[test]
+fn build_project_allows_rojo_mounts_without_source_inputs_under_root_dir() {
+	let temp = write_project("rojo-mount-fixture", "");
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	temp.write("assets/handwritten.luau", "return {}\n");
+	temp.write(
+		"node_modules/@rbxts/dependency/package.json",
+		r#"{"name":"@rbxts/dependency","types":"index.d.ts"}"#,
+	);
+	temp.write(
+		"node_modules/@rbxts/dependency/index.d.ts",
+		"export type External = number;\n",
+	);
+	temp.write("node_modules/@rbxts/dependency/init.luau", "return {}\n");
+	temp.write(
+		"src/main.ts",
+		r#"import type { External } from "@rbxts/dependency"; export const value: External = 42;"#,
+	);
+	temp.write(
+		"deployment/game.project.json",
+		r#"{"name":"game","tree":{"$className":"DataModel","ReplicatedStorage":{"Runtime":{"$path":"../include"},"Assets":{"$path":"../assets"},"Packages":{"$path":"../node_modules/@rbxts"}},"ServerScriptService":{"Game":{"$path":"../out"}}}}"#,
+	);
+	let opts = options(|opts| {
+		opts.rojo_config_path = temp.join("deployment/game.project.json").to_string_lossy().into_owned();
+	});
+
+	output::build(&temp.dir(), &opts);
+	assert!(temp.join("out/src/main.luau").is_file());
+}
+
+#[test]
+fn build_project_rejects_rojo_mount_of_imported_source_outside_include() {
+	let temp = write_project(
+		"rojo-imported-source-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Shared":{"$path":"shared"}}}"#,
+	);
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	temp.write("shared/used.ts", "export const value = 42;\n");
+	temp.write("src/main.ts", "export { value } from '../shared/used';\n");
+
+	let result = output::try_build(&temp.dir(), &ProjectOptions::default()).expect_err("source mount must fail");
+	let messages = result.failure.messages().join("\n");
+	assert!(
+		messages.contains(r#"Change the value of $path from "shared""#),
+		"{messages}"
 	);
 }
 
