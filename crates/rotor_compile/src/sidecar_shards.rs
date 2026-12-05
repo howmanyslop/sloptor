@@ -219,12 +219,7 @@ pub(crate) fn warm_transformer_sidecar_shards(
 	}
 	.to_json();
 	for shard in 0..sidecar_shard_count(file_count) {
-		let slot_key = if shard > 0 {
-			format!("{key}#{shard}")
-		} else {
-			key.clone()
-		};
-		let mut guard = sidecar_slot_for(&slot_key).acquire();
+		let mut guard = sidecar_slot_for(&key, shard).acquire();
 		let dir_path = dir_path.clone();
 		let sidecar_dir = sidecar_dir.clone();
 		let payload = payload.clone();

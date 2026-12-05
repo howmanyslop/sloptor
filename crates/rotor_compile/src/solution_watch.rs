@@ -95,6 +95,12 @@ pub(crate) struct RojoWatchState {
 }
 
 impl SolutionCoordinator {
+	/// Restarts a project's transformer workers and keeps its next emit from reusing stale output.
+	pub fn transformer_changed(&mut self, config_path: &str) {
+		crate::sidecar::restart_project_sidecar(config_path);
+		self.pending_transformer_rebuilds.insert(config_path.to_owned());
+	}
+
 	/// `WatchSets`: the paths to watch per project, each cached until the project is invalidated
 	/// or the solution reloads. Derived from the parsed config; no program is built.
 	pub fn watch_sets(&mut self) -> Vec<SolutionWatchSet> {

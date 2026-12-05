@@ -441,22 +441,37 @@ pub fn run_build_watch_loop(
 	let mut watcher = TreeWatcher::new(dir, &[guessed_output_dir(dir, None), include_dir.to_owned()]);
 	let mut transformers = TransformerWatchFiles::default();
 	let mut transformer_paths = transformers.refresh(ts_config_path);
-	watcher.extra_files = rotor_compile::macro_inputs::macro_watch_files(ts_config_path);
-	watcher.extra_files.extend(transformer_paths.iter().cloned());
+	let explicit_watch_files = |transformer_paths: &[String]| {
+		let mut files = rotor_compile::macro_inputs::macro_watch_files(ts_config_path);
+		files.extend_from_slice(transformer_paths);
+		files
+	};
+	watcher.extra_files = explicit_watch_files(&transformer_paths);
 	// The baseline is taken before the build, so a save during the build still differs from it.
 	let mut baseline = watcher.snapshot();
 	let mut changed: Option<Vec<String>> = None;
+	let mut force_reemit = false;
 	loop {
 		reporter.build_start(changed.as_deref());
-		let outcome = reporter.run(options, &|options| run_build_here(dir, ts_config_path, options, false));
+		let outcome = reporter.run(options, &|options| {
+			if force_reemit {
+				let mut options = options.clone();
+				options.force_reemit = true;
+				run_build_here(dir, ts_config_path, &options, false)
+			} else {
+				run_build_here(dir, ts_config_path, options, false)
+			}
+		});
+		if outcome.error.is_none() {
+			force_reemit = false;
+		}
 		reporter.build_end(&outcome);
 		crate::memory::trim();
 		// The build names the real output directory; prune the baseline to match, or the now
 		// unwalked entries would read as deletions.
 		watcher.set_skip_dirs(&[guessed_output_dir(dir, outcome.result.as_ref()), include_dir.to_owned()]);
 		drop(outcome);
-		watcher.extra_files = rotor_compile::macro_inputs::macro_watch_files(ts_config_path);
-		watcher.extra_files.extend(transformer_paths.iter().cloned());
+		watcher.extra_files = explicit_watch_files(&transformer_paths);
 		prune_stamps(&mut baseline, watcher.skip_dirs(), &watcher.extra_files);
 		for (path, stamp) in snapshot_files(&watcher.extra_files) {
 			baseline.entry(path).or_insert(stamp);
@@ -467,14 +482,14 @@ pub fn run_build_watch_loop(
 			reporter.watching(&|| count);
 		}
 		let mut interval = MIN_INTERVAL;
-		let watcher = std::cell::RefCell::new(&mut watcher);
+		let polling = std::cell::RefCell::new(&mut watcher);
 		let next = await_changes(
 			stop,
 			&mut || {
-				interval = watcher.borrow().interval();
+				interval = polling.borrow().interval();
 				interval
 			},
-			&mut || watcher.borrow_mut().snapshot(),
+			&mut || polling.borrow_mut().snapshot(),
 			baseline,
 		);
 		let Some((next, paths)) = next else {
@@ -484,11 +499,13 @@ pub fn run_build_watch_loop(
 		let resolved = transformers.refresh(ts_config_path);
 		if resolved != transformer_paths || paths.iter().any(|path| transformer_paths.contains(path)) {
 			restart_project_sidecar(ts_config_path);
+			force_reemit = true;
 		}
-		for (path, stamp) in snapshot_files(&resolved) {
-			baseline.entry(path).or_insert(stamp);
+		if resolved != transformer_paths {
+			watcher.extra_files = explicit_watch_files(&resolved);
+			baseline = merge_pre_stamps(watcher.snapshot(), &baseline);
+			transformer_paths = resolved;
 		}
-		transformer_paths = resolved;
 		changed = Some(paths);
 	}
 }

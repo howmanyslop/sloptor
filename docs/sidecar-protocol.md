@@ -128,8 +128,8 @@ and binds far fewer files. Omitting it means "every file the tsconfig names",
 which is what a full build sends.
 
 Within a session the root limit only ever widens, and the first request that
-omits it drops the limit for good. A watch session rebuilds through the same
-warm worker, so a limit that shrank between rebuilds would throw the program
+omits it drops the limit for good. Source edits in watch mode reuse the warm
+worker, so a limit that shrank between those rebuilds would throw the program
 away each time.
 
 `transformSources` is required and must be a boolean. There is no declaration

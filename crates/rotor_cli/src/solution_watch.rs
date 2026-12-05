@@ -176,7 +176,10 @@ impl SolutionWatchEvents {
 		let mut root_deleted = false;
 		for event in events {
 			self.paths.insert(event.path.clone());
-			if event.kind == EventKind::Delete && gopath::clean(&event.path) == gopath::clean(&key.path) {
+			if event.kind == EventKind::Delete
+				&& key.kind != WatchKind::Transformer
+				&& gopath::clean(&event.path) == gopath::clean(&key.path)
+			{
 				self.dead.insert(key.clone());
 				root_deleted = true;
 			}
@@ -468,14 +471,12 @@ fn worker(
 					WatchKind::PackageFile | WatchKind::PackageDirectory => {
 						recorded.add_package_inputs(&key, &filtered, error);
 					}
-					WatchKind::Macro => {
+					WatchKind::Macro | WatchKind::Transformer => {
 						recorded.add_watch_error(&key, &filtered, error);
 						recorded.projects.insert(key.project.clone());
-					}
-					WatchKind::Transformer => {
-						recorded.add_watch_error(&key, &filtered, error);
-						recorded.projects.insert(key.project.clone());
-						recorded.transformers.insert(key.project.clone());
+						if key.kind == WatchKind::Transformer {
+							recorded.transformers.insert(key.project.clone());
+						}
 					}
 					WatchKind::Config => recorded.add_config(&key, &filtered, error),
 				}
@@ -502,7 +503,7 @@ fn worker(
 	let mut cycle = || {
 		let mut events = std::mem::take(&mut lock(shared).events);
 		for project in &events.transformers {
-			rotor_compile::sidecar::restart_project_sidecar(project);
+			coordinator.transformer_changed(project);
 		}
 		for project in &events.packages {
 			if coordinator.refresh_package_watch_inputs(project) {

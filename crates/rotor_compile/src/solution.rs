@@ -179,6 +179,8 @@ pub struct SolutionCoordinator {
 	pub(crate) watch_sets: HashMap<String, SolutionWatchSet>,
 	/// Last resolved transformer entries, including temporarily missing files.
 	pub(crate) transformer_watch_files: HashMap<String, crate::solution_watch::TransformerWatchFiles>,
+	/// Projects that still need a full emit after a transformer entry changed.
+	pub(crate) pending_transformer_rebuilds: HashSet<String>,
 	pub(crate) builders: i64,
 	pub(crate) timings: Option<Arc<BuildTimings>>,
 	/// The persistence of successful projects, published when a drain succeeds.
@@ -711,6 +713,7 @@ impl SolutionCoordinator {
 			metadata_stale: false,
 			watch_sets: HashMap::new(),
 			transformer_watch_files: HashMap::new(),
+			pending_transformer_rebuilds: HashSet::new(),
 			builders,
 			timings,
 			persist_queue: std::sync::Mutex::default(),
@@ -886,6 +889,8 @@ impl SolutionCoordinator {
 		self.watch_sets = HashMap::new();
 		self.transformer_watch_files
 			.retain(|project, _| self.states.contains_key(project));
+		self.pending_transformer_rebuilds
+			.retain(|project| self.states.contains_key(project));
 		self.builders = effective_solution_builders(entry);
 		Ok(())
 	}

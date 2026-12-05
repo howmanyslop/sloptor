@@ -207,15 +207,36 @@ test("API transformer plugins resolve project modules from outside the project l
 });
 
 for (const mode of ["-p", "-b"]) {
-	for (const placement of ["relative", "linked"]) {
+	for (const placement of ["relative", "linked", "exported"]) {
 		test(`watch ${mode} reloads a changed ${placement} transformer entry`, async () => {
 			const project = path.join(temporaryRoot, `watch-${mode.slice(1)}-${placement}`);
-			const linked = placement === "linked";
-			if (linked) createLinkedTransformerProject(project);
-			else createTransformerProject(project);
-			const entry = linked
-				? path.join(`${project}-store`, "linked-transformer", "index.js")
-				: path.join(project, "transformer.js");
+			let entry = path.join(project, "transformer.js");
+			const configPath = path.join(project, "tsconfig.json");
+			if (placement === "relative") {
+				createTransformerProject(project);
+			} else {
+				createLinkedTransformerProject(project);
+				const pluginDir = path.join(`${project}-store`, "linked-transformer");
+				entry = path.join(pluginDir, "index.js");
+				if (placement === "exported") {
+					const dist = path.join(pluginDir, "dist");
+					fs.mkdirSync(dist);
+					fs.renameSync(entry, path.join(dist, "plugin.cjs"));
+					entry = path.join(dist, "plugin.cjs");
+					fs.writeFileSync(
+						path.join(pluginDir, "package.json"),
+						JSON.stringify({
+							name: "linked-transformer",
+							exports: { "./*": { import: "./dist/*.mjs", require: "./dist/*.cjs" } },
+						}),
+					);
+				}
+			}
+			const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+			config.compilerOptions.incremental = true;
+			config.compilerOptions.tsBuildInfoFile = "out/cache.tsbuildinfo";
+			if (placement === "exported") config.compilerOptions.plugins[0].transform = "linked-transformer/plugin";
+			fs.writeFileSync(configPath, JSON.stringify(config));
 			const plugin = fs.readFileSync(entry, "utf8").replace("config.prefix", '`pkg1@${process.pid}`');
 			fs.writeFileSync(entry, plugin);
 
@@ -231,12 +252,12 @@ for (const mode of ["-p", "-b"]) {
 				stderr += chunk;
 			});
 			const output = () => fs.readFileSync(path.join(project, "out", "main.luau"), "utf8");
-			const waitForEvent = async (name) => {
+			const waitForEvent = async (name, ok = true) => {
 				for (;;) {
 					const { value, done } = await lines.next();
 					assert.equal(done, false, `watch exited before ${name}\n${stderr}`);
 					const event = JSON.parse(value);
-					if (event.event === "buildEnd") assert.equal(event.ok, true, JSON.stringify(event.diagnostics));
+					if (event.event === "buildEnd") assert.equal(event.ok, ok, JSON.stringify(event.diagnostics));
 					if (event.event === name) return;
 				}
 			};
@@ -251,6 +272,17 @@ for (const mode of ["-p", "-b"]) {
 				fs.writeFileSync(path.join(project, "src", "main.ts"), 'export const phase = "edited";\n');
 				await waitForEvent("buildEnd");
 				assert.ok(output().includes(`pkg2@${reloaded[1]}:edited`), output());
+				if (placement === "exported") {
+					const dist = path.dirname(entry);
+					const backup = `${dist}-backup`;
+					fs.renameSync(dist, backup);
+					await waitForEvent("buildEnd", false);
+
+					fs.mkdirSync(dist);
+					fs.writeFileSync(entry, plugin.replace("pkg1", "pkg3"));
+					await waitForEvent("buildEnd");
+					assert.match(output(), /pkg3@\d+:edited/);
+				}
 			} finally {
 				child.kill();
 				await exited;

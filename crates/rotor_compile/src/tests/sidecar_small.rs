@@ -372,8 +372,8 @@ fn sidecar_shard_count_shrinks_with_concurrent_builds() {
 #[test]
 fn sidecar_slots_allow_concurrent_keys() {
 	let _sessions = SessionsGuard::new();
-	let first = sidecar_slot_for("dir-a|cfg-a");
-	let second = sidecar_slot_for("dir-b|cfg-b");
+	let first = sidecar_slot_for("dir-a|cfg-a", 0);
+	let second = sidecar_slot_for("dir-b|cfg-b", 0);
 	let (started, started_rx) = channel();
 	let (release, release_rx) = std::sync::mpsc::sync_channel::<()>(0);
 	let release_rx = Arc::new(Mutex::new(release_rx));
@@ -403,7 +403,7 @@ fn sidecar_slots_allow_concurrent_keys() {
 #[test]
 fn sidecar_slots_serialize_the_same_key() {
 	let _sessions = SessionsGuard::new();
-	let slot = sidecar_slot_for("dir-a|cfg-a");
+	let slot = sidecar_slot_for("dir-a|cfg-a", 0);
 	let (started, started_rx) = channel();
 	let (release, release_rx) = channel::<()>();
 	let release_rx = Arc::new(Mutex::new(release_rx));
@@ -431,7 +431,7 @@ fn sidecar_slots_serialize_the_same_key() {
 #[test]
 fn close_sidecar_sessions_waits_for_active_slot() {
 	let _sessions = SessionsGuard::new();
-	let slot = sidecar_slot_for("dir-a|cfg-a");
+	let slot = sidecar_slot_for("dir-a|cfg-a", 0);
 	let (held, held_rx) = channel();
 	let (release, release_rx) = channel::<()>();
 	let holder = std::thread::spawn(move || {

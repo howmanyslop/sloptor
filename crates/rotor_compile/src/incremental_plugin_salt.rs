@@ -7,7 +7,7 @@ use rotor_support::gopath;
 use crate::compile::Error;
 use crate::gojson::{self, Value};
 use crate::package_layout::hex_sha256;
-use crate::packageexports::{read_package_manifest, resolve_package_exports};
+use crate::packageexports::read_package_manifest;
 use crate::transformer_order::{TransformerPluginConfig, effective_transformer_plugins};
 
 /// `transformerPluginFingerprint`
@@ -93,15 +93,16 @@ pub(crate) fn resolve_transformer_plugin_entry(
 	let (package_name, subpath) = split_package_specifier(transform);
 	let package_dir = find_package_directory(&project_dir, &package_name).ok_or("package not installed")?;
 	let manifest = read_package_manifest(&package_dir).map_err(|_| "package.json unreadable")?;
+	if let Some(exports) = manifest.exports.as_ref().filter(|exports| **exports != Value::Null) {
+		let entry = package_require_export(exports, &subpath).ok_or("entry not exported")?;
+		let path = gopath::join(&[&package_dir, &gopath::from_slash(&entry)]);
+		return std::fs::metadata(&path)
+			.is_ok_and(|metadata| metadata.is_file())
+			.then_some((path, manifest.version))
+			.ok_or("entry not found");
+	}
 	let candidates = if subpath.is_empty() {
-		let exports_runtime_path =
-			resolve_package_exports(&package_dir, &[]).map_or_default(|(_, runtime_path)| runtime_path);
-		vec![
-			exports_runtime_path,
-			package_exports_runtime_entry(manifest.exports.as_ref()),
-			manifest.main.clone(),
-			"index.js".to_owned(),
-		]
+		vec![manifest.main, "index.js".to_owned()]
 	} else {
 		vec![subpath]
 	};
@@ -120,36 +121,47 @@ pub(crate) fn resolve_transformer_plugin_entry(
 	Err("entry not found")
 }
 
-/// `packageExportsRuntimeEntry`: the `.` export's string, or its first runtime condition.
-fn package_exports_runtime_entry(exports: Option<&Value>) -> String {
-	match exports {
-		Some(Value::String(text)) => text.clone(),
-		Some(table @ Value::Object(_)) => match table.get(".") {
-			Some(Value::String(text)) => text.clone(),
-			target => package_exports_condition(target.unwrap_or(table)),
-		},
-		_ => String::new(),
+/// Resolves the subpath and `CommonJS` conditions used by the transformer loader.
+fn package_require_export(exports: &Value, subpath: &str) -> Option<String> {
+	let request = if subpath.is_empty() {
+		".".to_owned()
+	} else {
+		format!("./{subpath}")
+	};
+	if let Value::Object(entries) = exports
+		&& entries.iter().any(|(key, _)| key.starts_with('.'))
+	{
+		if let Some(target) = exports.get(&request).filter(|_| !request.contains('*')) {
+			return require_export_target(target).map(str::to_owned);
+		}
+		let (_, target, matched) = entries
+			.iter()
+			.filter_map(|(key, target)| {
+				let (prefix, suffix) = key.split_once('*')?;
+				let matched = request.strip_prefix(prefix)?.strip_suffix(suffix)?;
+				(!matched.is_empty()).then_some(((prefix.len(), key.len()), target, matched))
+			})
+			.max_by_key(|(specificity, _, _)| *specificity)?;
+		return require_export_target(target).map(|entry| entry.replace('*', matched));
 	}
+	if subpath.is_empty() {
+		return require_export_target(exports).map(str::to_owned);
+	}
+	None
 }
 
-/// `packageExportsCondition`
-fn package_exports_condition(target: &Value) -> String {
-	if !matches!(target, Value::Object(_)) {
-		return String::new();
+fn require_export_target(target: &Value) -> Option<&str> {
+	match target {
+		Value::String(path) if path.starts_with("./") => Some(path),
+		Value::Array(targets) => targets.iter().find_map(require_export_target),
+		Value::Object(conditions) => conditions
+			.iter()
+			.find_map(|(condition, target)| match condition.as_str() {
+				"node" | "node-addons" | "require" | "module-sync" | "default" => require_export_target(target),
+				_ => None,
+			}),
+		_ => None,
 	}
-	for condition in ["require", "node", "default", "import"] {
-		let Some(raw) = target.get(condition) else {
-			continue;
-		};
-		if let Value::String(text) = raw {
-			return text.clone();
-		}
-		let nested = package_exports_condition(raw);
-		if !nested.is_empty() {
-			return nested;
-		}
-	}
-	String::new()
 }
 
 /// `splitPackageSpecifier`

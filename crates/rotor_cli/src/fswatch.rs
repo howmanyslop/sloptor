@@ -11,7 +11,8 @@
 //!   fires at once; later ones wait for 50 ms without a new event.
 //! - **Errors**: an overflow (`notify`'s rescan flag) keeps the watch; a removed root or a backend
 //!   error terminates it, delivering the error once and dropping its callbacks.
-//! - **File watches** share their parent directory's watch and see only their own path.
+//! - **File watches** see only their own path. When their parent is missing, they watch a
+//!   surviving ancestor recursively so they can see the file return.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -118,11 +119,11 @@ pub trait Watcher: Send + Sync {
 	/// The backend could not watch `dir`.
 	fn watch_directory(&self, dir: &str, callback: WatchCallback, recursive: bool) -> Result<Box<dyn Watch>, String>;
 
-	/// `WatchFile`: watches one file, which need not exist, through its parent directory.
+	/// `WatchFile`: watches one file, which need not exist, through an existing ancestor.
 	///
 	/// # Errors
 	///
-	/// `path` is not absolute or is a root, or its parent cannot be watched.
+	/// `path` is not absolute or is a root, or its ancestor cannot be watched.
 	fn watch_file(&self, path: &str, callback: WatchCallback) -> Result<Box<dyn Watch>, String>;
 }
 
@@ -629,6 +630,20 @@ impl Drop for NotifyWatch {
 	}
 }
 
+struct FileWatch {
+	directory: Box<dyn Watch>,
+	ancestor: Option<Box<dyn Watch>>,
+}
+
+impl Watch for FileWatch {
+	fn close(&mut self) {
+		self.directory.close();
+		if let Some(ancestor) = &mut self.ancestor {
+			ancestor.close();
+		}
+	}
+}
+
 impl Watcher for NotifyWatcher {
 	#[expect(
 		clippy::significant_drop_tightening,
@@ -686,18 +701,70 @@ impl Watcher for NotifyWatcher {
 			return Err("fswatch: path must be absolute".to_owned());
 		}
 		let path = canonicalize_path(&path);
-		let dir = gopath::dir(&path);
-		if dir == path {
+		let parent = gopath::dir(&path);
+		if parent == path {
 			return Err("fswatch: cannot watch a root path".to_owned());
 		}
-		self.watch_directory(&dir, file_callback(path, callback), false)
+		let mut directory = parent.clone();
+		while !Path::new(&directory).is_dir() {
+			let ancestor = gopath::dir(&directory);
+			if ancestor == directory {
+				break;
+			}
+			directory = ancestor;
+		}
+		let recursive = directory != parent;
+		let directory_watch = self.watch_directory(
+			&directory,
+			file_callback(path, Arc::clone(&callback), recursive),
+			recursive,
+		)?;
+		let ancestor = gopath::dir(&directory);
+		if recursive || ancestor == directory {
+			return Ok(directory_watch);
+		}
+		// A watch on a moved directory can keep following the old handle. Watch its name from
+		// outside to rearm against the path the caller configured.
+		let parent_changed: WatchCallback = Arc::new(move |events, error| {
+			if events
+				.iter()
+				.any(|event| event.kind == EventKind::Delete && event.path == directory)
+			{
+				callback(
+					&[],
+					Some(&WatchError::Terminated(format!("directory {directory} was removed"))),
+				);
+			} else if error.is_some() {
+				callback(&[], error);
+			}
+		});
+		Ok(Box::new(FileWatch {
+			directory: directory_watch,
+			ancestor: self.watch_directory(&ancestor, parent_changed, false).ok(),
+		}))
 	}
 }
 
 /// `fileCallback`: only events for `target`; errors always pass.
-fn file_callback(target: String, callback: WatchCallback) -> WatchCallback {
+fn file_callback(target: String, callback: WatchCallback, watching_ancestor: bool) -> WatchCallback {
 	Arc::new(move |events: &[Event], error: Option<&WatchError>| {
-		let filtered: Vec<Event> = events.iter().filter(|event| event.path == target).cloned().collect();
+		let filtered: Vec<Event> = events
+			.iter()
+			.filter_map(|event| {
+				if event.path == target {
+					return Some(event.clone());
+				}
+				let file = Path::new(&target);
+				// Some backends only report a restored directory, not the files it contains.
+				(watching_ancestor
+					&& file.starts_with(&event.path)
+					&& (event.kind == EventKind::Delete || file.is_file()))
+				.then(|| Event {
+					kind: event.kind,
+					path: target.clone(),
+				})
+			})
+			.collect();
 		if !filtered.is_empty() || error.is_some() {
 			callback(&filtered, error);
 		}
