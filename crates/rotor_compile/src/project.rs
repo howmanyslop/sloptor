@@ -1686,37 +1686,60 @@ fn check_rojo_config(
 	let Some(rojo_config_path) = rojo_config_path else {
 		return Vec::new();
 	};
-	let to_path = |path: &str| {
-		tspath::to_path(
-			path,
-			program.get_current_directory(),
-			program.use_case_sensitive_file_names(),
-		)
-	};
+	let current_dir = program.get_current_directory();
+	let case_sensitive = program.use_case_sensitive_file_names();
+	let to_path = |path: &str| tspath::to_path(path, current_dir, case_sensitive);
 	// A watch or incremental build may emit nothing even though a mount covers its inputs.
 	let inputs = project_source_files(program);
 	let source_root = to_path(&path_translator.root_dir);
-	let covers_input = |mount: &tspath::Path| inputs.iter().any(|input| mount.contains_path(input.path()));
+	let physical_input_dirs = std::cell::OnceCell::new();
 
 	let mut messages = Vec::new();
 	let rojo_config_dir = gopath::dir(rojo_config_path);
 	for partition in resolver.partitions() {
 		let mount = to_path(&partition.fs_path);
-		let real_path;
-		let (source_path, source_mount) = if covers_input(&mount) {
-			(&partition.fs_path, mount)
+		let (matched_path, is_file) = if let Some(input) = inputs.iter().find(|input| mount.contains_path(input.path()))
+		{
+			(partition.fs_path.clone(), &mount == input.path())
 		} else {
-			real_path = crate::sidecar::realpath_or(&partition.fs_path);
-			let real_mount = to_path(&real_path);
-			if real_mount == mount || !covers_input(&real_mount) {
-				continue;
+			let real_mount = to_path(&crate::sidecar::realpath_or(&partition.fs_path));
+			if real_mount != mount
+				&& let Some(input) = inputs.iter().find(|input| &real_mount == input.path())
+			{
+				(gopath::from_slash(input.file_name()).into_owned(), true)
+			} else {
+				// Resolve each source directory once, keeping its authored spelling for output suggestions.
+				let input_dirs = physical_input_dirs.get_or_init(|| {
+					let mut seen = HashSet::new();
+					inputs
+						.iter()
+						.filter_map(|input| {
+							let dir = gopath::dir(&gopath::from_slash(input.file_name()));
+							seen.insert(dir.clone()).then(|| {
+								let real_dir = to_path(&crate::sidecar::realpath_or(&dir));
+								(dir, real_dir)
+							})
+						})
+						.collect::<Vec<_>>()
+				});
+				let Some((logical_dir, real_dir)) = input_dirs.iter().find(|(_, dir)| real_mount.contains_path(dir))
+				else {
+					continue;
+				};
+				let depth = real_dir.as_str()[real_mount.as_str().len()..]
+					.split('/')
+					.filter(|part| !part.is_empty())
+					.count();
+				((0..depth).fold(logical_dir.clone(), |dir, _| gopath::dir(&dir)), false)
 			}
-			(&real_path, real_mount)
 		};
-		let out_path = if source_root.contains_path(&source_mount) {
-			path_translator.get_output_path(source_path)
-		} else {
+		let out_path = if !source_root.contains_path(&to_path(&matched_path)) {
 			path_translator.out_dir.clone()
+		} else if is_file {
+			path_translator.get_output_path(&matched_path)
+		} else {
+			let relative_dir = rel_or_self(&path_translator.root_dir, &matched_path);
+			gopath::join(&[&path_translator.out_dir, &relative_dir])
 		};
 		let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
 		let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
