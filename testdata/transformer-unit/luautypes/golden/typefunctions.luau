@@ -49,12 +49,12 @@ type function __Required(T: type)
 	end
 	local function withoutnil(value: type): type
 		local parts = {}
-		for _, component in distribute(value) do
+		for _, component in (distribute(value)) do
 			if not component:is("nil") then
 				table.insert(parts, component)
 			end
 		end
-		return join(parts)
+		return (join(parts))
 	end
 	if not T:is("table") then
 		return T
@@ -62,10 +62,10 @@ type function __Required(T: type)
 	local result = types.copy(T)
 	for key, prop in T:properties() do
 		if prop.read then
-			result:setreadproperty(key, withoutnil(prop.read))
+			result:setreadproperty(key, (withoutnil(prop.read)))
 		end
 		if prop.write then
-			result:setwriteproperty(key, withoutnil(prop.write))
+			result:setwriteproperty(key, (withoutnil(prop.write)))
 		end
 	end
 	return result
@@ -115,7 +115,7 @@ type function __Record(K: type, T: type)
 		return { value }
 	end
 	local result = types.newtable()
-	for _, key in distribute(K) do
+	for _, key in (distribute(K)) do
 		if key:is("singleton") then
 			result:setproperty(key, T)
 		elseif key:is("string") or key:is("number") then
@@ -146,12 +146,12 @@ type function __Exclude(T: type, U: type)
 		return types.unionof(table.unpack(parts))
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if not item:issubtypeof(U) then
 			table.insert(parts, item)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 type function __Extract(T: type, U: type)
 	local function distribute(value: type): { type }
@@ -173,12 +173,12 @@ type function __Extract(T: type, U: type)
 		return types.unionof(table.unpack(parts))
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(U) then
 			table.insert(parts, item)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 type function __NonNullable(T: type)
 	local function distribute(value: type): { type }
@@ -201,14 +201,14 @@ type function __NonNullable(T: type)
 	end
 	local function withoutnil(value: type): type
 		local parts = {}
-		for _, component in distribute(value) do
+		for _, component in (distribute(value)) do
 			if not component:is("nil") then
 				table.insert(parts, component)
 			end
 		end
-		return join(parts)
+		return (join(parts))
 	end
-	return withoutnil(T)
+	return (withoutnil(T))
 end
 type function __ReturnType(T: type)
 	local function returnof(fn: type): type
@@ -227,7 +227,7 @@ type function __ReturnType(T: type)
 	if not T:is("function") then
 		error("ReturnType<T>: expected a function type")
 	end
-	return returnof(T)
+	return (returnof(T))
 end
 type function __Parameters(T: type)
 	local function join(parts: { type }): type
@@ -250,7 +250,7 @@ type function __Parameters(T: type)
 	if parameters.tail then
 		table.insert(parts, parameters.tail)
 	end
-	local element = join(parts)
+	local element = (join(parts))
 	return types.newtable(nil, {
 		index = types.number,
 		readresult = element,
@@ -296,12 +296,12 @@ export type function Required2(T: type)
 	end
 	local function withoutnil(value: type): type
 		local parts = {}
-		for _, component in distribute(value) do
+		for _, component in (distribute(value)) do
 			if not component:is("nil") then
 				table.insert(parts, component)
 			end
 		end
-		return join(parts)
+		return (join(parts))
 	end
 	if not T:is("table") then
 		return T
@@ -309,10 +309,10 @@ export type function Required2(T: type)
 	local result = types.copy(T)
 	for key, prop in T:properties() do
 		if prop.read then
-			result:setreadproperty(key, withoutnil(prop.read))
+			result:setreadproperty(key, (withoutnil(prop.read)))
 		end
 		if prop.write then
-			result:setwriteproperty(key, withoutnil(prop.write))
+			result:setwriteproperty(key, (withoutnil(prop.write)))
 		end
 	end
 	return result
@@ -351,7 +351,7 @@ export type function Elem(T: type)
 		return types.unionof(table.unpack(parts))
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		local indexer = if item:is("table") then item:indexer() else nil
 		if indexer and indexer.index == types.number then
 			table.insert(parts, indexer.readresult)
@@ -359,7 +359,7 @@ export type function Elem(T: type)
 			table.insert(parts, item)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 export type function Handlers(T: type)
 	local function distribute(value: type): { type }
@@ -385,8 +385,8 @@ export type function Handlers(T: type)
 		return types.singleton(text)
 	end
 	local result = types.newtable()
-	for _, key in distribute(T) do
-		local name = template({ "on", key })
+	for _, key in (distribute(T)) do
+		local name = (template({ "on", key }))
 		local value = types.newfunction({}, {})
 		if name:is("singleton") then
 			result:setproperty(name, value)
@@ -418,14 +418,14 @@ export type function Stringy(T: type)
 		return types.unionof(table.unpack(parts))
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.singleton("yes"))
 		else
 			table.insert(parts, types.singleton("no"))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 export type function Returned(T: type)
 	local function distribute(value: type): { type }
@@ -457,15 +457,15 @@ export type function Returned(T: type)
 		return types.singleton(nil)
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:is("function") then
-			local R = returnof(item)
+			local R = (returnof(item))
 			table.insert(parts, R)
 		else
 			table.insert(parts, types.never)
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 export type function Greeting(T: type)
 	local function template(parts: { string | type }): type
@@ -481,7 +481,7 @@ export type function Greeting(T: type)
 		end
 		return types.singleton(text)
 	end
-	return template({ "hello ", T })
+	return (template({ "hello ", T }))
 end
 export type function Keys(T: type)
 	local function distribute(value: type): { type }
@@ -510,17 +510,17 @@ export type function Keys(T: type)
 		for key in value:properties() do
 			table.insert(parts, key)
 		end
-		return join(parts)
+		return (join(parts))
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.never)
 		else
-			table.insert(parts, keys(item))
+			table.insert(parts, (keys(item)))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 export type function Lookup(T: type, K: type)
 	local function distribute(value: type): { type }
@@ -545,9 +545,9 @@ export type function Lookup(T: type, K: type)
 		if key:is("union") then
 			local parts = {}
 			for _, component in key:components() do
-				table.insert(parts, indexof(object, component))
+				table.insert(parts, (indexof(object, component)))
 			end
-			return join(parts)
+			return (join(parts))
 		end
 		if not object:is("table") then
 			error("indexed access: expected a table type")
@@ -559,14 +559,14 @@ export type function Lookup(T: type, K: type)
 		return value
 	end
 	local parts = {}
-	for _, item in distribute(T) do
+	for _, item in (distribute(T)) do
 		if item:issubtypeof(types.string) then
 			table.insert(parts, types.never)
 		else
-			table.insert(parts, indexof(item, K))
+			table.insert(parts, (indexof(item, K)))
 		end
 	end
-	return join(parts)
+	return (join(parts))
 end
 -- A body that is only `keyof T` / `T[K]` stays an alias over Luau's built-in
 -- type functions.

@@ -20,9 +20,9 @@ use super::luautypes_builder::declared_type_parameters;
 use super::luautypes_typefunction_prelude::{
 	HELPER_DISTRIBUTE, HELPER_INDEX_OF, HELPER_JOIN, HELPER_KEYS, HELPER_RETURN_OF, HELPER_TEMPLATE,
 	HELPER_WITHOUT_NIL, LUAU_TYPES_PRELUDE_NAMES, TYPE_FUNCTION_HELPER_ORDER, require_prelude, tf_and, tf_array,
-	tf_call_id, tf_call_statement, tf_eq, tf_error, tf_field, tf_for_in, tf_if, tf_if_expr, tf_insert, tf_is, tf_local,
-	tf_map, tf_method, tf_not, tf_or, tf_prop, tf_return, tf_set, tf_stmts, tf_type_function, tf_typed_local, tf_types,
-	tf_types_call, type_function_helper_statements,
+	tf_call_statement, tf_eq, tf_error, tf_field, tf_for_in, tf_helper_call, tf_if, tf_if_expr, tf_insert, tf_is,
+	tf_local, tf_map, tf_method, tf_not, tf_or, tf_prop, tf_return, tf_set, tf_stmts, tf_type_function, tf_typed_local,
+	tf_types, tf_types_call, type_function_helper_statements,
 };
 use super::nativetypes::{NATIVE_TYPE_ANY, NATIVE_TYPE_NUMBER, NativeTypeKind};
 use crate::prelude::*;
@@ -384,7 +384,7 @@ impl Translator<'_, '_> {
 			Kind::KeyOfKeyword => {
 				let inner = self.type_expr(operator.type_)?;
 				let helper = self.helper(HELPER_KEYS);
-				Some(tf_call_id(&mut self.s.ast, helper, [inner]))
+				Some(tf_helper_call(&mut self.s.ast, helper, [inner]))
 			}
 			Kind::ReadonlyKeyword => {
 				let inner = skip_parenthesized_types(operator.type_);
@@ -412,7 +412,7 @@ impl Translator<'_, '_> {
 		let object = self.type_expr(access.object_type)?;
 		let index = self.type_expr(access.index_type)?;
 		let helper = self.helper(HELPER_INDEX_OF);
-		Some(tf_call_id(&mut self.s.ast, helper, [object, index]))
+		Some(tf_helper_call(&mut self.s.ast, helper, [object, index]))
 	}
 
 	/// `template`: a template literal type through the template helper.
@@ -434,7 +434,7 @@ impl Translator<'_, '_> {
 		}
 		let array = tf_array(&mut self.s.ast, parts);
 		let helper = self.helper(HELPER_TEMPLATE);
-		Some(tf_call_id(&mut self.s.ast, helper, [array]))
+		Some(tf_helper_call(&mut self.s.ast, helper, [array]))
 	}
 
 	/// `union`: `A | B` as `types.unionof`, with nil-like members folded into
@@ -831,12 +831,12 @@ impl Translator<'_, '_> {
 			return false;
 		}
 		let helper = self.helper(HELPER_DISTRIBUTE);
-		let distribute = tf_call_id(&mut self.s.ast, helper, [source]);
+		let distribute = tf_helper_call(&mut self.s.ast, helper, [source]);
 		let for_in = tf_for_in(&mut self.s.ast, &["_", &item], distribute, body);
 		self.emit(for_in);
 		let helper = self.helper(HELPER_JOIN);
 		let parts_id = self.s.ast.id(parts);
-		let join = tf_call_id(&mut self.s.ast, helper, [parts_id]);
+		let join = tf_helper_call(&mut self.s.ast, helper, [parts_id]);
 		let statement = sink.apply(&mut self.s.ast, join);
 		self.emit(statement);
 		true
@@ -884,7 +884,7 @@ impl Translator<'_, '_> {
 			let name = self.fresh(function_infer.name());
 			let helper = self.helper(HELPER_RETURN_OF);
 			let receiver = check.make(&mut self.s.ast);
-			let call = tf_call_id(&mut self.s.ast, helper, [receiver]);
+			let call = tf_helper_call(&mut self.s.ast, helper, [receiver]);
 			inferred_prelude = Some(tf_local(&mut self.s.ast, &name, call));
 			inferred_value = Some(Factory::Id(name));
 			condition
@@ -1246,7 +1246,7 @@ impl Translator<'_, '_> {
 			MappedModifier::Add => tf_types_call(&mut self.s.ast, "optional", [value]),
 			MappedModifier::Remove => {
 				let helper = self.helper(HELPER_WITHOUT_NIL);
-				tf_call_id(&mut self.s.ast, helper, [value])
+				tf_helper_call(&mut self.s.ast, helper, [value])
 			}
 			MappedModifier::None => value,
 		}
@@ -1276,7 +1276,7 @@ impl Translator<'_, '_> {
 		let local = tf_local(&mut self.s.ast, &result, newtable);
 		self.emit(local);
 		let helper = self.helper(HELPER_DISTRIBUTE);
-		let distribute = tf_call_id(&mut self.s.ast, helper, [keys]);
+		let distribute = tf_helper_call(&mut self.s.ast, helper, [keys]);
 		let for_in = tf_for_in(&mut self.s.ast, &["_", &key], distribute, loop_body);
 		self.emit(for_in);
 		let result_id = self.s.ast.id(result);
