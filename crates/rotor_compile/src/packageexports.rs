@@ -9,7 +9,9 @@ use rotor_transformer::{NodeModulesPathMapping, NodeModulesPathPattern};
 use rustc_hash::FxHashMap;
 
 use crate::gojson::{self, Value};
-use crate::packageexports_parse::{export_mappings, has_package_exports};
+use crate::packageexports_parse::export_mappings;
+#[cfg(test)]
+use crate::packageexports_parse::has_package_exports;
 use crate::project::resolve_against;
 
 /// `packageManifest`: the `package.json` fields the mapping reads.
@@ -32,6 +34,7 @@ pub(crate) struct PackageExportMapping {
 }
 
 /// `resolvePackageExports`: the `.` export's types and runtime paths.
+#[cfg(test)]
 pub(crate) fn resolve_package_exports(pkg_dir: &str, custom_conditions: &[String]) -> Result<(String, String), String> {
 	let pkg = read_package_manifest(pkg_dir)?;
 	for mapping in export_mappings(pkg_dir, &pkg, custom_conditions) {

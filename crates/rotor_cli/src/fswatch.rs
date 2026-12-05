@@ -11,7 +11,8 @@
 //!   fires at once; later ones wait for 50 ms without a new event.
 //! - **Errors**: an overflow (`notify`'s rescan flag) keeps the watch; a removed root or a backend
 //!   error terminates it, delivering the error once and dropping its callbacks.
-//! - **File watches** share their parent directory's watch and see only their own path.
+//! - **File watches** see only their own path. When their parent is missing, they watch a
+//!   surviving ancestor recursively so they can see the file return.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -118,11 +119,11 @@ pub trait Watcher: Send + Sync {
 	/// The backend could not watch `dir`.
 	fn watch_directory(&self, dir: &str, callback: WatchCallback, recursive: bool) -> Result<Box<dyn Watch>, String>;
 
-	/// `WatchFile`: watches one file, which need not exist, through its parent directory.
+	/// `WatchFile`: watches one file, which need not exist, through an existing ancestor.
 	///
 	/// # Errors
 	///
-	/// `path` is not absolute or is a root, or its parent cannot be watched.
+	/// `path` is not absolute or is a root, or its ancestor cannot be watched.
 	fn watch_file(&self, path: &str, callback: WatchCallback) -> Result<Box<dyn Watch>, String>;
 }
 
@@ -477,7 +478,7 @@ impl Shared {
 			.collect()
 	}
 
-	fn record(&self, path: &str, kind: Change, touched: &mut Vec<Arc<DirWatch>>) {
+	fn record(&self, path: &str, kind: Change, moved_away: bool, touched: &mut Vec<Arc<DirWatch>>) {
 		let path = canonicalize_path(&gopath::clean(path));
 		for watch in self.watches_of(&path) {
 			let mut state = lock(&watch.state);
@@ -491,8 +492,9 @@ impl Shared {
 					Change::Remove => state.events.remove(&path),
 				}
 			}
-			// The watched directory itself, or one containing it, went away.
-			if is_within(&path, &watch.dir) && !Path::new(&watch.dir).is_dir() {
+			// A replacement may already exist at the old path while the backend still watches
+			// the moved directory. Handle a known rename source before events coalesce.
+			if is_within(&path, &watch.dir) && (moved_away || !Path::new(&watch.dir).is_dir()) {
 				state.events.remove(&watch.dir);
 				state
 					.events
@@ -543,7 +545,16 @@ impl Shared {
 				}
 				for (index, path) in paths.iter().enumerate() {
 					if let Some(change) = change_of(event.kind, index, paths.len(), path) {
-						self.record(path, change, &mut touched);
+						use notify::event::{ModifyKind, RenameMode};
+						let moved_away = match event.kind {
+							// FSEvents can report a rename without distinguishing its endpoints.
+							notify::EventKind::Modify(ModifyKind::Name(RenameMode::From | RenameMode::Any)) => true,
+							notify::EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
+								index == 0 && paths.len() == 2
+							}
+							_ => false,
+						};
+						self.record(path, change, moved_away, &mut touched);
 					}
 				}
 			}
@@ -629,6 +640,16 @@ impl Drop for NotifyWatch {
 	}
 }
 
+struct FileWatch([Box<dyn Watch>; 2]);
+
+impl Watch for FileWatch {
+	fn close(&mut self) {
+		for watch in &mut self.0 {
+			watch.close();
+		}
+	}
+}
+
 impl Watcher for NotifyWatcher {
 	#[expect(
 		clippy::significant_drop_tightening,
@@ -686,18 +707,49 @@ impl Watcher for NotifyWatcher {
 			return Err("fswatch: path must be absolute".to_owned());
 		}
 		let path = canonicalize_path(&path);
-		let dir = gopath::dir(&path);
-		if dir == path {
+		let parent = gopath::dir(&path);
+		if parent == path {
 			return Err("fswatch: cannot watch a root path".to_owned());
 		}
-		self.watch_directory(&dir, file_callback(path, callback), false)
+		let mut directory = parent.clone();
+		while !Path::new(&directory).is_dir() {
+			let ancestor = gopath::dir(&directory);
+			if ancestor == directory {
+				break;
+			}
+			directory = ancestor;
+		}
+		let recursive = directory != parent;
+		let directory_watch = self.watch_directory(&directory, file_callback(path, callback), recursive)?;
+		let ancestor = gopath::dir(&directory);
+		if recursive || ancestor == directory {
+			return Ok(directory_watch);
+		}
+		// This registration lets the backend see a rename of the watched directory itself.
+		// Shared::record terminates the logical watch, so only one callback reports it.
+		match self.watch_directory(&ancestor, Arc::new(|_, _| {}), false) {
+			Ok(ancestor_watch) => Ok(Box::new(FileWatch([directory_watch, ancestor_watch]))),
+			Err(_) => Ok(directory_watch),
+		}
 	}
 }
 
 /// `fileCallback`: only events for `target`; errors always pass.
 fn file_callback(target: String, callback: WatchCallback) -> WatchCallback {
 	Arc::new(move |events: &[Event], error: Option<&WatchError>| {
-		let filtered: Vec<Event> = events.iter().filter(|event| event.path == target).cloned().collect();
+		let file = Path::new(&target);
+		let filtered: Vec<Event> = events
+			.iter()
+			.filter(|event| {
+				// Some backends only report a restored directory, not the files it contains.
+				event.path == target
+					|| (file.starts_with(&event.path) && (event.kind == EventKind::Delete || file.is_file()))
+			})
+			.map(|event| Event {
+				kind: event.kind,
+				path: target.clone(),
+			})
+			.collect();
 		if !filtered.is_empty() || error.is_some() {
 			callback(&filtered, error);
 		}

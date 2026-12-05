@@ -529,14 +529,20 @@ impl SidecarBuildState {
 	}
 }
 
-fn slots() -> &'static Mutex<HashMap<String, Arc<SidecarSlot>>> {
-	static SLOTS: OnceLock<Mutex<HashMap<String, Arc<SidecarSlot>>>> = OnceLock::new();
+type SidecarSlots = HashMap<(String, usize), Arc<SidecarSlot>>;
+
+fn slots() -> &'static Mutex<SidecarSlots> {
+	static SLOTS: OnceLock<Mutex<SidecarSlots>> = OnceLock::new();
 	SLOTS.get_or_init(Mutex::default)
 }
 
-/// `sidecarSlotFor`
-pub(crate) fn sidecar_slot_for(key: &str) -> Arc<SidecarSlot> {
-	Arc::clone(lock(slots()).entry(key.to_owned()).or_default())
+/// `sidecarSlotFor`: the project's unsharded worker, also used as shard zero.
+pub(crate) fn sidecar_slot_for(project: &str) -> Arc<SidecarSlot> {
+	sidecar_shard_slot_for(project, 0)
+}
+
+pub(crate) fn sidecar_shard_slot_for(project: &str, shard: usize) -> Arc<SidecarSlot> {
+	Arc::clone(lock(slots()).entry((project.to_owned(), shard)).or_default())
 }
 
 /// `sidecarSlotCount`
@@ -1312,11 +1318,8 @@ pub(crate) fn run_transformer_sidecar_shard(
 	let config_path = &call.config_path;
 	let plugins = call.plugins.as_deref();
 	let round_trip_stage = transformer_round_trip_stage_name(config_path, plugins);
-	let (sidecar_dir_path, sidecar_config_path, mut key) = canonical_transformer_request_paths(&call.dir, config_path);
-	if shard > 0 {
-		key = format!("{key}#{shard}");
-	}
-	let slot = sidecar_slot_for(&key);
+	let (sidecar_dir_path, sidecar_config_path, key) = canonical_transformer_request_paths(&call.dir, config_path);
+	let slot = sidecar_shard_slot_for(&key, shard);
 	let stop_wait = log_stage(config_path, Stage::SidecarSessionWait);
 	let mut guard = slot.acquire();
 	stats.wait = stop_wait();
@@ -1669,10 +1672,25 @@ fn plugin_transform(plugin: &str) -> Option<String> {
 	(!transform.is_empty()).then(|| transform.to_owned())
 }
 
+/// Discards one project's warm workers so the next build loads edited transformer modules.
+pub fn restart_project_sidecar(config_path: &str) {
+	let (_, _, project_key) = canonical_transformer_request_paths(&gopath::dir(config_path), config_path);
+	let project_slots: Vec<_> = lock(slots())
+		.iter()
+		.filter(|((key, _), _)| *key == project_key)
+		.map(|(_, slot)| Arc::clone(slot))
+		.collect();
+	close_sidecar_slots(project_slots);
+}
+
 /// `closeSidecarSessions`: closes every worker; the process is exiting or a test is done.
 pub fn close_sidecar_sessions() {
-	let taken: Vec<Arc<SidecarSlot>> = std::mem::take(&mut *lock(slots())).into_values().collect();
-	for slot in taken {
+	let taken: Vec<_> = std::mem::take(&mut *lock(slots())).into_values().collect();
+	close_sidecar_slots(taken);
+}
+
+fn close_sidecar_slots(slots: Vec<Arc<SidecarSlot>>) {
+	for slot in slots {
 		let mut guard = slot.acquire();
 		if let Some(mut session) = guard.session.take() {
 			session.close();
