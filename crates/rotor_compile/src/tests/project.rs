@@ -92,6 +92,7 @@ fn build_project_allows_rojo_mounts_without_source_inputs_under_root_dir() {
 	let temp = write_project("rojo-mount-fixture", "");
 	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
 	temp.write("assets/handwritten.luau", "return {}\n");
+	temp.write("assets/handwritten.d.ts", "export type Asset = number;\n");
 	temp.write(
 		"node_modules/@rbxts/dependency/package.json",
 		r#"{"name":"@rbxts/dependency","types":"index.d.ts"}"#,
@@ -103,7 +104,9 @@ fn build_project_allows_rojo_mounts_without_source_inputs_under_root_dir() {
 	temp.write("node_modules/@rbxts/dependency/init.luau", "return {}\n");
 	temp.write(
 		"src/main.ts",
-		r#"import type { External } from "@rbxts/dependency"; export const value: External = 42;"#,
+		r#"import type { External } from "@rbxts/dependency";
+import type { Asset } from "../assets/handwritten";
+export const value: External | Asset = 42;"#,
 	);
 	temp.write(
 		"deployment/game.project.json",
@@ -118,12 +121,15 @@ fn build_project_allows_rojo_mounts_without_source_inputs_under_root_dir() {
 }
 
 #[test]
-fn build_project_rejects_rojo_mount_of_imported_source_outside_include() {
+fn build_project_rejects_rojo_mount_of_imported_source_outside_root_dirs() {
 	let temp = write_project(
 		"rojo-imported-source-fixture",
 		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Shared":{"$path":"shared"}}}"#,
 	);
-	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({"rootDir": null, "rootDirs": ["src"]}),
+	);
 	temp.write("shared/used.ts", "export const value = 42;\n");
 	temp.write("src/main.ts", "export { value } from '../shared/used';\n");
 
@@ -131,6 +137,48 @@ fn build_project_rejects_rojo_mount_of_imported_source_outside_include() {
 	let messages = result.failure.messages().join("\n");
 	assert!(
 		messages.contains(r#"Change the value of $path from "shared""#),
+		"{messages}"
+	);
+}
+
+#[test]
+fn build_project_suggests_out_dir_for_rojo_mount_above_source_root() {
+	let temp = write_project(
+		"rojo-ancestor-mount-fixture",
+		r#"{"name":"game","tree":{"$path":"src","Runtime":{"$path":"include"}}}"#,
+	);
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({"rootDir": "src/nested"}),
+	);
+	fs::remove_file(temp.join("src/main.ts")).expect("remove original source");
+	temp.write("src/nested/main.ts", "export {};\n");
+
+	let result = output::try_build(&temp.dir(), &ProjectOptions::default()).expect_err("source mount must fail");
+	let messages = result.failure.messages().join("\n");
+	assert!(
+		messages.contains(r#"Change the value of $path from "src" to "out""#),
+		"{messages}"
+	);
+}
+
+#[test]
+fn build_project_rejects_rojo_mount_of_symlinked_source_directory() {
+	let temp = write_project(
+		"rojo-linked-source-fixture",
+		r#"{"name":"game","tree":{"$path":"out","Runtime":{"$path":"include"},"Linked":{"$path":"linked-src"}}}"#,
+	);
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({"rootDir": "."}));
+	super::packageexports::symlink_dir(
+		&temp.join("src").to_string_lossy(),
+		&temp.join("linked-src").to_string_lossy(),
+	)
+	.expect("link source directory");
+
+	let result = output::try_build(&temp.dir(), &ProjectOptions::default()).expect_err("source mount must fail");
+	let messages = result.failure.messages().join("\n");
+	assert!(
+		messages.contains(r#"Change the value of $path from "linked-src""#),
 		"{messages}"
 	);
 }

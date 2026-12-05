@@ -489,14 +489,7 @@ pub(crate) fn new_project_context_with_import_context(
 
 	// checkRojoConfig + checkFileName queue project-level diagnostics (compileFiles.ts L69-75);
 	// upstream flushes them only after the emit failures below, so the queue is checked last.
-	let root_dirs = get_root_dirs(program).map_err(Failure::bare)?;
-	let mut check_diags = check_rojo_config(
-		rojo_config_path.as_deref(),
-		&rojo_resolver,
-		program,
-		&root_dirs,
-		&path_translator,
-	);
+	let mut check_diags = check_rojo_config(rojo_config_path.as_deref(), &rojo_resolver, program, &path_translator);
 	let node_modules_path = gopath::join(&[&gopath::dir(&pkg_json_path), "node_modules"]);
 	for source_file in program.source_files() {
 		let file_name = gopath::from_slash(source_file.file_name());
@@ -1683,12 +1676,11 @@ pub(crate) fn check_file_name(file_path: &str) -> Option<String> {
 	Some(rotor_transformer::diagnostics::incorrect_file_name(&base_name, &suggestion, file_path).message)
 }
 
-/// Reject Rojo directory mounts that cover TypeScript inputs owned by this project.
+/// Reject Rojo directory mounts that cover TypeScript sources this project compiles to Luau.
 fn check_rojo_config(
 	rojo_config_path: Option<&str>,
 	resolver: &RojoResolver,
 	program: &Program,
-	root_dirs: &[String],
 	path_translator: &PathTranslator,
 ) -> Vec<String> {
 	let Some(rojo_config_path) = rojo_config_path else {
@@ -1701,44 +1693,34 @@ fn check_rojo_config(
 			program.use_case_sensitive_file_names(),
 		)
 	};
-	let root_dirs: Vec<_> = root_dirs.iter().map(|root| to_path(root)).collect();
-	let options = program.options();
-	let synthetic_inputs = [
-		to_path(&crate::envdecl::env_decl_path(&options.config_file_path)),
-		to_path(&crate::macrodecl::macro_decl_path(&options.config_file_path)),
-	];
-	let declaration_outputs: Vec<_> = [&options.out_dir, &options.declaration_dir]
-		.into_iter()
-		.filter(|dir| !dir.is_empty())
-		.map(|dir| to_path(dir))
-		.collect();
 	// A watch or incremental build may emit nothing even though a mount covers its inputs.
-	let inputs: Vec<_> = program
-		.source_files()
-		.iter()
-		.filter(|&&file| {
-			let path = file.path();
-			tspath::has_ts_file_extension(file.file_name())
-				&& root_dirs.iter().any(|root| root.contains_path(path))
-				&& !program.is_source_file_default_library(path)
-				&& !program.is_source_file_from_external_library(file)
-				&& !program.is_source_from_project_reference(path)
-				&& !synthetic_inputs.contains(path)
-				&& !(file.is_declaration_file() && declaration_outputs.iter().any(|dir| dir.contains_path(path)))
-		})
-		.map(|file| file.path())
-		.collect();
+	let inputs = project_source_files(program);
+	let source_root = to_path(&path_translator.root_dir);
+	let covers_input = |mount: &tspath::Path| inputs.iter().any(|input| mount.contains_path(input.path()));
 
 	let mut messages = Vec::new();
 	let rojo_config_dir = gopath::dir(rojo_config_path);
 	for partition in resolver.partitions() {
 		let mount = to_path(&partition.fs_path);
-		if inputs.iter().any(|input| mount.contains_path(input)) {
-			let out_path = path_translator.get_output_path(&partition.fs_path);
-			let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
-			let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
-			messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
-		}
+		let real_path;
+		let (source_path, source_mount) = if covers_input(&mount) {
+			(&partition.fs_path, mount)
+		} else {
+			real_path = crate::sidecar::realpath_or(&partition.fs_path);
+			let real_mount = to_path(&real_path);
+			if real_mount == mount || !covers_input(&real_mount) {
+				continue;
+			}
+			(&real_path, real_mount)
+		};
+		let out_path = if source_root.contains_path(&source_mount) {
+			path_translator.get_output_path(source_path)
+		} else {
+			path_translator.out_dir.clone()
+		};
+		let input_path = rel_or_self(&rojo_config_dir, &partition.fs_path);
+		let suggested_path = rel_or_self(&rojo_config_dir, &out_path);
+		messages.push(rotor_transformer::diagnostics::rojo_path_in_src(&input_path, &suggested_path).message);
 	}
 	messages
 }
