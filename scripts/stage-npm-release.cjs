@@ -21,12 +21,14 @@ function parseArguments(arguments_) {
 	return options;
 }
 
-function npmPack(packageRoot, output) {
+function npmPack(packageRoot, output, stagingRoot) {
 	const bundledNpm = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
 	const npmCli = process.env.npm_execpath || (fs.existsSync(bundledNpm) ? bundledNpm : undefined);
 	const command = npmCli ? process.execPath : "npm";
 	const arguments_ = [...(npmCli ? [npmCli] : []), "pack", packageRoot, "--pack-destination", output, "--json"];
 	const result = spawnSync(command, arguments_, {
+		// Run outside the pnpm workspace so npm can pack the staged manifests.
+		cwd: stagingRoot,
 		encoding: "utf8",
 		shell: false,
 	});
@@ -78,14 +80,14 @@ function stageNpmRelease({ dist, output, root = path.resolve(__dirname, "..") })
 			fs.copyFileSync(source, executable);
 			fs.chmodSync(executable, 0o755);
 
-			const packed = npmPack(packageRoot, output);
+			const packed = npmPack(packageRoot, output, temporaryRoot);
 			if (!packed.files.some((file) => file.path === `bin/${executableName}`)) {
 				throw new Error(`${target.packageName} tarball does not contain bin/${executableName}`);
 			}
 			packages.push(releaseEntry(packed));
 		}
 
-		const main = npmPack(root, output);
+		const main = npmPack(root, output, temporaryRoot);
 		for (const file of [
 			"api.js",
 			"api.d.ts",
