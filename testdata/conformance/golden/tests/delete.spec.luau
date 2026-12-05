@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.7
+-- Compiled with sloptor v3.0.0-beta.8
 return function()
 	describe("should work for objects", function()
 		it("should delete from the object with property acccess", function()

@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.7
+-- Compiled with sloptor v3.0.0-beta.8
 local Fruit
 do
 	local _inverse = {}

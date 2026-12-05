@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.7
+-- Compiled with sloptor v3.0.0-beta.8
 local TS = require(script.Parent.include.RuntimeLib)
 local React = TS.import(script, script.Parent, "node_modules", "@rbxts", "react")
 -- self-closing host element, props incl. implicit-true
