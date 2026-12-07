@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.8
+-- Compiled with sloptor v3.0.0
 -- declared before the exported function: rbxtsc still returns the function
 -- first (binder binds FunctionDeclarations before other statements)
 local VERSION = 3

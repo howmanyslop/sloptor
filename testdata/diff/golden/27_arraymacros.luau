@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.8
+-- Compiled with sloptor v3.0.0
 local function getArr()
 	return { 3, 1, 2 }
 end

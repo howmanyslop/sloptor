@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.8
+-- Compiled with sloptor v3.0.0
 local TS = require(script.Parent.include.RuntimeLib)
 local fetchValue
 fetchValue = TS.async(function(x)

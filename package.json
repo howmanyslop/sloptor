@@ -1,6 +1,6 @@
 {
 	"name": "@rotor-rbx/rotor",
-	"version": "3.0.0-beta.8",
+	"version": "3.0.0",
 	"description": "sloptor: a native roblox-ts (rbxtsc) compiler for Roblox, written in Rust, with Flamework built in.",
 	"keywords": [
 		"compiler",
@@ -113,10 +113,10 @@
 		"vitest": "catalog:test"
 	},
 	"optionalDependencies": {
-		"@rotor-rbx/rotor-darwin-arm64": "3.0.0-beta.8",
-		"@rotor-rbx/rotor-linux-arm64": "3.0.0-beta.8",
-		"@rotor-rbx/rotor-linux-x64": "3.0.0-beta.8",
-		"@rotor-rbx/rotor-win32-x64": "3.0.0-beta.8"
+		"@rotor-rbx/rotor-darwin-arm64": "3.0.0",
+		"@rotor-rbx/rotor-linux-arm64": "3.0.0",
+		"@rotor-rbx/rotor-linux-x64": "3.0.0",
+		"@rotor-rbx/rotor-win32-x64": "3.0.0"
 	},
 	"engines": {
 		"node": "^20.19.0 || >=22.12.0"
