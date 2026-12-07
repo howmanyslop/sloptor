@@ -1681,9 +1681,12 @@ mod tests {
 		write(&app.join("src/main.ts"), "export {};\n");
 
 		let mut read_files = Vec::new();
+		let mut pkg_jsons = Vec::new();
 		for pkg in 0..100 {
 			let pkg_dir = base.join(format!("ext/pkg_{pkg:03}/out"));
-			write(&pkg_dir.join("package.json"), "{}\n");
+			let pkg_json = pkg_dir.join("package.json");
+			write(&pkg_json, "{}\n");
+			pkg_jsons.push(text(&pkg_json));
 			for file in 0..10 {
 				let dts = pkg_dir.join(format!("mod_{file}.d.ts"));
 				write(&dts, "export declare const x: number;\n");
@@ -1694,6 +1697,9 @@ mod tests {
 			for extra in 0..5 {
 				write(&pkg_dir.join(format!("doc_{extra}.md")), "doc\n");
 			}
+			if pkg == 0 {
+				write(&pkg_dir.join("nested/ignored.d.ts"), "export {};\n");
+			}
 		}
 
 		let mut watcher = TreeWatcher::new(&text(&app), &[]);
@@ -1702,18 +1708,21 @@ mod tests {
 			probed_files: Vec::new(),
 		});
 		assert_eq!(watcher.extra_dirs().len(), 100);
-		let _ = watcher.snapshot();
 
-		let started = std::time::Instant::now();
-		for _ in 0..10 {
-			let snap = watcher.snapshot();
-			assert!(snap.len() >= 1100);
+		let first = watcher.snapshot();
+		assert_eq!(first.len(), 1101);
+		for pkg_json in &pkg_jsons {
+			assert!(
+				first
+					.get(pkg_json)
+					.expect("external package.json stamped")
+					.digest
+					.is_none(),
+				"expected metadata-only stamp without SHA-256 for {pkg_json}"
+			);
 		}
-		let per_poll = started.elapsed() / 10;
-		eprintln!("tree_watcher 100-dir/1100-file poll cost: {per_poll:?}");
-		assert!(
-			per_poll < Duration::from_millis(50),
-			"100-dir external poll took {per_poll:?}, expected < 50ms"
-		);
+		let second = watcher.snapshot();
+		assert_eq!(diff_stamps(&first, &second), Vec::<String>::new());
+		assert!((MIN_INTERVAL..=MAX_INTERVAL).contains(&watcher.interval()));
 	}
 }
