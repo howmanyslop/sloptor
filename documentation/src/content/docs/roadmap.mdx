@@ -116,7 +116,7 @@ real-world files that imports had blocked._
 
 _Plan: `docs/superpowers/plans/2026-06-08-rotor-phase3b.md`. Digest: `phase3b-digest.md`._
 
-- [x] **Task 1. Resolution fixes.** The sanitizer now rewrites `baseUrl` to `paths`. A compiler-types Iterable-arity d.ts overlay handles the TS5 and TS7 divergence. The macro registration audit covers `Missing()` and the sentinel gate.
+- [x] **Task 1. Resolution fixes.** The sanitizer now rewrites `baseUrl` to `paths`. A compiler-types Iterable-arity d.ts overlay handles the TS5 and TS7 divergence. The audit of macro registration covers `Missing()` and the sentinel gate.
 - [x] **Task 2. Pnpm symlinks.** `GuessVirtualPath` reads the tsgo `SymlinkCache` and takes the lexicographic minimum, with a junction-safe real path.
 - [x] **Task 3. Macro infrastructure and the String and `ArrayLike` tables.** It adds `wrapComments` with the `-- ▼ X ▼` markers, `argumentsWithDefaults`, 13 String macros, and `ArrayLike.size`.
 - [x] **Task 4. Array tables.** `ReadonlyArray` gets 15 macros and `Array` gets 9, with verbatim emit logic.

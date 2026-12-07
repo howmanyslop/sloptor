@@ -126,6 +126,7 @@ export default defineConfig({
 						label: "Start",
 					},
 					{ items: [{ autogenerate: { directory: "commands" } }], label: "Commands" },
+					{ items: [{ autogenerate: { directory: "migrations" } }], label: "Migration guides" },
 					{
 						items: [
 							{ label: "rotor.toml", slug: "configuration/rotor-toml" },
