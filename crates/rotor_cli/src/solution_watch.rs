@@ -266,18 +266,37 @@ impl SolutionWatchEvents {
 
 	/// `addExternalDirectory`: events from an uncovered external or symlinked directory.
 	pub fn add_external_directory(&mut self, key: &WatchKey, events: &[Event], error: Option<&WatchError>) {
-		if self.add_watch_error(key, events, error) {
-			self.projects.insert(key.project.clone());
+		let relevant: Vec<Event> = events
+			.iter()
+			.filter(|event| watch_external_event(key, event))
+			.cloned()
+			.collect();
+		if relevant.is_empty() && error.is_none() {
+			return;
 		}
-		for event in events {
-			if is_watchable_read_extension(&event.path)
-				|| event.kind == EventKind::Delete
-				|| std::fs::metadata(&event.path).is_ok_and(|metadata| metadata.is_dir())
-			{
-				self.projects.insert(key.project.clone());
-			}
-		}
+		self.add_watch_error(key, &relevant, error);
+		self.projects.insert(key.project.clone());
 	}
+}
+
+fn watch_external_event(key: &WatchKey, event: &Event) -> bool {
+	if gopath::clean(&event.path) == gopath::clean(&key.path) {
+		return true;
+	}
+	let name = gopath::base(&event.path);
+	if crate::watch::is_junk_file(&name)
+		|| crate::watch::is_generated_file(&name)
+		|| name.to_ascii_lowercase().ends_with(".tsbuildinfo")
+	{
+		return false;
+	}
+	if is_watchable_read_extension(&event.path) || gopath::ext(&event.path).is_empty() {
+		return true;
+	}
+	if event.kind == EventKind::Delete {
+		return false;
+	}
+	std::fs::metadata(&event.path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// `solutionWatchDirectories`: the source roots, then the Rojo directories outside every

@@ -424,7 +424,7 @@ fn canonical_watch_key(path: &str, case_sensitive: bool) -> String {
 }
 
 /// Files the build writes beside its inputs, which never trigger a rebuild.
-fn is_generated_file(name: &str) -> bool {
+pub fn is_generated_file(name: &str) -> bool {
 	[
 		"flamework.build",
 		rotor_compile::rotortypes::ROTOR_TYPES_FILE_NAME,
