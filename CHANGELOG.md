@@ -1,5 +1,15 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.0] - 2026-12-07
+
+Watch mode for `sloptor build` and `sloptor check` now sees edits outside the project tree, and two `sloptor build` failures are fixed: a panic in cold incremental builds and a hang after a worker panic.
+
+### 🐞 Fixed
+
+- **sloptor build**: Watch mode for `sloptor build` and `sloptor check` now rebuilds when a source or declaration file the last build read changes outside the project tree, such as in a linked package or symlinked source directory. Previously those edits triggered no rebuild. - by @howmanysmall in [#213](https://github.com/howmanyslop/sloptor/pull/213)
+- **sloptor build**: A cold incremental build with a string module augmentation and an ambient module declaration no longer panics. Previously the deferred manifest requested a type checker the build had already released. - by @howmanysmall in [#212](https://github.com/howmanyslop/sloptor/pull/212)
+- **sloptor build**: A panic during a cache lookup or package walk no longer leaves the other workers blocked forever. Previously the remaining workers waited on the panicked one. - by @howmanysmall in [#220](https://github.com/howmanyslop/sloptor/pull/220)
+
 ## [v3.0.0-beta.8] - 2026-12-05
 
 Rojo `$path` validation now rejects only mounts that cover sources sloptor compiles, which breaks one mount shape and accepts several that `rbxtsc` 3.0.0 rejects. Transformer plugin reloads in `sloptor build -w`, warm-build Rojo link checks, and emitted type function bodies are also fixed, and warm no-op builds skip more work.
@@ -440,6 +450,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.0]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.8...v3.0.0
 [v3.0.0-beta.8]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.7...v3.0.0-beta.8
 [v3.0.0-beta.7]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.5...v3.0.0-beta.7
 [v3.0.0-beta.5]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.4...v3.0.0-beta.5
