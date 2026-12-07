@@ -18,7 +18,7 @@ use tsrs_checker::Checker;
 use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_cached_fs_compiler_host, new_program};
 use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::{ParseConfigHost, ParsedCommandLine, get_parsed_command_line_of_config_file};
-use tsrs_vfs::{FS, bundled, osvfs, wrapvfs};
+use tsrs_vfs::{Entries, FS, FileInfo, bundled, osvfs, wrapvfs};
 
 use crate::checker::TypeChecker;
 use crate::tsconfig;
@@ -333,6 +333,154 @@ pub fn parse_project_config(tsconfig: &StdPath, options: &ProjectOptions) -> Res
 	parse_command_line(&directory, &config_path, &fs, options)
 }
 
+/// The files and probed paths recorded while loading or checking a project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildReads {
+	/// Real files that existed and were read or checked during config parse or program build.
+	pub files: Vec<String>,
+	/// File paths probed that did not exist during the build.
+	pub probed_files: Vec<String>,
+}
+
+impl BuildReads {
+	/// Whether no files or probed paths were recorded.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.files.is_empty() && self.probed_files.is_empty()
+	}
+
+	/// Merges `other` into `self`, keeping both lists sorted and deduplicated.
+	pub fn merge(&mut self, other: Self) {
+		self.files.extend(other.files);
+		self.files.sort();
+		self.files.dedup();
+		self.probed_files.extend(other.probed_files);
+		self.probed_files.sort();
+		self.probed_files.dedup();
+	}
+}
+
+/// Thread-safe recorder of VFS file reads and non-existent file probes during one build.
+#[derive(Default)]
+pub struct ReadTracker {
+	files: tsrs_core::collections::SyncMap<String, ()>,
+	probed_files: tsrs_core::collections::SyncMap<String, ()>,
+}
+
+impl ReadTracker {
+	/// Records an existing file read or stat.
+	pub fn record_read(&self, path: &str) {
+		if should_track_read_path(path) && self.files.load(path).is_none() {
+			self.files.store(path.to_owned(), ());
+		}
+	}
+
+	/// Records a file probe that found no file on disk.
+	pub fn record_probed(&self, path: &str) {
+		if should_track_read_path(path) && self.probed_files.load(path).is_none() {
+			self.probed_files.store(path.to_owned(), ());
+		}
+	}
+
+	/// Drains and returns the sorted recorded files and probed paths.
+	#[must_use]
+	pub fn take_reads(&self) -> BuildReads {
+		let mut files = self.files.keys();
+		let mut probed_files = self.probed_files.keys();
+		self.files.clear();
+		self.probed_files.clear();
+		files.sort();
+		files.dedup();
+		probed_files.sort();
+		probed_files.dedup();
+		BuildReads { files, probed_files }
+	}
+}
+
+fn should_track_read_path(path: &str) -> bool {
+	if path.is_empty() || bundled::is_bundled(path) {
+		return false;
+	}
+	let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+	!base.eq_ignore_ascii_case(ENV_DECL_FILE_NAME) && !base.eq_ignore_ascii_case(MACRO_DECL_FILE_NAME)
+}
+
+struct TrackingFs {
+	inner: Arc<dyn FS>,
+	tracker: Arc<ReadTracker>,
+}
+
+impl FS for TrackingFs {
+	fn use_case_sensitive_file_names(&self) -> bool {
+		self.inner.use_case_sensitive_file_names()
+	}
+
+	fn file_exists(&self, path: &str) -> bool {
+		let exists = self.inner.file_exists(path);
+		if exists {
+			self.tracker.record_read(path);
+		} else {
+			self.tracker.record_probed(path);
+		}
+		exists
+	}
+
+	fn read_file(&self, path: &str) -> Option<String> {
+		let contents = self.inner.read_file(path);
+		if contents.is_some() {
+			self.tracker.record_read(path);
+		} else {
+			self.tracker.record_probed(path);
+		}
+		contents
+	}
+
+	fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+		self.inner.write_file(path, data)
+	}
+
+	fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
+		self.inner.append_file(path, data)
+	}
+
+	fn remove(&self, path: &str) -> Result<(), String> {
+		self.inner.remove(path)
+	}
+
+	fn chtimes(&self, path: &str, a_time: std::time::SystemTime, m_time: std::time::SystemTime) -> Result<(), String> {
+		self.inner.chtimes(path, a_time, m_time)
+	}
+
+	fn directory_exists(&self, path: &str) -> bool {
+		self.inner.directory_exists(path)
+	}
+
+	fn get_accessible_entries(&self, path: &str) -> Entries {
+		self.inner.get_accessible_entries(path)
+	}
+
+	fn stat(&self, path: &str) -> Option<FileInfo> {
+		let info = self.inner.stat(path);
+		if let Some(ref entry) = info
+			&& !entry.is_dir()
+		{
+			self.tracker.record_read(path);
+		}
+		info
+	}
+
+	fn realpath(&self, path: &str) -> String {
+		self.inner.realpath(path)
+	}
+}
+
+fn record_config_chain(tracker: &ReadTracker, config_path: &str) {
+	tracker.record_read(config_path);
+	for link in tsconfig::extends_chain(&gopath::from_slash(config_path)) {
+		tracker.record_read(&gopath::to_slash(&link));
+	}
+}
+
 /// What [`load_check_program`] built.
 pub struct CheckProgram {
 	/// The program; `None` when the tsconfig could not be read at all.
@@ -341,6 +489,8 @@ pub struct CheckProgram {
 	pub config_diagnostics: Vec<P<tsrs_ast::Diagnostic>>,
 	/// The tsconfig's root file names.
 	pub file_names: Vec<String>,
+	/// Files read and probed while loading the check program (populated inside a [`ProgramScope`]).
+	pub read_files: BuildReads,
 }
 
 /// The program `rotor check` type-checks (`newCheckProgram` in `cmd/rotor/check.go`).
@@ -352,7 +502,16 @@ pub struct CheckProgram {
 /// `config_path` is the tsconfig inside it. Must run on a large stack ([`crate::with_large_stack`]).
 #[must_use]
 pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option<i64>) -> CheckProgram {
-	let fs = sanitized_fs(config_path, false);
+	let tracked = tracking_programs();
+	let read_tracker = tracked.then(|| Arc::new(ReadTracker::default()));
+	let mut fs = sanitized_fs(config_path, false);
+	if let Some(ref read_tracker) = read_tracker {
+		record_config_chain(read_tracker, config_path);
+		fs = Arc::new(TrackingFs {
+			inner: fs,
+			tracker: Arc::clone(read_tracker),
+		});
+	}
 	let parse_host = ConfigHost {
 		fs: Arc::clone(&fs),
 		cwd: project_dir.to_owned(),
@@ -364,6 +523,7 @@ pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option
 			program: None,
 			config_diagnostics,
 			file_names: Vec::new(),
+			read_files: read_tracker.map_or_else(BuildReads::default, |reads| reads.take_reads()),
 		};
 	};
 	if let Some(options) = parsed.compiler_options() {
@@ -378,7 +538,6 @@ pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option
 	init_tsrs_defaults();
 	let mut program_options = ProgramOptions::new(P::new(parsed), host);
 	// Inside a `ProgramScope` (`check --watch`), the scope frees the program and its checkers.
-	let tracked = tracking_programs();
 	program_options.checker_regions = tracked;
 	track_loader_regions(&mut program_options, None);
 	let program = new_program(program_options);
@@ -387,10 +546,16 @@ pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option
 		// Bound before any checker runs, so no file's symbols live in a checker's region.
 		program.bind_source_files();
 	}
+	if let Some(ref read_tracker) = read_tracker {
+		for file in program.source_files() {
+			read_tracker.record_read(file.file_name());
+		}
+	}
 	CheckProgram {
 		program: Some(program),
 		config_diagnostics,
 		file_names,
+		read_files: read_tracker.map_or_else(BuildReads::default, |reads| reads.take_reads()),
 	}
 }
 
@@ -737,6 +902,21 @@ pub fn load_project_in_cached(
 	options: &ProjectOptions,
 	cache: Option<Arc<dyn SourceFileCache>>,
 ) -> Result<Project, LoadError> {
+	load_project_in_cached_with_reads(tsconfig, project_dir, options, cache, None)
+}
+
+/// [`load_project_in_cached`], optionally recording every file read or probed in `tracker`.
+///
+/// # Errors
+///
+/// As [`load_project`].
+pub fn load_project_in_cached_with_reads(
+	tsconfig: &StdPath,
+	project_dir: Option<&str>,
+	options: &ProjectOptions,
+	cache: Option<Arc<dyn SourceFileCache>>,
+	tracker: Option<&Arc<ReadTracker>>,
+) -> Result<Project, LoadError> {
 	let tsconfig = tsconfig.to_str().ok_or(LoadError::NonUtf8Path)?;
 	let cwd = std::env::current_dir().map_err(LoadError::CurrentDirectory)?;
 	let cwd = tspath::normalize_slashes(&cwd.to_string_lossy());
@@ -746,7 +926,14 @@ pub fn load_project_in_cached(
 		|dir| tspath::get_normalized_absolute_path(&tspath::normalize_slashes(dir), &cwd),
 	);
 
-	let fs = project_fs(&config_path);
+	let mut fs = project_fs(&config_path);
+	if let Some(tracker) = tracker {
+		record_config_chain(tracker, &config_path);
+		fs = Arc::new(TrackingFs {
+			inner: fs,
+			tracker: Arc::clone(tracker),
+		});
+	}
 	let parsed = parse_command_line(&directory, &config_path, &fs, options)?;
 	init_tsrs_defaults();
 	let has_empty_types = parsed
@@ -781,6 +968,11 @@ pub fn load_project_in_cached(
 	let program = new_program(program_options);
 	track_program(program, true);
 	program.bind_source_files();
+	if let Some(tracker) = tracker {
+		for file in program.source_files() {
+			tracker.record_read(file.file_name());
+		}
+	}
 	Ok(Project { program })
 }
 

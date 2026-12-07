@@ -61,7 +61,7 @@ impl Dispatch {
 					}
 					if path_within(&path, &route.path) {
 						let relative = gopath::rel(&route.path, &path).unwrap_or_default();
-						if route.key.kind == WatchKind::PackageDirectory && gopath::dir(&relative) != "." {
+						if route.key.is_nonrecursive_dir() && gopath::dir(&relative) != "." {
 							continue;
 						}
 						event.path = gopath::join(&[&gopath::from_slash(&route.key.path), &relative]);
@@ -262,7 +262,7 @@ impl SolutionWatches {
 			};
 			let kind = if route.key.file_watch() {
 				WatchKind::Config
-			} else if route.key.kind == WatchKind::PackageDirectory {
+			} else if route.key.is_nonrecursive_dir() {
 				WatchKind::PackageDirectory
 			} else {
 				route.excluded = exclusions(&route.key, &artifacts);
@@ -301,8 +301,10 @@ impl SolutionWatches {
 					if physical.file_watch() || route.key.file_watch() {
 						return physical.file_watch() && route.key.file_watch() && route.path == physical.path;
 					}
-					if physical.kind == WatchKind::PackageDirectory || route.key.kind == WatchKind::PackageDirectory {
-						return physical.kind == route.key.kind && route.path == physical.path;
+					if physical.is_nonrecursive_dir() || route.key.is_nonrecursive_dir() {
+						return physical.is_nonrecursive_dir()
+							&& route.key.is_nonrecursive_dir()
+							&& route.path == physical.path;
 					}
 					path_within(&route.path, &physical.path) || path_within(&physical.path, &route.path)
 				})
@@ -321,7 +323,7 @@ impl SolutionWatches {
 					self.watcher.watch_file(&physical.path, deliver)
 				} else {
 					self.watcher
-						.watch_directory(&physical.path, deliver, physical.kind != WatchKind::PackageDirectory)
+						.watch_directory(&physical.path, deliver, !physical.is_nonrecursive_dir())
 				};
 				let Ok(watch) = opened else {
 					self.armed = false;

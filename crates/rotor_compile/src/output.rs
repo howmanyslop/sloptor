@@ -69,6 +69,8 @@ pub struct BuildResult {
 	pub wrote_rotor_types: bool,
 	/// The structured diagnostics; set even when the build fails on them.
 	pub diagnostics: Vec<DiagnosticInfo>,
+	/// Files read and probed during this build when [`ProjectOptions::track_reads`] is set.
+	pub read_files: rotor_tsrs::BuildReads,
 }
 
 /// A failed build: the partial result Go returns beside its diagnostics and error.
@@ -130,13 +132,34 @@ pub fn build_project_with_options(project_dir: &str, opts: &ProjectOptions) -> R
 
 /// `buildProject`: frees the build's programs when it ends, as Go drops them.
 #[expect(unsafe_code, reason = "frees the build's programs once nothing borrows them")]
-fn build_project(project_dir: &str, opts: ProjectOptions) -> Result<BuildResult, BuildFailure> {
-	// SAFETY: declared first, so it drops last; nothing this build derives from its programs
-	// leaves the build. The result, the failure and the deferred persistence own their data
-	// (the manifest is encoded before it is queued), and every thread that checks or emits is
-	// scoped to the build.
-	let _programs = (!opts.leak_program_on_exit).then(|| unsafe { rotor_tsrs::project::ProgramScope::enter() });
-	build_project_in_scope(project_dir, opts)
+fn build_project(project_dir: &str, mut opts: ProjectOptions) -> Result<BuildResult, BuildFailure> {
+	let tracker = opts.track_reads.then(|| Arc::new(rotor_tsrs::ReadTracker::default()));
+	if let Some(tracker) = &tracker {
+		opts.read_tracker = Some(Arc::clone(tracker));
+	}
+	let result = {
+		// SAFETY: declared first, so it drops last; nothing this build derives from its programs
+		// leaves the build. The result, the failure and the deferred persistence own their data
+		// (the manifest is encoded before it is queued), and every thread that checks or emits is
+		// scoped to the build.
+		let _programs = (!opts.leak_program_on_exit).then(|| unsafe { rotor_tsrs::project::ProgramScope::enter() });
+		build_project_in_scope(project_dir, opts)
+	};
+	let Some(tracker) = tracker else {
+		return result;
+	};
+	let read_files = tracker.take_reads();
+	match result {
+		Ok(mut built) => {
+			built.read_files = read_files;
+			Ok(built)
+		}
+		Err(mut failure) => {
+			let result = failure.result.get_or_insert_with(|| Box::new(BuildResult::default()));
+			result.read_files = read_files;
+			Err(failure)
+		}
+	}
 }
 
 /// [`build_project`] inside its program scope.
@@ -174,12 +197,23 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 		None
 	} else {
 		if let Ok(resolved) = resolve_rojo_config_path(&dir, &opts.rojo_config_path) {
+			if let (Some(rojo_path), _) = &resolved
+				&& let Some(tracker) = &opts.read_tracker
+			{
+				tracker.record_read(&gopath::to_slash(rojo_path));
+			}
 			opts.cached_rojo_config = Some(resolved);
 		}
 		load_rojo_caches_pre_build(&dir, &opts).map(Arc::new)
 	};
 	opts.rojo_cache.clone_from(&rojo_cache);
 	opts.cached_package_info = project_is_package(&dir).ok();
+	if let Some(tracker) = &opts.read_tracker
+		&& let Some((pkg_path, _)) = &opts.cached_package_info
+		&& !pkg_path.is_empty()
+	{
+		tracker.record_read(&gopath::to_slash(pkg_path));
+	}
 	let preloaded_rbxts = opts.preloaded_rbxts_options.as_ref().and_then(|(path, loaded)| {
 		let normalized = tspath::normalize_path(&program.options().config_file_path);
 		(*path == normalized).then(|| loaded.clone())
@@ -215,7 +249,29 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	};
 	if !opts.emit_declaration_only {
 		match prepare_package_layout(&dir, &program.options(), &opts) {
-			Ok(layout) => opts.package_layout = layout,
+			Ok(layout) => {
+				if let Some(tracker) = &opts.read_tracker
+					&& let Some(layout) = &layout
+				{
+					for manifest in &layout.manifests {
+						tracker.record_read(&gopath::to_slash(manifest));
+					}
+					for project_path in layout.files.paths() {
+						let slash = gopath::to_slash(&project_path);
+						if std::path::Path::new(&project_path).exists() {
+							tracker.record_read(&slash);
+						} else {
+							tracker.record_probed(&slash);
+						}
+					}
+					for resolver in &layout.resolvers {
+						for cfg in &resolver.state().walked_configs {
+							tracker.record_read(&gopath::to_slash(cfg));
+						}
+					}
+				}
+				opts.package_layout = layout;
+			}
 			Err(error) => {
 				stop_manifest.stop();
 				return Err(error.into());
@@ -566,6 +622,11 @@ fn build_after_copy(
 	let pctx = new_project_context_with_import_context(dir, program, opts, !selected_files.is_empty());
 	stop_project_context.stop();
 	let mut pctx = pctx?;
+	if let Some(tracker) = &opts.read_tracker {
+		for cfg in &pctx.rojo_context.resolver.state().walked_configs {
+			tracker.record_read(&gopath::to_slash(cfg));
+		}
+	}
 	pctx.source_traces = prepared.source_traces.clone();
 	opts.skip_global_diagnostics = incremental
 		&& previous_manifest.is_some_and(|prev| prev.salt == current_manifest.salt)
@@ -912,6 +973,7 @@ fn build_after_copy(
 		uses_macros,
 		wrote_rotor_types,
 		diagnostics: Vec::new(),
+		read_files: rotor_tsrs::BuildReads::default(),
 	};
 	if fast_noop_eligible {
 		let package_json_path = opts.cached_package_info.as_ref().map(|(path, _)| path.as_str());

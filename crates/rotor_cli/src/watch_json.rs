@@ -539,5 +539,241 @@ mod tests {
 				"diagnostic = {diag}, want TS2322 in left/src/main.ts"
 			);
 		}
+
+		fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
+			std::fs::create_dir_all(link.parent().expect("link parent")).expect("mkdir");
+			#[cfg(unix)]
+			std::os::unix::fs::symlink(target, link).expect("symlink dir");
+			#[cfg(windows)]
+			std::os::windows::fs::symlink_dir(target, link).expect("symlink dir");
+		}
+
+		fn linked_package_repro() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+			let (temp, base) = crate::test_fixtures::temp_dir();
+			let lib = base.join("lib");
+			let app = base.join("app");
+			must_write(
+				lib.join("package.json"),
+				r#"{"name":"@repro/lib","main":"out/init.luau","types":"out/index.d.ts"}"#,
+			);
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
+			must_write(lib.join("out/init.luau"), "return { f = function() return 1 end }\n");
+
+			must_write(
+				app.join("package.json"),
+				r#"{"name":"@repro/app","dependencies":{"@repro/lib":"link:../lib"}}"#,
+			);
+			must_write(
+				app.join("tsconfig.json"),
+				r#"{
+	"compilerOptions": {
+		"allowSyntheticDefaultImports": true,
+		"module": "CommonJS",
+		"moduleResolution": "Node",
+		"noLib": true,
+		"moduleDetection": "force",
+		"strict": true,
+		"target": "ESNext",
+		"types": [],
+		"typeRoots": ["node_modules/@rbxts", "node_modules/@repro"],
+		"rootDir": "src",
+		"outDir": "out"
+	},
+	"include": ["src"]
+}"#,
+			);
+			must_write(app.join("src/globals.d.ts"), crate::test_fixtures::NO_LIB_GLOBAL_STUBS);
+			must_write(
+				app.join("src/main.server.ts"),
+				"import { f } from \"@repro/lib\";\nconst x: number = f();\nprint(x);\n",
+			);
+			symlink_dir(&lib, &app.join("node_modules/@repro/lib"));
+			(temp, app, lib)
+		}
+
+		#[test]
+		fn build_watch_sees_linked_package_declaration_changes() {
+			let (_temp, app, lib) = linked_package_repro();
+			let events = build_watch(&s(&app));
+
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial buildEnd = {end}");
+			events.next("watching");
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			let start = events.next("buildStart");
+			assert!(
+				changed(&start).is_some_and(|paths| !paths.is_empty()),
+				"changed = {}, want non-empty change list",
+				start["changed"]
+			);
+			let end = events.next("buildEnd");
+			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
+			assert!(
+				end["ok"] == false && diags.iter().any(|d| d["code"] == "TS2322"),
+				"buildEnd = {end}, want TS2322"
+			);
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "recovery buildEnd = {end}");
+		}
+
+		#[test]
+		fn build_watch_sees_external_changes_after_prior_oneshot_build() {
+			let (_temp, app, lib) = linked_package_repro();
+			let ts_config_path = s(app.join("tsconfig.json"));
+			let opts = MergedOptions::default();
+			let options = project_compile_options(&ts_config_path, &opts);
+			let built = rotor_compile::build_project_with_options(&s(&app), &options);
+			assert!(built.is_ok(), "oneshot build failed: {built:?}");
+
+			let events = build_watch(&s(&app));
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial watch buildEnd = {end}");
+			events.next("watching");
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
+			assert!(
+				end["ok"] == false && diags.iter().any(|d| d["code"] == "TS2322"),
+				"buildEnd = {end}, want TS2322"
+			);
+		}
+
+		#[test]
+		fn build_watch_recovers_after_external_dir_delete_and_recreate() {
+			let (_temp, app, lib) = linked_package_repro();
+			let events = build_watch(&s(&app));
+
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial buildEnd = {end}");
+			events.next("watching");
+
+			std::fs::remove_dir_all(lib.join("out")).expect("remove lib/out");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == false, "expected error after deleting lib/out: {end}");
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
+			must_write(lib.join("out/init.luau"), "return { f = function() return 1 end }\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "expected recovery after recreating lib/out: {end}");
+		}
+
+		#[test]
+		fn build_watch_sees_symlinked_source_directory() {
+			let (temp, app) =
+				buildable_project("import { value } from \"./shared/helper\";\nconst x: number = value;\nprint(x);\n");
+			let shared = temp.path().join("shared");
+			let shared = {
+				std::fs::create_dir_all(&shared).expect("mkdir shared");
+				rotor_support::fsutil::real_path(&shared).expect("real shared")
+			};
+			must_write(shared.join("helper.ts"), "export const value: number = 1;\n");
+			symlink_dir(&shared, &app.join("src/shared"));
+
+			let events = build_watch(&s(&app));
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial buildEnd = {end}");
+			events.next("watching");
+
+			must_write(shared.join("helper.ts"), "export const value: string = \"oops\";\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
+			assert!(
+				end["ok"] == false && diags.iter().any(|d| d["code"] == "TS2322"),
+				"buildEnd = {end}, want TS2322"
+			);
+		}
+
+		#[test]
+		fn check_watch_sees_linked_package_declaration_changes() {
+			let (_temp, app, lib) = linked_package_repro();
+			let root = s(&app);
+			let events = EventStream::start(move |stop, out| {
+				let mut reporter = JsonCheckReporter(WatchEventWriter::new(out, &root));
+				run_check_watch_loop(stop, &root, None, &mut reporter);
+			});
+
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial check buildEnd = {end}");
+			events.next("watching");
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
+			assert!(
+				end["ok"] == false && diags.iter().any(|d| d["code"] == "TS2322"),
+				"check buildEnd = {end}, want TS2322"
+			);
+		}
+
+		#[test]
+		fn build_solution_watch_sees_linked_package_declaration_changes() {
+			let (temp, app, lib) = linked_package_repro();
+			let app_tsconfig = app.join("tsconfig.json");
+			let config = std::fs::read_to_string(&app_tsconfig).expect("read app tsconfig");
+			must_write(
+				&app_tsconfig,
+				&config.replacen(
+					r#""strict": true,"#,
+					r#""composite": true, "declaration": true, "strict": true,"#,
+					1,
+				),
+			);
+			let base = app.parent().expect("base").to_path_buf();
+			let root_tsconfig = base.join("tsconfig.json");
+			must_write(&root_tsconfig, r#"{"files":[],"references":[{"path":"./app"}]}"#);
+			let ts_config_path = s(&root_tsconfig);
+			let root = s(&base);
+			let events = EventStream::start(move |stop, out| {
+				let args = crate::build::BuildArgs {
+					build: true,
+					..crate::build::BuildArgs::default()
+				};
+				let reload = crate::build::reload_options(&ts_config_path, &args);
+				let mut reporter = JsonBuildReporter(WatchEventWriter::new(out, &root));
+				let _code = crate::solution_watch::run_build_solution_watch_loop(
+					stop,
+					&ts_config_path,
+					MergedOptions::default(),
+					&reload,
+					&mut reporter,
+					Arc::new(crate::fswatch::NotifyWatcher::new(false)),
+				);
+			});
+			let _keep_temp = temp;
+
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial solution buildEnd = {end}");
+			events.next("watching");
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
+			assert!(
+				end["ok"] == false && diags.iter().any(|d| d["code"] == "TS2322"),
+				"solution buildEnd = {end}, want TS2322"
+			);
+
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "solution recovery buildEnd = {end}");
+		}
 	}
 }
