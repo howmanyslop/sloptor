@@ -676,6 +676,9 @@ fn solution_watch_external_directory_ignores_build_artifacts_and_junk() {
 			Event::update("/project/right/flamework.build"),
 			Event::update("/project/right/init.luau"),
 			Event::delete("/project/right/init.luau"),
+			Event::update("/project/right/subdir"),
+			Event::delete("/project/right/subdir"),
+			Event::update("/project/right"),
 		],
 		None,
 	);
@@ -688,8 +691,7 @@ fn solution_watch_external_directory_ignores_build_artifacts_and_junk() {
 		Event::update("/project/right/index.d.ts"),
 		Event::delete("/project/right/index.d.ts"),
 		Event::update("/project/right/package.json"),
-		Event::update("/project/right/subdir"),
-		Event::delete("/project/right/subdir"),
+		Event::delete("/project/right"),
 	] {
 		let mut events = SolutionWatchEvents::default();
 		events.add_external_directory(&key, std::slice::from_ref(&relevant), None);

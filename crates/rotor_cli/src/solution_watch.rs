@@ -281,7 +281,7 @@ impl SolutionWatchEvents {
 
 fn watch_external_event(key: &WatchKey, event: &Event) -> bool {
 	if gopath::clean(&event.path) == gopath::clean(&key.path) {
-		return true;
+		return event.kind == EventKind::Delete;
 	}
 	let name = gopath::base(&event.path);
 	if crate::watch::is_junk_file(&name)
@@ -290,13 +290,10 @@ fn watch_external_event(key: &WatchKey, event: &Event) -> bool {
 	{
 		return false;
 	}
-	if is_watchable_read_extension(&event.path) || gopath::ext(&event.path).is_empty() {
-		return true;
-	}
-	if event.kind == EventKind::Delete {
+	if !is_watchable_read_extension(&event.path) {
 		return false;
 	}
-	std::fs::metadata(&event.path).is_ok_and(|metadata| metadata.is_dir())
+	event.kind == EventKind::Delete || !std::fs::metadata(&event.path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// `solutionWatchDirectories`: the source roots, then the Rojo directories outside every

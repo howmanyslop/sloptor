@@ -1600,21 +1600,24 @@ mod tests {
 		assert!(!before.contains_key(&text(&lib.join("out/init.luau"))));
 		assert!(!before.contains_key(&text(&app.join("node_modules/@repro/lib/out/README.md"))));
 
-		write(&lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+		write(
+			&lib.join("out/index.d.ts"),
+			"export declare function f(): string | undefined;\n",
+		);
 		assert_eq!(
 			diff_stamps(&before, &watcher.snapshot()),
 			[text(&app.join("node_modules/@repro/lib/out/index.d.ts"))]
 		);
 
 		let mid = watcher.snapshot();
-		write(&shared.join("helper.ts"), "export const v = 2;\n");
+		write(&shared.join("helper.ts"), "export const v = 2000;\n");
 		assert_eq!(
 			diff_stamps(&mid, &watcher.snapshot()),
 			[text(&app.join("src/shared/helper.ts"))]
 		);
 
 		let mid2 = watcher.snapshot();
-		write(&linked_file, "export const l = 2;\n");
+		write(&linked_file, "export const l = 2000;\n");
 		assert_eq!(
 			diff_stamps(&mid2, &watcher.snapshot()),
 			[text(&app.join("src/linked.ts"))]

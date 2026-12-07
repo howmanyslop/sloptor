@@ -208,8 +208,8 @@ impl SolutionCoordinator {
 				};
 				let canonical_existing = canonical_watch_directory(&existing);
 				if !can_watch_directory(&existing)
-					|| is_strict_ancestor(&existing, &native_dir, case_sensitive)
-					|| is_strict_ancestor(&canonical_existing, &canonical_dir, case_sensitive)
+					|| path_is_within(&existing, &native_dir, case_sensitive)
+					|| path_is_within(&canonical_existing, &canonical_dir, case_sensitive)
 					|| is_excluded(&existing)
 					|| is_covered(&existing)
 				{

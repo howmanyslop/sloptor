@@ -540,6 +540,15 @@ mod tests {
 			);
 		}
 
+		fn atomic_write(scratch_dir: &std::path::Path, path: &std::path::Path, content: &str) {
+			if let Some(parent) = path.parent() {
+				std::fs::create_dir_all(parent).expect("mkdir");
+			}
+			let tmp = scratch_dir.join(".tmp-watch-edit");
+			must_write(&tmp, content);
+			std::fs::rename(&tmp, path).expect("atomic rename");
+		}
+
 		fn symlink_dir(target: &std::path::Path, link: &std::path::Path) {
 			std::fs::create_dir_all(link.parent().expect("link parent")).expect("mkdir");
 			#[cfg(unix)]
@@ -556,8 +565,8 @@ mod tests {
 				lib.join("package.json"),
 				r#"{"name":"@repro/lib","main":"out/init.luau","types":"out/index.d.ts"}"#,
 			);
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
 			must_write(lib.join("out/init.luau"), "return { f = function() return 1 end }\n");
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
 
 			must_write(
 				app.join("package.json"),
@@ -601,7 +610,10 @@ mod tests {
 			assert!(end["ok"] == true, "initial buildEnd = {end}");
 			events.next("watching");
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			must_write(
+				lib.join("out/index.d.ts"),
+				"export declare function f(): string | undefined;\n",
+			);
 			let start = events.next("buildStart");
 			assert!(
 				changed(&start).is_some_and(|paths| !paths.is_empty()),
@@ -636,7 +648,10 @@ mod tests {
 			assert!(end["ok"] == true, "initial watch buildEnd = {end}");
 			events.next("watching");
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			must_write(
+				lib.join("out/index.d.ts"),
+				"export declare function f(): string | undefined;\n",
+			);
 			events.next("buildStart");
 			let end = events.next("buildEnd");
 			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
@@ -661,8 +676,8 @@ mod tests {
 			let end = events.next("buildEnd");
 			assert!(end["ok"] == false, "expected error after deleting lib/out: {end}");
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
 			must_write(lib.join("out/init.luau"), "return { f = function() return 1 end }\n");
+			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
 			events.next("buildStart");
 			let end = events.next("buildEnd");
 			assert!(end["ok"] == true, "expected recovery after recreating lib/out: {end}");
@@ -710,7 +725,10 @@ mod tests {
 			assert!(end["ok"] == true, "initial check buildEnd = {end}");
 			events.next("watching");
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			must_write(
+				lib.join("out/index.d.ts"),
+				"export declare function f(): string | undefined;\n",
+			);
 			events.next("buildStart");
 			let end = events.next("buildEnd");
 			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
@@ -761,7 +779,11 @@ mod tests {
 			assert!(end["ok"] == true, "initial solution buildEnd = {end}");
 			events.next("watching");
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): string;\n");
+			atomic_write(
+				&base,
+				&lib.join("out/index.d.ts"),
+				"export declare function f(): string | undefined;\n",
+			);
 			events.next("buildStart");
 			let end = events.next("buildEnd");
 			let diags = end["diagnostics"].as_array().cloned().unwrap_or_default();
@@ -770,7 +792,11 @@ mod tests {
 				"solution buildEnd = {end}, want TS2322"
 			);
 
-			must_write(lib.join("out/index.d.ts"), "export declare function f(): number;\n");
+			atomic_write(
+				&base,
+				&lib.join("out/index.d.ts"),
+				"export declare function f(): number;\n",
+			);
 			events.next("buildStart");
 			let end = events.next("buildEnd");
 			assert!(end["ok"] == true, "solution recovery buildEnd = {end}");
