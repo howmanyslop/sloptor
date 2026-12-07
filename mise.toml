@@ -439,3 +439,98 @@ SLOPTOR_BIN="${CARGO_TARGET_DIR:-target}/release/sloptor"
 export SLOPTOR_BIN
 tak run
 '''
+
+[tasks.release-notes]
+description = "Generate and publish GitHub release notes for a tag using communique."
+usage = """
+arg <tag> {
+	help "Git tag to generate release notes for (e.g. v3.13.0)"
+}
+arg "[prev_tag]" {
+	help "Previous tag to diff against (auto-detected if omitted)"
+}
+flag "--max-tokens <max_tokens>" default="131072" {
+	help "Maximum output tokens for the LLM response"
+}
+flag "--draft <draft>" {
+	help "Save editable release title, body, changelog, and review as JSON"
+}
+flag "--review-report <review_report>" {
+	help "Write a Markdown coverage report with sources and omission reasons"
+}
+flag "--migration-guide <migration_guide>" {
+	help "Write an upgrade guide with affected users and before/after examples"
+}
+flag "--package <package>" {
+	help "Generate notes for a package configured in communique.toml"
+}
+flag "--path <path>" var=#true {
+	help "Limit changes to repository-relative paths (repeatable)"
+}
+flag "--tag-pattern <tag_pattern>" {
+	help "Only consider baseline tags matching this git glob"
+}
+flag "--channel <channel>" {
+	help "Baseline channel: stable excludes prereleases; all includes them"
+	choices "stable" "all"
+}
+flag "--changelog-path <changelog_path>" {
+	help "Changelog destination relative to the repository root"
+}
+flag "--preserve-sections" {
+	help "Replace only the communique-marked section of a GitHub or GitLab release"
+}
+flag "--gitlab-release" {
+	help "Create or update the GitLab release with the editorialized notes"
+}
+flag "--concise" {
+	help "Output concise changelog entry instead of detailed notes"
+}
+flag "-n --dry-run" {
+	help "Generate notes without updating the release or verifying links"
+}
+flag "--repo <repo>" {
+	help "Repository: GitHub owner/repo, or a GitLab group/subgroup/project path"
+}
+flag "--model <model>" {
+	help "LLM model to use"
+}
+flag "--provider <provider>" {
+	help "LLM provider (anthropic or openai, auto-detected from model if omitted)"
+}
+flag "--base-url <base_url>" {
+	help "Base URL for the LLM API"
+}
+flag "--header <header>" var=#true {
+	help "Custom OpenAI-compatible HTTP header (name: value); repeatable"
+}
+flag "-o --output <output>" {
+	help "Write output to a file instead of stdout"
+}
+complete "tag" run="git tag --sort=-creatordate 2>/dev/null"
+complete "prev_tag" run="git tag --sort=-creatordate 2>/dev/null"
+"""
+run = """
+set -- generate --config communique.toml --github-release --changelog "${usage_tag?}" --max-tokens "${usage_max_tokens:-131072}"
+if [ -n "${usage_prev_tag:-}" ]; then set -- "$@" "$usage_prev_tag"; fi
+if [ -n "${usage_draft:-}" ]; then set -- "$@" --draft "$usage_draft"; fi
+if [ -n "${usage_review_report:-}" ]; then set -- "$@" --review-report "$usage_review_report"; fi
+if [ -n "${usage_migration_guide:-}" ]; then set -- "$@" --migration-guide "$usage_migration_guide"; fi
+if [ -n "${usage_package:-}" ]; then set -- "$@" --package "$usage_package"; fi
+if [ -n "${usage_path:-}" ]; then eval "for v in $usage_path; do set -- \\"\\$@\\" --path \\"\\$v\\"; done"; fi
+if [ -n "${usage_tag_pattern:-}" ]; then set -- "$@" --tag-pattern "$usage_tag_pattern"; fi
+if [ -n "${usage_channel:-}" ]; then set -- "$@" --channel "$usage_channel"; fi
+if [ -n "${usage_changelog_path:-}" ]; then set -- "$@" --changelog-path "$usage_changelog_path"; fi
+if [ "${usage_preserve_sections:-}" = true ]; then set -- "$@" --preserve-sections; fi
+if [ "${usage_gitlab_release:-}" = true ]; then set -- "$@" --gitlab-release; fi
+if [ "${usage_concise:-}" = true ]; then set -- "$@" --concise; fi
+if [ "${usage_dry_run:-}" = true ]; then set -- "$@" --dry-run; fi
+if [ -n "${usage_repo:-}" ]; then set -- "$@" --repo "$usage_repo"; fi
+if [ -n "${usage_model:-}" ]; then set -- "$@" --model "$usage_model"; fi
+if [ -n "${usage_provider:-}" ]; then set -- "$@" --provider "$usage_provider"; fi
+if [ -n "${usage_base_url:-}" ]; then set -- "$@" --base-url "$usage_base_url"; fi
+if [ -n "${usage_header:-}" ]; then eval "for v in $usage_header; do set -- \\"\\$@\\" --header \\"\\$v\\"; done"; fi
+if [ -n "${usage_output:-}" ]; then set -- "$@" --output "$usage_output"; fi
+
+GITHUB_TOKEN="$(gh auth token)" OPENAI_API_KEY="${OPENAI_API_KEY:-$OPENROUTER_API_KEY}" communique "$@"
+"""
