@@ -116,14 +116,44 @@ struct WalkState {
 	active: usize,
 }
 
+/// Decrements `active` and wakes sleeping peers if `scan` unwinds before reporting completion.
+struct ActiveGuard<'a> {
+	state: &'a Mutex<WalkState>,
+	wake: &'a Condvar,
+	disarmed: bool,
+}
+
+impl Drop for ActiveGuard<'_> {
+	fn drop(&mut self) {
+		if self.disarmed {
+			return;
+		}
+		let mut guard = locked(self.state);
+		guard.active -= 1;
+		drop(guard);
+		self.wake.notify_all();
+	}
+}
+
 fn walk_worker(listings: &DirectoryListings, state: &Mutex<WalkState>, wake: &Condvar) {
+	walk_worker_with(state, wake, &|physical| scan_dir(physical, listings));
+}
+
+fn walk_worker_with(state: &Mutex<WalkState>, wake: &Condvar, scan: &(dyn Fn(&str) -> Vec<String> + Sync)) {
 	loop {
-		let physical = {
+		let (physical, mut active) = {
 			let mut guard = locked(state);
 			loop {
 				if let Some(next) = guard.queue.pop_front() {
 					guard.active += 1;
-					break next;
+					break (
+						next,
+						ActiveGuard {
+							state,
+							wake,
+							disarmed: false,
+						},
+					);
 				}
 				if guard.active == 0 {
 					return;
@@ -131,9 +161,10 @@ fn walk_worker(listings: &DirectoryListings, state: &Mutex<WalkState>, wake: &Co
 				guard = wake.wait(guard).unwrap_or_else(PoisonError::into_inner);
 			}
 		};
-		let discovered = scan_dir(&physical, listings);
+		let discovered = scan(&physical);
 		let mut guard = locked(state);
 		guard.active -= 1;
+		active.disarmed = true;
 		for next in discovered {
 			if guard.visited.insert(next.clone()) {
 				guard.queue.push_back(next);
@@ -203,5 +234,52 @@ impl DirectoryListings {
 			return real.clone();
 		}
 		realpath_or(path)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::collections::{HashSet, VecDeque};
+	use std::sync::{Condvar, Mutex, mpsc};
+	use std::time::Duration;
+
+	use super::{WalkState, walk_worker_with};
+
+	#[test]
+	fn walk_worker_wakes_peers_on_panic() {
+		let (started, started_rx) = mpsc::channel();
+		let (release, release_rx) = mpsc::channel::<()>();
+		let release_rx = Mutex::new(release_rx);
+		let (done_tx, done_rx) = mpsc::channel();
+		let runner = std::thread::spawn(move || {
+			let state = Mutex::new(WalkState {
+				queue: VecDeque::from(["root".to_owned()]),
+				visited: HashSet::from(["root".to_owned()]),
+				active: 0,
+			});
+			let wake = Condvar::new();
+			std::thread::scope(|scope| {
+				let panicking = scope.spawn(|| {
+					walk_worker_with(&state, &wake, &|_| {
+						let _ = started.send(());
+						let _ = super::locked(&release_rx).recv_timeout(Duration::from_secs(2));
+						panic!("scan panicked");
+					});
+				});
+				started_rx
+					.recv_timeout(Duration::from_secs(2))
+					.expect("first worker started");
+				let peer = scope.spawn(|| walk_worker_with(&state, &wake, &|_| Vec::new()));
+				std::thread::sleep(Duration::from_millis(50));
+				drop(release);
+				peer.join().expect("peer worker should finish cleanly");
+				assert!(panicking.join().is_err(), "panicking worker should return Err");
+			});
+			let _ = done_tx.send(());
+		});
+		done_rx
+			.recv_timeout(Duration::from_secs(2))
+			.expect("walk_worker deadlocked waiting on panicked peer");
+		runner.join().expect("runner thread");
 	}
 }

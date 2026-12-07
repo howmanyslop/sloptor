@@ -35,6 +35,25 @@ struct InFlight {
 	landed: Condvar,
 }
 
+/// Removes an in-flight entry and wakes all waiters on drop, including during a panic unwind.
+struct InFlightGuard<'a, K: Eq + std::hash::Hash> {
+	map: &'a Mutex<HashMap<K, Arc<InFlight>>>,
+	key: Option<K>,
+}
+
+impl<K: Eq + std::hash::Hash> Drop for InFlightGuard<'_, K> {
+	fn drop(&mut self) {
+		let Some(key) = self.key.take() else {
+			return;
+		};
+		let landed = lock(self.map).remove(&key);
+		if let Some(landed) = landed {
+			*lock(&landed.done) = true;
+			landed.landed.notify_all();
+		}
+	}
+}
+
 type PackageLayoutKey = (Vec<String>, Vec<String>, bool);
 type PackageLayoutMap = HashMap<PackageLayoutKey, Arc<crate::package_layout::PackageLayout>>;
 
@@ -118,15 +137,15 @@ impl SolutionCompileCache {
 			self.hits.fetch_add(1, Ordering::Relaxed);
 			return lock(&self.sources).get(opts).copied();
 		}
+		let inflight_guard = InFlightGuard {
+			map: &self.inflight,
+			key: Some(opts.clone()),
+		};
 		let file = parse(opts.clone());
 		if let Some(file) = file {
 			lock(&self.sources).insert(opts.clone(), file);
 		}
-		let landed = lock(&self.inflight).remove(opts);
-		if let Some(landed) = landed {
-			*lock(&landed.done) = true;
-			landed.landed.notify_all();
-		}
+		drop(inflight_guard);
 		self.misses.fetch_add(1, Ordering::Relaxed);
 		file
 	}
@@ -192,6 +211,10 @@ impl SolutionCompileCache {
 			}
 			return Arc::new(build());
 		}
+		let inflight_guard = InFlightGuard {
+			map: &self.inflight_layouts,
+			key: Some(inflight_key),
+		};
 		let layout = Arc::new(build());
 		if self.write_generation.load(Ordering::Acquire) == generation {
 			let mut layouts = lock(&self.package_layouts);
@@ -203,11 +226,7 @@ impl SolutionCompileCache {
 				layouts.1.insert(key, Arc::clone(&layout));
 			}
 		}
-		let landed = lock(&self.inflight_layouts).remove(&inflight_key);
-		if let Some(landed) = landed {
-			*lock(&landed.done) = true;
-			landed.landed.notify_all();
-		}
+		drop(inflight_guard);
 		layout
 	}
 }

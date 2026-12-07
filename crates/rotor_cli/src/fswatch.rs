@@ -418,8 +418,8 @@ impl Shared {
 		reason = "registrations change under the backend lock"
 	)]
 	fn sync_backend(self: &Arc<Self>) -> Result<(), String> {
-		let wanted = self.wanted();
 		let mut backend = lock(&self.backend);
+		let wanted = self.wanted();
 		if backend.is_none() {
 			let weak = Arc::downgrade(self);
 			let handler = move |event: notify::Result<notify::Event>| {
