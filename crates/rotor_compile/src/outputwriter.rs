@@ -364,6 +364,11 @@ impl OutputWriter {
 		self.stamps.persist(&self.project_dir, &self.current_outputs());
 	}
 
+	/// Stamps and SHA-256 digests already observed or validated for outputs during this build.
+	pub(crate) fn known_output_stamps(&self) -> FxHashMap<String, (FileStamp, [u8; 32])> {
+		self.stamps.observed_stamps()
+	}
+
 	/// `hashSkipCount`
 	pub(crate) fn hash_skip_count(&self) -> usize {
 		self.hash_skips.load(Ordering::Relaxed)

@@ -1,5 +1,24 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.0-beta.8] - 2026-12-05
+
+Rojo `$path` validation now rejects only mounts that cover sources sloptor compiles, which breaks one mount shape and accepts several that `rbxtsc` 3.0.0 rejects. Transformer plugin reloads in `sloptor build -w`, warm-build Rojo link checks, and emitted type function bodies are also fixed, and warm no-op builds skip more work.
+
+### ⚠️ Breaking Changes
+
+- **sloptor build**: A Rojo `$path` that covers a TypeScript source outside `rootDirs` now fails with `Change the value of $path from "dir" to "out/dir"`. Previously the build succeeded, and `rbxtsc` 3.0.0 accepts this mount, so point `$path` at the suggested output directory. - by @christopher-buss in [#209](https://github.com/howmanyslop/sloptor/pull/209)
+
+### 🐞 Fixed
+
+- **sloptor build**: `-p -w` and `-b -w` now rebuild and reload when a transformer plugin's entry changes, including linked packages, directory mains, and `exports` targets. Previously editing a linked entry triggered no rebuild, and a relative entry could rebuild while still emitting the old plugin's output. - by @christopher-buss in [#210](https://github.com/howmanyslop/sloptor/pull/210)
+- **sloptor build**: Retargeting a symlinked Rojo `$path` now re-runs mount validation on warm builds, even when no TypeScript input changed. Previously a warm build reused its cached result and missed the retarget. - by @christopher-buss in [#209](https://github.com/howmanyslop/sloptor/pull/209)
+- **emit**: Helper calls inside emitted `type function` bodies are wrapped in parentheses, so `return join(parts)` now emits `return (join(parts))`. Previously Luau 0.748 failed to analyze those bodies. - by @christopher-buss in [#211](https://github.com/howmanyslop/sloptor/pull/211)
+
+### 🔧 Changed
+
+- **sloptor build**: Warm builds with unchanged inputs now return from the `.rotor/cache` snapshot without taking the admission lease or drawing the live progress view, and incremental builds write `manifest-*.bin` mirrors beside it. `-b`, `--watch`, `--verbose`, and `--write-transformed-files` skip the snapshot. - by @howmanysmall in [#205](https://github.com/howmanyslop/sloptor/pull/205)
+- **sloptor build**: Rojo `$path` validation rejects only mounts that cover sources sloptor compiles, so handwritten Luau, `out`, asset, and dependency folders under `rootDir: "."` now build. `rbxtsc` 3.0.0 rejects those mounts, so this diverges from it. - by @christopher-buss in [#209](https://github.com/howmanyslop/sloptor/pull/209)
+
 ## [v3.0.0-beta.7] - 2026-11-30
 
 This release speeds up incremental rebuilds that change nothing and `sloptor check`, and changes the default worker counts for output writes and parse threads.
@@ -421,6 +440,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.0-beta.8]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.7...v3.0.0-beta.8
 [v3.0.0-beta.7]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.5...v3.0.0-beta.7
 [v3.0.0-beta.5]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.4...v3.0.0-beta.5
 [v3.0.0-beta.4]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.3...v3.0.0-beta.4

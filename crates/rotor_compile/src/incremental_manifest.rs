@@ -21,9 +21,12 @@ use sha2::{Digest, Sha256};
 use crate::compile::Error;
 use crate::gojson::{self, Value};
 use crate::incremental_paths::{incremental_source_path_encoder, resolve_incremental_source_path};
-use crate::input_stamps::{InputStampCache, encode_hex};
+use crate::input_stamps::{InputStampCache, decode_hex, encode_hex};
 use crate::output_stamps::FileStamp;
 use crate::outputwriter_manifest::OutputPresenceIndex;
+
+const MANIFEST_MIRROR_MAGIC: &[u8; 8] = b"SLOPMANI";
+const MANIFEST_MIRROR_VERSION: u32 = 1;
 
 /// `incrementalFileState`
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -177,6 +180,11 @@ pub(crate) fn read_incremental_manifest(
 	path: &str,
 	program: Option<&Program>,
 ) -> Result<Option<IncrementalManifest>, Error> {
+	if let Some(program) = program
+		&& let Some(manifest) = try_read_manifest_mirror(path, program)
+	{
+		return Ok(Some(manifest));
+	}
 	let data = match std::fs::read(path) {
 		Ok(data) => data,
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -260,6 +268,15 @@ pub(crate) fn encode_incremental_manifest(manifest: &IncrementalManifest, progra
 
 /// Writes encoded manifest `data` to `path` atomically.
 pub(crate) fn write_incremental_manifest_data(path: &str, data: &str) -> Result<(), Error> {
+	write_incremental_manifest_data_with_stamp(path, data).map(|_| ())
+}
+
+/// Writes encoded manifest `data` to `path` atomically and returns its post-persist stamp and
+/// SHA-256 digest so `fast_noop` does not re-read and re-hash the manifest.
+pub(crate) fn write_incremental_manifest_data_with_stamp(
+	path: &str,
+	data: &str,
+) -> Result<(Option<FileStamp>, [u8; 32]), Error> {
 	let io = |error: std::io::Error| Error::message(rotor_support::gostr::io_error_text(&error));
 	let directory = gopath::dir(path);
 	fsutil::mkdir_all(&directory, 0o755).map_err(io)?;
@@ -272,7 +289,288 @@ pub(crate) fn write_incremental_manifest_data(path: &str, data: &str) -> Result<
 	// Go chmods the temp file (created 0600) to 0644 before the rename.
 	fsutil::chmod(temp.as_file(), 0o644).map_err(io)?;
 	temp.persist(path).map_err(|error| io(error.error))?;
-	Ok(())
+	let digest: [u8; 32] = Sha256::digest(data.as_bytes()).into();
+	let stamp = std::fs::symlink_metadata(path)
+		.ok()
+		.and_then(|meta| FileStamp::of(&meta));
+	Ok((stamp, digest))
+}
+
+fn manifest_mirror_path(project_dir: &str, manifest_path: &str) -> String {
+	let clean_manifest = gopath::clean(&gopath::from_slash(manifest_path));
+	let digest = crate::package_layout::hex_sha256(clean_manifest.as_bytes());
+	let prefix = &digest[..16];
+	gopath::join(&[
+		&gopath::from_slash(project_dir),
+		".rotor",
+		"cache",
+		&format!("manifest-{prefix}.bin"),
+	])
+}
+
+fn write_mirror_str(out: &mut Vec<u8>, text: &str) -> Option<()> {
+	let len = u32::try_from(text.len()).ok()?;
+	out.extend_from_slice(&len.to_le_bytes());
+	out.extend_from_slice(text.as_bytes());
+	Some(())
+}
+
+fn read_mirror_str<'a>(cursor: &mut &'a [u8]) -> Option<&'a str> {
+	if cursor.len() < 4 {
+		return None;
+	}
+	let len = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	*cursor = &cursor[4..];
+	if cursor.len() < len {
+		return None;
+	}
+	let text = std::str::from_utf8(&cursor[..len]).ok()?;
+	*cursor = &cursor[len..];
+	Some(text)
+}
+
+fn write_mirror_hash(out: &mut Vec<u8>, hash: &str) -> Option<()> {
+	if let Some(digest) = decode_hex(hash) {
+		out.push(1);
+		out.extend_from_slice(&digest);
+		Some(())
+	} else {
+		out.push(0);
+		write_mirror_str(out, hash)
+	}
+}
+
+fn read_mirror_hash(cursor: &mut &[u8]) -> Option<String> {
+	let tag = *cursor.first()?;
+	*cursor = &cursor[1..];
+	match tag {
+		1 => {
+			if cursor.len() < 32 {
+				return None;
+			}
+			let digest: [u8; 32] = cursor[0..32].try_into().ok()?;
+			*cursor = &cursor[32..];
+			Some(encode_hex(&digest))
+		}
+		0 => read_mirror_str(cursor).map(str::to_owned),
+		_ => None,
+	}
+}
+
+fn encode_manifest_mirror<'a>(
+	project_dir: &str,
+	preserve_symlinks: bool,
+	tsbuildinfo_stamp: FileStamp,
+	tsbuildinfo_sha256: [u8; 32],
+	manifest: &'a IncrementalManifest,
+) -> Option<Vec<u8>> {
+	let mut strings: Vec<&str> = Vec::with_capacity(manifest.files.len() + 16);
+	let mut string_ids: FxHashMap<&str, u32> =
+		FxHashMap::with_capacity_and_hasher(manifest.files.len() + 16, rustc_hash::FxBuildHasher);
+	let mut intern = |text: &'a str| -> Option<u32> {
+		if let Some(&id) = string_ids.get(text) {
+			return Some(id);
+		}
+		let id = u32::try_from(strings.len()).ok()?;
+		strings.push(text);
+		string_ids.insert(text, id);
+		Some(id)
+	};
+	let mut file_records: Vec<(u32, &str, Vec<u32>)> = Vec::with_capacity(manifest.files.len());
+	for (path, state) in &manifest.files {
+		let key_id = intern(path.as_str())?;
+		let mut ref_ids = Vec::with_capacity(state.refs.len());
+		for reference in &state.refs {
+			ref_ids.push(intern(reference.as_str())?);
+		}
+		file_records.push((key_id, state.hash.as_str(), ref_ids));
+	}
+
+	let mut out =
+		Vec::with_capacity(256 + strings.len() * 48 + manifest.files.len() * 48 + manifest.outputs.len() * 64);
+	out.extend_from_slice(MANIFEST_MIRROR_MAGIC);
+	out.extend_from_slice(&MANIFEST_MIRROR_VERSION.to_le_bytes());
+	tsbuildinfo_stamp.write_to(&mut out);
+	out.extend_from_slice(&tsbuildinfo_sha256);
+	write_mirror_str(&mut out, project_dir)?;
+	out.push(u8::from(preserve_symlinks));
+	write_mirror_str(&mut out, &manifest.salt)?;
+
+	let str_count = u32::try_from(strings.len()).ok()?;
+	out.extend_from_slice(&str_count.to_le_bytes());
+	for text in strings {
+		write_mirror_str(&mut out, text)?;
+	}
+
+	let file_count = u32::try_from(file_records.len()).ok()?;
+	out.extend_from_slice(&file_count.to_le_bytes());
+	for (key_id, hash, ref_ids) in file_records {
+		out.extend_from_slice(&key_id.to_le_bytes());
+		write_mirror_hash(&mut out, hash)?;
+		let ref_count = u32::try_from(ref_ids.len()).ok()?;
+		out.extend_from_slice(&ref_count.to_le_bytes());
+		for ref_id in ref_ids {
+			out.extend_from_slice(&ref_id.to_le_bytes());
+		}
+	}
+
+	let out_count = u32::try_from(manifest.outputs.len()).ok()?;
+	out.extend_from_slice(&out_count.to_le_bytes());
+	for (key, hash) in &manifest.outputs {
+		write_mirror_str(&mut out, key)?;
+		write_mirror_hash(&mut out, hash)?;
+	}
+	Some(out)
+}
+
+fn decode_manifest_mirror(
+	bytes: &[u8],
+	expected_project_dir: &str,
+	expected_preserve_symlinks: bool,
+	current_stamp: FileStamp,
+	mirror_mtime: i128,
+	tsbuildinfo_path: &str,
+) -> Option<IncrementalManifest> {
+	if bytes.len() < 12 || &bytes[0..8] != MANIFEST_MIRROR_MAGIC {
+		return None;
+	}
+	let version = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+	if version != MANIFEST_MIRROR_VERSION {
+		return None;
+	}
+	let mut cursor = &bytes[12..];
+	let expected_stamp = FileStamp::read_from(&mut cursor)?;
+	if current_stamp != expected_stamp || cursor.len() < 32 {
+		return None;
+	}
+	let expected_sha256: [u8; 32] = cursor[0..32].try_into().ok()?;
+	cursor = &cursor[32..];
+	let project_dir = read_mirror_str(&mut cursor)?;
+	if project_dir != expected_project_dir {
+		return None;
+	}
+	let preserve_symlinks = *cursor.first()? != 0;
+	cursor = &cursor[1..];
+	if preserve_symlinks != expected_preserve_symlinks {
+		return None;
+	}
+	if current_stamp.racy(mirror_mtime) {
+		let data = std::fs::read(tsbuildinfo_path).ok()?;
+		let actual: [u8; 32] = Sha256::digest(&data).into();
+		if actual != expected_sha256 {
+			return None;
+		}
+	}
+	let salt = read_mirror_str(&mut cursor)?.to_owned();
+
+	if cursor.len() < 4 {
+		return None;
+	}
+	let str_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	cursor = &cursor[4..];
+	let mut strings = Vec::with_capacity(str_count);
+	for _ in 0..str_count {
+		strings.push(read_mirror_str(&mut cursor)?.to_owned());
+	}
+
+	if cursor.len() < 4 {
+		return None;
+	}
+	let file_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	cursor = &cursor[4..];
+	let mut files = BTreeMap::new();
+	for _ in 0..file_count {
+		if cursor.len() < 4 {
+			return None;
+		}
+		let key_id = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+		cursor = &cursor[4..];
+		let key = strings.get(key_id)?.clone();
+		let hash = read_mirror_hash(&mut cursor)?;
+		if cursor.len() < 4 {
+			return None;
+		}
+		let ref_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+		cursor = &cursor[4..];
+		let mut refs = Vec::with_capacity(ref_count);
+		for _ in 0..ref_count {
+			if cursor.len() < 4 {
+				return None;
+			}
+			let ref_id = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+			cursor = &cursor[4..];
+			refs.push(strings.get(ref_id)?.clone());
+		}
+		files.insert(key, IncrementalFileState { hash, refs });
+	}
+
+	if cursor.len() < 4 {
+		return None;
+	}
+	let out_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	cursor = &cursor[4..];
+	let mut outputs = BTreeMap::new();
+	for _ in 0..out_count {
+		let key = read_mirror_str(&mut cursor)?.to_owned();
+		let hash = read_mirror_hash(&mut cursor)?;
+		outputs.insert(key, hash);
+	}
+	if !cursor.is_empty() {
+		return None;
+	}
+	Some(IncrementalManifest {
+		version: 3,
+		salt,
+		files,
+		outputs,
+	})
+}
+
+fn try_read_manifest_mirror(tsbuildinfo_path: &str, program: &Program) -> Option<IncrementalManifest> {
+	let current_meta = std::fs::symlink_metadata(tsbuildinfo_path).ok()?;
+	if !current_meta.file_type().is_file() {
+		return None;
+	}
+	let current_stamp = FileStamp::of(&current_meta)?;
+	let project_dir = program.get_current_directory();
+	let mirror_path = manifest_mirror_path(project_dir, tsbuildinfo_path);
+	let mirror_meta = std::fs::metadata(&mirror_path).ok()?;
+	let mirror_stamp = FileStamp::of(&mirror_meta)?;
+	let bytes = std::fs::read(&mirror_path).ok()?;
+	decode_manifest_mirror(
+		&bytes,
+		project_dir,
+		program.options().preserve_symlinks.is_true(),
+		current_stamp,
+		mirror_stamp.mtime,
+		tsbuildinfo_path,
+	)
+}
+
+/// Persists a compact binary sidecar mirror for `tsbuildinfo_path` in `.rotor/cache/` so warm
+/// rebuilds decode [`IncrementalManifest`] without parsing pretty-printed JSON (best-effort).
+pub(crate) fn write_manifest_mirror(
+	project_dir: &str,
+	tsbuildinfo_path: &str,
+	preserve_symlinks: bool,
+	tsbuildinfo_stamp: FileStamp,
+	tsbuildinfo_sha256: [u8; 32],
+	manifest: &IncrementalManifest,
+) {
+	let Some(encoded) = encode_manifest_mirror(
+		project_dir,
+		preserve_symlinks,
+		tsbuildinfo_stamp,
+		tsbuildinfo_sha256,
+		manifest,
+	) else {
+		return;
+	};
+	let mirror_path = manifest_mirror_path(project_dir, tsbuildinfo_path);
+	let _ = std::fs::create_dir_all(gopath::dir(&mirror_path));
+	if crate::envdecl::atomic_write_file(&mirror_path, &encoded).is_err() {
+		let _ = std::fs::remove_file(&mirror_path);
+	}
 }
 
 /// `mapIncrementalFiles`: converts names and refs, refs sorted again.
@@ -837,5 +1135,147 @@ mod tests {
 		multi.outputs.insert("out/a.luau".to_owned(), "hash1".to_owned());
 		multi.outputs.insert("out/b<1>.luau".to_owned(), "hash2".to_owned());
 		assert_eq!(multi.to_json(), reference_to_json(&multi));
+	}
+
+	#[test]
+	fn binary_mirror_round_trip_and_fallbacks() {
+		let temp = crate::tests::Temp::new();
+		temp.write("out/tsconfig.tsbuildinfo", "{}\n");
+		let tsbuildinfo = temp.join("out/tsconfig.tsbuildinfo").to_string_lossy().into_owned();
+		let meta = std::fs::symlink_metadata(&tsbuildinfo).expect("tsbuildinfo meta");
+		let stamp = FileStamp::of(&meta).expect("stamp");
+		let digest: [u8; 32] = Sha256::digest(b"{}\n").into();
+
+		let mut manifest = IncrementalManifest::empty("salt-mirror".to_owned());
+		let abs_a = temp.join("src/a.ts").to_string_lossy().into_owned();
+		let abs_b = temp.join("src/b.ts").to_string_lossy().into_owned();
+		manifest.files.insert(
+			abs_a,
+			IncrementalFileState {
+				hash: encode_hex(&[0x11; 32]),
+				refs: vec![abs_b.clone()],
+			},
+		);
+		manifest.files.insert(
+			abs_b,
+			IncrementalFileState {
+				hash: encode_hex(&[0x22; 32]),
+				refs: Vec::new(),
+			},
+		);
+		manifest
+			.outputs
+			.insert("out/a.luau".to_owned(), encode_hex(&[0x33; 32]));
+
+		let encoded = encode_manifest_mirror(&temp.dir(), false, stamp, digest, &manifest).expect("encode mirror");
+		let decoded = decode_manifest_mirror(
+			&encoded,
+			&temp.dir(),
+			false,
+			stamp,
+			stamp.mtime.saturating_add(1_000_000_000),
+			&tsbuildinfo,
+		)
+		.expect("decode mirror");
+		assert_eq!(decoded, manifest);
+
+		// Mismatched project dir, preserve_symlinks, stamp, or corrupt payload returns None.
+		assert!(
+			decode_manifest_mirror(
+				&encoded,
+				"/other/dir",
+				false,
+				stamp,
+				stamp.mtime.saturating_add(1_000_000_000),
+				&tsbuildinfo
+			)
+			.is_none()
+		);
+		assert!(
+			decode_manifest_mirror(
+				&encoded,
+				&temp.dir(),
+				true,
+				stamp,
+				stamp.mtime.saturating_add(1_000_000_000),
+				&tsbuildinfo
+			)
+			.is_none()
+		);
+		let mut other_stamp = stamp;
+		other_stamp.len += 1;
+		assert!(
+			decode_manifest_mirror(
+				&encoded,
+				&temp.dir(),
+				false,
+				other_stamp,
+				stamp.mtime.saturating_add(1_000_000_000),
+				&tsbuildinfo
+			)
+			.is_none()
+		);
+		assert!(
+			decode_manifest_mirror(
+				b"corrupt",
+				&temp.dir(),
+				false,
+				stamp,
+				stamp.mtime.saturating_add(1_000_000_000),
+				&tsbuildinfo
+			)
+			.is_none()
+		);
+
+		// When racy (`mirror_mtime <= stamp.mtime`), SHA-256 validates `tsbuildinfo` contents.
+		assert_eq!(
+			decode_manifest_mirror(&encoded, &temp.dir(), false, stamp, stamp.mtime, &tsbuildinfo),
+			Some(manifest)
+		);
+		temp.write("out/tsconfig.tsbuildinfo", "{\"changed\":true}\n");
+		assert!(decode_manifest_mirror(&encoded, &temp.dir(), false, stamp, stamp.mtime, &tsbuildinfo).is_none());
+	}
+
+	#[test]
+	fn graph_reuse_handles_imports_dts_and_file_add_remove() {
+		let temp = crate::tests::write_project("@scope/graph-reuse", "");
+		crate::tests::output::enable_incremental_builds(&temp);
+		temp.write("src/dep.ts", "export const DEP = 1;\n");
+		temp.write("src/other.ts", "export const OTHER = 2;\n");
+		temp.write("src/main.ts", "import { DEP } from \"./dep\";\nexport const X = DEP;\n");
+		temp.write("src/types.d.ts", "declare const GLOBAL_TAG: string;\n");
+
+		let opts = crate::ProjectOptions::default();
+		let first = crate::tests::output::build(&temp.dir(), &opts);
+		assert_eq!(first.emitted_files.len(), 3);
+
+		// 1. Edit main.ts to also import `./other`; dep/other/types.d.ts keep their refs, main updates.
+		temp.write(
+			"src/main.ts",
+			"import { DEP } from \"./dep\";\nimport { OTHER } from \"./other\";\nexport const X = DEP + OTHER;\n",
+		);
+		let second = crate::tests::output::build(&temp.dir(), &opts);
+		assert_eq!(second.emitted_files.len(), 1);
+
+		// 2. Edit `other.ts`: must re-emit both `other.ts` and `main.ts` (proving main's updated ref persisted).
+		// Note: `main.luau` has identical bytes so `OutputWriter` may hash-skip the disk write; check `outputs`.
+		temp.write("src/other.ts", "export const OTHER = 3;\n");
+		let third = crate::tests::output::build(&temp.dir(), &opts);
+		assert_eq!(third.outputs.len(), 2);
+		assert!(third.outputs.keys().any(|k| k.ends_with("main.luau")));
+		assert!(third.outputs.keys().any(|k| k.ends_with("other.luau")));
+
+		// 3. Edit `src/types.d.ts`: global declaration change invalidates source files.
+		temp.write("src/types.d.ts", "declare const GLOBAL_TAG: number;\n");
+		let fourth = crate::tests::output::build(&temp.dir(), &opts);
+		assert_eq!(fourth.outputs.len(), 3);
+
+		// 4. Add a new file and delete it cleanly.
+		temp.write("src/added.ts", "export const ADDED = 4;\n");
+		let fifth = crate::tests::output::build(&temp.dir(), &opts);
+		assert_eq!(fifth.outputs.len(), 1);
+		std::fs::remove_file(temp.join("src/added.ts")).expect("remove added.ts");
+		let sixth = crate::tests::output::build(&temp.dir(), &opts);
+		assert!(sixth.outputs.is_empty());
 	}
 }

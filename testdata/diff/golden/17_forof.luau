@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0-beta.7
+-- Compiled with sloptor v3.0.0-beta.8
 local items = { 10, 20, 30 }
 local total = 0
 for _, item in items do

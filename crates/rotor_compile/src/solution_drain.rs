@@ -529,6 +529,7 @@ impl SolutionCoordinator {
 				state.blocked_by.clear();
 				state.err = None;
 				state.up_to_date = true;
+				self.pending_transformer_rebuilds.remove(&project.config_path);
 			}
 
 			let mut project_result = SolutionProjectResult {
@@ -626,6 +627,7 @@ impl SolutionCoordinator {
 		remaining_tasks: &AtomicUsize,
 	) -> DrainOutcome {
 		let mut project = self.graph.projects[index].clone();
+		project.options.force_reemit |= self.pending_transformer_rebuilds.contains(&project.config_path);
 		let up_to_date = self
 			.states
 			.get(&project.config_path)

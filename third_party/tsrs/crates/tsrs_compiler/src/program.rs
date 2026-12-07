@@ -1587,6 +1587,21 @@ impl Program {
         true
     }
 
+    /// rotor: like [`for_each_checker_group_with_state`], with work-stealing enabled across active
+    /// checkers.
+    pub fn for_each_checker_group_stealing_with_state<S>(
+        &self,
+        files: &[P<SourceFile>],
+        init: impl Fn() -> S + Sync,
+        cb: impl Fn(&mut S, &mut Checker, usize, P<SourceFile>) + Sync,
+    ) -> bool {
+        let Some(pool) = self.compiler_checker_pool() else {
+            return false;
+        };
+        pool.for_each_checker_group_do_stealing_with_state(files, self.single_threaded(), init, cb);
+        true
+    }
+
     // program.go:615
     // Return a checker for the given file. We may have multiple checkers in concurrent scenarios and this
     // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix

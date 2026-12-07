@@ -54,6 +54,14 @@ pub fn tf_call_id(ast: &mut Ast, function: &str, args: impl IntoIterator<Item = 
 	tf_call(ast, function, args)
 }
 
+/// `(helper(args))`: a call to a local helper, truncated to its one `type`. Luau 0.748 gives
+/// a local function call inside a type function a `...never` pack tail, which fails as a
+/// return value or a final argument; the parentheses drop the tail on every Luau version.
+pub fn tf_helper_call(ast: &mut Ast, helper: &str, args: impl IntoIterator<Item = NodeId>) -> NodeId {
+	let call = tf_call_id(ast, helper, args);
+	ast.parenthesized(call)
+}
+
 /// `tfLibCall`: `lib.name(args)`.
 pub fn tf_lib_call(ast: &mut Ast, lib: &str, name: &str, args: impl IntoIterator<Item = NodeId>) -> NodeId {
 	let lib = ast.id(lib);
@@ -343,7 +351,7 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let returns = tf_type_type(ast);
 			let empty = tf_map(ast, []);
 			let local = tf_local(ast, "parts", empty);
-			let distribute = tf_call_id(ast, HELPER_DISTRIBUTE, [value]);
+			let distribute = tf_helper_call(ast, HELPER_DISTRIBUTE, [value]);
 			let is_nil = tf_is(ast, component, "nil");
 			let condition = tf_not(ast, is_nil);
 			let insert = tf_insert(ast, parts, component);
@@ -351,7 +359,7 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let check = tf_if(ast, condition, then, None);
 			let loop_body = tf_stmts(ast, [check]);
 			let for_in = tf_for_in(ast, &["_", "component"], distribute, loop_body);
-			let join = tf_call_id(ast, HELPER_JOIN, [parts]);
+			let join = tf_helper_call(ast, HELPER_JOIN, [parts]);
 			let ret = tf_return(ast, join);
 			let body = tf_stmts(ast, [local, for_in, ret]);
 			tf_local_function(ast, name, vec![("value", parameter)], returns, body)
@@ -374,7 +382,7 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let insert = tf_insert(ast, parts, key);
 			let loop_body = tf_stmts(ast, [insert]);
 			let for_in = tf_for_in(ast, &["key"], properties, loop_body);
-			let join = tf_call_id(ast, HELPER_JOIN, [parts]);
+			let join = tf_helper_call(ast, HELPER_JOIN, [parts]);
 			let ret = tf_return(ast, join);
 			let body = tf_stmts(ast, [check, local, for_in, ret]);
 			tf_local_function(ast, name, vec![("value", parameter)], returns, body)
@@ -393,11 +401,11 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let empty = tf_map(ast, []);
 			let local_parts = tf_local(ast, "parts", empty);
 			let components = tf_method(ast, key, "components", []);
-			let recurse = tf_call_id(ast, HELPER_INDEX_OF, [object, component]);
+			let recurse = tf_helper_call(ast, HELPER_INDEX_OF, [object, component]);
 			let insert = tf_insert(ast, parts, recurse);
 			let loop_body = tf_stmts(ast, [insert]);
 			let for_in = tf_for_in(ast, &["_", "component"], components, loop_body);
-			let join = tf_call_id(ast, HELPER_JOIN, [parts]);
+			let join = tf_helper_call(ast, HELPER_JOIN, [parts]);
 			let ret = tf_return(ast, join);
 			let then = tf_stmts(ast, [local_parts, for_in, ret]);
 			let first = tf_if(ast, is_union, then, None);
@@ -557,7 +565,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 		*parameters = vec!["T".to_owned()];
 		let apply = |ast: &mut Ast, current: NodeId| match rewrite {
 			CopyRewrite::Optional => tf_types_call(ast, "optional", [current]),
-			CopyRewrite::WithoutNil => tf_call_id(ast, HELPER_WITHOUT_NIL, [current]),
+			CopyRewrite::WithoutNil => tf_helper_call(ast, HELPER_WITHOUT_NIL, [current]),
 		};
 		let is_table = tf_is(ast, t, "table");
 		let condition = tf_not(ast, is_table);
@@ -629,7 +637,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 		helpers.insert(HELPER_JOIN);
 		let empty = tf_map(ast, []);
 		let local = tf_local(ast, "parts", empty);
-		let distribute = tf_call_id(ast, HELPER_DISTRIBUTE, [t]);
+		let distribute = tf_helper_call(ast, HELPER_DISTRIBUTE, [t]);
 		let keep = tf_method(ast, item, "issubtypeof", [u]);
 		let keep = if negate { tf_not(ast, keep) } else { keep };
 		let insert = tf_insert(ast, parts, item);
@@ -637,7 +645,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 		let check = tf_if(ast, keep, then, None);
 		let loop_body = tf_stmts(ast, [check]);
 		let for_in = tf_for_in(ast, &["_", "item"], distribute, loop_body);
-		let join = tf_call_id(ast, HELPER_JOIN, [parts]);
+		let join = tf_helper_call(ast, HELPER_JOIN, [parts]);
 		let ret = tf_return(ast, join);
 		body.extend([local, for_in, ret]);
 	};
@@ -681,7 +689,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 			helpers.insert(HELPER_DISTRIBUTE);
 			let newtable = tf_types_call(ast, "newtable", []);
 			let local = tf_local(ast, "result", newtable);
-			let distribute = tf_call_id(ast, HELPER_DISTRIBUTE, [k]);
+			let distribute = tf_helper_call(ast, HELPER_DISTRIBUTE, [k]);
 			let is_singleton = tf_is(ast, key, "singleton");
 			let set_property = tf_method(ast, result, "setproperty", [key, t]);
 			let set_property = tf_call_statement(ast, set_property);
@@ -712,7 +720,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 		"NonNullable" => {
 			parameters = vec!["T".to_owned()];
 			helpers.insert(HELPER_WITHOUT_NIL);
-			let call = tf_call_id(ast, HELPER_WITHOUT_NIL, [t]);
+			let call = tf_helper_call(ast, HELPER_WITHOUT_NIL, [t]);
 			let ret = tf_return(ast, call);
 			body.push(ret);
 		}
@@ -729,7 +737,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 			let error = tf_error(ast, "ReturnType<T>: expected a function type");
 			let then = tf_stmts(ast, [error]);
 			let function_check = tf_if(ast, condition, then, None);
-			let call = tf_call_id(ast, HELPER_RETURN_OF, [t]);
+			let call = tf_helper_call(ast, HELPER_RETURN_OF, [t]);
 			let ret = tf_return(ast, call);
 			body.extend([any_check, function_check, ret]);
 		}
@@ -761,7 +769,7 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 			let insert = tf_insert(ast, parts, tail_value);
 			let then = tf_stmts(ast, [insert]);
 			let tail_check = tf_if(ast, tail, then, None);
-			let join = tf_call_id(ast, HELPER_JOIN, [parts]);
+			let join = tf_helper_call(ast, HELPER_JOIN, [parts]);
 			let local_element = tf_local(ast, "element", join);
 			let nil = ast.nil();
 			let number = tf_types(ast, "number");

@@ -13,18 +13,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use rotor_rojo::PathTranslator;
+use rotor_rojo::{PartitionInfo, PathTranslator, canonical_file_name};
 use rotor_support::{gopath, logservice};
 use rotor_tsrs::P;
 use rotor_tsrs::ast::SourceFile;
 use rotor_tsrs::compiler::Program;
-#[cfg(any(windows, test))]
 use rustc_hash::FxHashMap;
 use sha2::{Digest, Sha256};
 
 use crate::compile::{Error, Failure};
 use crate::copyfilesgate::{COPY_FILES_CACHE_FILENAME, CopyFilesGateOutputs, compiler_version};
 use crate::incremental_manifest::IncrementalManifest;
+use crate::input_stamps::decode_hex as decode_hex_sha256;
 use crate::macro_inputs::collect_macro_inputs;
 use crate::output::{BuildFailure, BuildResult};
 use crate::output_stamps::FileStamp;
@@ -34,7 +34,7 @@ use crate::project::{ProjectOptions, resolve_include_path};
 use crate::rbxts_options::RbxtsOptions;
 
 const MAGIC: &[u8; 8] = b"SLOPNOOP";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 const KIND_INPUT: u8 = 0;
 const KIND_OUTPUT: u8 = 1;
@@ -51,6 +51,27 @@ pub(crate) struct FastNoopFileEntry {
 	pub(crate) kind: u8,
 	pub(crate) stamp: FileStamp,
 	pub(crate) sha256: Option<[u8; 32]>,
+}
+
+/// Borrowed zero-copy view of one watched file entry inside an encoded `SLOPNOOP` buffer.
+#[derive(Clone, Copy)]
+struct FastNoopFileRef<'a> {
+	path: &'a str,
+	kind: u8,
+	stamp: FileStamp,
+	sha256: Option<&'a [u8; 32]>,
+}
+
+#[cfg(test)]
+impl FastNoopFileEntry {
+	fn as_ref(&self) -> FastNoopFileRef<'_> {
+		FastNoopFileRef {
+			path: &self.path,
+			kind: self.kind,
+			stamp: self.stamp,
+			sha256: self.sha256.as_ref(),
+		}
+	}
 }
 
 /// One watched directory entry in the fast-noop snapshot.
@@ -93,10 +114,15 @@ pub(crate) struct FastNoopCapture<'a> {
 	pub(crate) rojo_warnings: &'a [String],
 	pub(crate) rojo_walked_configs: &'a [String],
 	pub(crate) rojo_walked_directories: &'a [String],
+	pub(crate) rojo_partitions: &'a [PartitionInfo],
 	pub(crate) copy_files_gate: &'a CopyFilesGateOutputs,
 	pub(crate) include_outputs: &'a [String],
 	pub(crate) source_files: &'a [P<SourceFile>],
 	pub(crate) result: &'a BuildResult,
+	pub(crate) input_stamps: &'a [(String, FileStamp, [u8; 32])],
+	pub(crate) output_stamps: &'a FxHashMap<String, (FileStamp, [u8; 32])>,
+	pub(crate) manifest_stamp: Option<(FileStamp, [u8; 32])>,
+	pub(crate) copy_cache_stamp: Option<(FileStamp, [u8; 32])>,
 }
 
 fn resolve_project_paths(project_dir: &str, ts_config_path: &str) -> Option<(String, String)> {
@@ -188,29 +214,6 @@ fn compute_options_hash(dir: &str, config_path: &str, opts: &ProjectOptions) -> 
 	hasher.finalize().into()
 }
 
-fn decode_hex_sha256(hex: &str) -> Option<[u8; 32]> {
-	if hex.len() != 64 {
-		return None;
-	}
-	let mut out = [0u8; 32];
-	let bytes = hex.as_bytes();
-	for (i, slot) in out.iter_mut().enumerate() {
-		let hi = hex_nibble(bytes[i * 2])?;
-		let lo = hex_nibble(bytes[i * 2 + 1])?;
-		*slot = (hi << 4) | lo;
-	}
-	Some(out)
-}
-
-const fn hex_nibble(byte: u8) -> Option<u8> {
-	match byte {
-		b'0'..=b'9' => Some(byte - b'0'),
-		b'a'..=b'f' => Some(byte - b'a' + 10),
-		b'A'..=b'F' => Some(byte - b'A' + 10),
-		_ => None,
-	}
-}
-
 fn sha256_file(path: &str) -> Option<[u8; 32]> {
 	let data = fs::read(path).ok()?;
 	Some(Sha256::digest(&data).into())
@@ -244,6 +247,20 @@ fn write_str_vec(out: &mut Vec<u8>, items: &[String]) -> Option<()> {
 		write_str(out, item)?;
 	}
 	Some(())
+}
+
+fn skip_str_vec<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+	let start = *input;
+	if input.len() < 4 {
+		return None;
+	}
+	let count = u32::from_le_bytes(input[0..4].try_into().ok()?) as usize;
+	*input = &input[4..];
+	for _ in 0..count {
+		let _ = read_str(input)?;
+	}
+	let consumed = start.len() - input.len();
+	Some(&start[..consumed])
 }
 
 fn read_str_vec(input: &mut &[u8]) -> Option<Vec<String>> {
@@ -311,6 +328,7 @@ impl FastNoopSnapshot {
 		Some(out)
 	}
 
+	#[cfg(test)]
 	fn decode(bytes: &[u8]) -> Option<Self> {
 		if bytes.len() < 12 || &bytes[0..8] != MAGIC {
 			return None;
@@ -359,6 +377,7 @@ impl FastNoopSnapshot {
 	}
 }
 
+#[cfg(test)]
 fn decode_env_vars(cursor: &mut &[u8]) -> Option<Vec<(String, Option<String>)>> {
 	if cursor.len() < 4 {
 		return None;
@@ -380,6 +399,7 @@ fn decode_env_vars(cursor: &mut &[u8]) -> Option<Vec<(String, Option<String>)>> 
 	Some(env_vars)
 }
 
+#[cfg(test)]
 fn decode_file_entries(cursor: &mut &[u8]) -> Option<Vec<FastNoopFileEntry>> {
 	if cursor.len() < 4 {
 		return None;
@@ -416,6 +436,7 @@ fn decode_file_entries(cursor: &mut &[u8]) -> Option<Vec<FastNoopFileEntry>> {
 	Some(files)
 }
 
+#[cfg(test)]
 fn decode_dir_entries(cursor: &mut &[u8]) -> Option<Vec<FastNoopDirEntry>> {
 	if cursor.len() < 4 {
 		return None;
@@ -437,6 +458,99 @@ fn decode_dir_entries(cursor: &mut &[u8]) -> Option<Vec<FastNoopDirEntry>> {
 	Some(dirs)
 }
 
+fn validate_env_vars_zero_copy(cursor: &mut &[u8]) -> Option<()> {
+	if cursor.len() < 4 {
+		return None;
+	}
+	let env_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	*cursor = &cursor[4..];
+	for _ in 0..env_count {
+		let key = read_str(cursor)?;
+		let tag = *cursor.first()?;
+		*cursor = &cursor[1..];
+		match tag {
+			0 => {
+				if std::env::var_os(key).is_some() {
+					return None;
+				}
+			}
+			1 => {
+				let expected = read_str(cursor)?;
+				if std::env::var(key).ok().as_deref() != Some(expected) {
+					return None;
+				}
+			}
+			_ => return None,
+		}
+	}
+	Some(())
+}
+
+fn decode_file_refs<'a>(cursor: &mut &'a [u8]) -> Option<Vec<FastNoopFileRef<'a>>> {
+	if cursor.len() < 4 {
+		return None;
+	}
+	let file_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	*cursor = &cursor[4..];
+	let mut files = Vec::with_capacity(file_count);
+	for _ in 0..file_count {
+		let path = read_str(cursor)?;
+		let kind = *cursor.first()?;
+		*cursor = &cursor[1..];
+		let stamp = FileStamp::read_from(cursor)?;
+		let has_hash = *cursor.first()?;
+		*cursor = &cursor[1..];
+		let sha256 = match has_hash {
+			0 => None,
+			1 => {
+				if cursor.len() < 32 {
+					return None;
+				}
+				let digest: &'a [u8; 32] = cursor[0..32].try_into().ok()?;
+				*cursor = &cursor[32..];
+				Some(digest)
+			}
+			_ => return None,
+		};
+		files.push(FastNoopFileRef {
+			path,
+			kind,
+			stamp,
+			sha256,
+		});
+	}
+	Some(files)
+}
+
+fn validate_dirs_zero_copy(cursor: &mut &[u8], written_mtime: i128) -> Option<usize> {
+	if cursor.len() < 4 {
+		return None;
+	}
+	let dir_count = u32::from_le_bytes(cursor[0..4].try_into().ok()?) as usize;
+	*cursor = &cursor[4..];
+	for _ in 0..dir_count {
+		let path = read_str(cursor)?;
+		let stamp = FileStamp::read_from(cursor)?;
+		let is_build_output_dir = *cursor.first()? != 0;
+		*cursor = &cursor[1..];
+		let meta = fs::metadata(path).ok()?;
+		if !meta.is_dir() {
+			return None;
+		}
+		let current = FileStamp::of(&meta)?;
+		if !current.dir_matches(&stamp) {
+			return None;
+		}
+		if current.racy(written_mtime) && !is_build_output_dir {
+			return None;
+		}
+	}
+	if !cursor.is_empty() {
+		return None;
+	}
+	Some(dir_count)
+}
+
 /// Attempts to satisfy a single-project build directly from the binary fast-noop cache without
 /// parsing the TypeScript program or spawning a 512 MiB checker thread.
 ///
@@ -451,28 +565,51 @@ pub fn try_fast_noop_project(project_dir: &str, opts: &ProjectOptions) -> Option
 	let path = cache_path(&dir, &config_path);
 	let written = fs::metadata(&path).ok().and_then(|meta| FileStamp::of(&meta))?;
 	let bytes = fs::read(&path).ok()?;
-	let snapshot = FastNoopSnapshot::decode(&bytes)?;
-	if snapshot.compiler_version != compiler_version() {
+	if bytes.len() < 12 || &bytes[0..8] != MAGIC {
 		return None;
 	}
-	if snapshot.options_hash != compute_options_hash(&dir, &config_path, opts) {
+	let version = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+	if version != FORMAT_VERSION {
 		return None;
 	}
-	for (key, expected) in &snapshot.env_vars {
-		if std::env::var(key).ok() != *expected {
-			return None;
-		}
+	let mut cursor = &bytes[12..];
+	if read_str(&mut cursor)? != compiler_version() {
+		return None;
 	}
+	if cursor.len() < 32 {
+		return None;
+	}
+	let expected_hash = compute_options_hash(&dir, &config_path, opts);
+	if cursor[0..32] != expected_hash {
+		return None;
+	}
+	cursor = &cursor[32..];
+	let output_dir = read_str(&mut cursor)?;
+	if cursor.len() < 6 {
+		return None;
+	}
+	let total_sources = u32::from_le_bytes(cursor[0..4].try_into().ok()?);
+	let uses_env_macro = cursor[4] != 0;
+	let uses_macros = cursor[5] != 0;
+	cursor = &cursor[6..];
+	let mut owned_outputs_raw = skip_str_vec(&mut cursor)?;
+	let mut rojo_warnings_raw = skip_str_vec(&mut cursor)?;
 
-	let had_racy = validate_snapshot(&snapshot, written.mtime)?;
+	validate_env_vars_zero_copy(&mut cursor)?;
+	let files = decode_file_refs(&mut cursor)?;
+	let dir_count = validate_dirs_zero_copy(&mut cursor, written.mtime)?;
+	let had_racy = validate_file_refs(&files, dir_count, written.mtime)?;
 	if had_racy {
 		maybe_graduate_cache_mtime(&path, written.mtime);
 	}
 
+	let owned_outputs = read_str_vec(&mut owned_outputs_raw)?;
+	let rojo_warnings = read_str_vec(&mut rojo_warnings_raw)?;
+
 	if let Some(timings) = &opts.timings {
 		timings.set_effective_write_workers(write_workers());
 		timings.default_config_path(&config_path);
-		timings.set_source_counts(snapshot.total_sources as usize, 0);
+		timings.set_source_counts(total_sources as usize, 0);
 	}
 	if opts.cancelled() {
 		if let Some(timings) = &opts.timings {
@@ -480,51 +617,39 @@ pub fn try_fast_noop_project(project_dir: &str, opts: &ProjectOptions) -> Option
 		}
 		return Some(Err(Failure::bare(Error::message("compile: context canceled")).into()));
 	}
-	for warning in &snapshot.rojo_warnings {
+	for warning in &rojo_warnings {
 		logservice::warn(warning);
 	}
 	if let Some(timings) = &opts.timings {
 		timings.finish();
 	}
 	Some(Ok(BuildResult {
-		owned_outputs: snapshot.owned_outputs,
-		output_dir: snapshot.output_dir,
-		uses_env_macro: snapshot.uses_env_macro,
-		uses_macros: snapshot.uses_macros,
+		owned_outputs,
+		output_dir: output_dir.to_owned(),
+		uses_env_macro,
+		uses_macros,
 		..BuildResult::default()
 	}))
 }
 
-fn validate_snapshot(snapshot: &FastNoopSnapshot, written_mtime: i128) -> Option<bool> {
+fn validate_file_refs(files: &[FastNoopFileRef<'_>], dir_count: usize, written_mtime: i128) -> Option<bool> {
 	let had_racy = AtomicBool::new(false);
-	for dir in &snapshot.dirs {
-		let meta = fs::metadata(&dir.path).ok()?;
-		if !meta.is_dir() {
-			return None;
-		}
-		let current = FileStamp::of(&meta)?;
-		if !current.dir_matches(&dir.stamp) {
-			return None;
-		}
-		if current.racy(written_mtime) && !dir.is_build_output_dir {
-			return None;
-		}
-	}
 
 	#[cfg(windows)]
 	{
-		if !validate_files_windows(&snapshot.files, written_mtime, &had_racy) {
+		let _ = dir_count;
+		if !validate_files_windows_refs(files, written_mtime, &had_racy) {
 			return None;
 		}
 	}
 	#[cfg(not(windows))]
 	{
-		if snapshot.files.len() + snapshot.dirs.len() >= PARALLEL_STAT_CUTOFF {
+		if files.len() + dir_count >= PARALLEL_STAT_CUTOFF {
 			let failed = AtomicBool::new(false);
 			let workers = write_workers().min(4);
-			let chunk_size = snapshot.files.len().div_ceil(workers).max(1);
+			let chunk_size = files.len().div_ceil(workers).max(1);
 			rotor_tsrs::threads::scope_io(|scope| {
-				let chunks: Vec<&[FastNoopFileEntry]> = snapshot.files.chunks(chunk_size).collect();
+				let chunks: Vec<&[FastNoopFileRef<'_>]> = files.chunks(chunk_size).collect();
 				let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
 				for chunk in chunks.iter().skip(1) {
 					let chunk = *chunk;
@@ -535,7 +660,7 @@ fn validate_snapshot(snapshot: &FastNoopSnapshot, written_mtime: i128) -> Option
 							if failed.load(Ordering::Relaxed) {
 								return;
 							}
-							if !validate_file_entry(entry, written_mtime, had_racy) {
+							if !validate_file_ref(*entry, written_mtime, had_racy) {
 								failed.store(true, Ordering::Relaxed);
 								return;
 							}
@@ -547,7 +672,7 @@ fn validate_snapshot(snapshot: &FastNoopSnapshot, written_mtime: i128) -> Option
 						if failed.load(Ordering::Relaxed) {
 							break;
 						}
-						if !validate_file_entry(entry, written_mtime, &had_racy) {
+						if !validate_file_ref(*entry, written_mtime, &had_racy) {
 							failed.store(true, Ordering::Relaxed);
 							break;
 						}
@@ -561,8 +686,8 @@ fn validate_snapshot(snapshot: &FastNoopSnapshot, written_mtime: i128) -> Option
 				return None;
 			}
 		} else {
-			for entry in &snapshot.files {
-				if !validate_file_entry(entry, written_mtime, &had_racy) {
+			for entry in files {
+				if !validate_file_ref(*entry, written_mtime, &had_racy) {
 					return None;
 				}
 			}
@@ -572,12 +697,12 @@ fn validate_snapshot(snapshot: &FastNoopSnapshot, written_mtime: i128) -> Option
 	Some(had_racy.load(Ordering::Relaxed))
 }
 
-fn validate_file_entry(entry: &FastNoopFileEntry, written_mtime: i128, had_racy: &AtomicBool) -> bool {
+fn validate_file_ref(entry: FastNoopFileRef<'_>, written_mtime: i128, had_racy: &AtomicBool) -> bool {
 	if entry.kind == KIND_MISSING {
-		return fs::symlink_metadata(&entry.path).is_err();
+		return fs::symlink_metadata(entry.path).is_err();
 	}
 	let meta = if entry.kind == KIND_OUTPUT {
-		let Ok(meta) = fs::symlink_metadata(&entry.path) else {
+		let Ok(meta) = fs::symlink_metadata(entry.path) else {
 			return false;
 		};
 		if !meta.file_type().is_file() {
@@ -585,7 +710,7 @@ fn validate_file_entry(entry: &FastNoopFileEntry, written_mtime: i128, had_racy:
 		}
 		meta
 	} else {
-		let Ok(meta) = fs::metadata(&entry.path) else {
+		let Ok(meta) = fs::metadata(entry.path) else {
 			return false;
 		};
 		if !meta.is_file() {
@@ -593,12 +718,12 @@ fn validate_file_entry(entry: &FastNoopFileEntry, written_mtime: i128, had_racy:
 		}
 		meta
 	};
-	validate_metadata_against_entry(&meta, entry, written_mtime, had_racy)
+	validate_metadata_against_ref(&meta, entry, written_mtime, had_racy)
 }
 
-fn validate_metadata_against_entry(
+fn validate_metadata_against_ref(
 	meta: &fs::Metadata,
-	entry: &FastNoopFileEntry,
+	entry: FastNoopFileRef<'_>,
 	written_mtime: i128,
 	had_racy: &AtomicBool,
 ) -> bool {
@@ -613,10 +738,10 @@ fn validate_metadata_against_entry(
 		let Some(expected_hash) = entry.sha256 else {
 			return false;
 		};
-		let Some(actual_hash) = sha256_file(&entry.path) else {
+		let Some(actual_hash) = sha256_file(entry.path) else {
 			return false;
 		};
-		if actual_hash != expected_hash {
+		if actual_hash != *expected_hash {
 			return false;
 		}
 		had_racy.store(true, Ordering::Relaxed);
@@ -627,10 +752,22 @@ fn validate_metadata_against_entry(
 /// Validates a directory batch via a single `fs::read_dir` scan. On Windows, `DirEntry::metadata`
 /// reads cached `WIN32_FIND_DATAW` with zero extra `CreateFileW` syscalls, avoiding per-file
 /// NTFS/Defender overhead while also handling reparse points (junctions/symlinks).
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) fn validate_dir_batch(
 	parent: &str,
 	entries: &[&FastNoopFileEntry],
+	written_mtime: i128,
+	had_racy: &AtomicBool,
+	case_insensitive: bool,
+) -> bool {
+	let refs: Vec<FastNoopFileRef<'_>> = entries.iter().map(|entry| entry.as_ref()).collect();
+	validate_dir_batch_refs(parent, &refs, written_mtime, had_racy, case_insensitive)
+}
+
+#[cfg(any(windows, test))]
+fn validate_dir_batch_refs(
+	parent: &str,
+	entries: &[FastNoopFileRef<'_>],
 	written_mtime: i128,
 	had_racy: &AtomicBool,
 	case_insensitive: bool,
@@ -652,7 +789,7 @@ pub(crate) fn validate_dir_batch(
 		dir_entries.insert(key, item);
 	}
 	for &entry in entries {
-		let base = gopath::base(&entry.path);
+		let base = gopath::base(entry.path);
 		let key = if case_insensitive {
 			base.to_ascii_lowercase()
 		} else {
@@ -675,7 +812,7 @@ pub(crate) fn validate_dir_batch(
 			if entry.kind == KIND_OUTPUT {
 				return false;
 			}
-			if !validate_file_entry(entry, written_mtime, had_racy) {
+			if !validate_file_ref(entry, written_mtime, had_racy) {
 				return false;
 			}
 			continue;
@@ -686,7 +823,7 @@ pub(crate) fn validate_dir_batch(
 		let Ok(meta) = found.metadata() else {
 			return false;
 		};
-		if !validate_metadata_against_entry(&meta, entry, written_mtime, had_racy) {
+		if !validate_metadata_against_ref(&meta, entry, written_mtime, had_racy) {
 			return false;
 		}
 	}
@@ -694,13 +831,13 @@ pub(crate) fn validate_dir_batch(
 }
 
 #[cfg(windows)]
-fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_racy: &AtomicBool) -> bool {
-	let mut by_parent: FxHashMap<String, Vec<&FastNoopFileEntry>> = FxHashMap::default();
-	for entry in files {
-		by_parent.entry(gopath::dir(&entry.path)).or_default().push(entry);
+fn validate_files_windows_refs(files: &[FastNoopFileRef<'_>], written_mtime: i128, had_racy: &AtomicBool) -> bool {
+	let mut by_parent: FxHashMap<String, Vec<FastNoopFileRef<'_>>> = FxHashMap::default();
+	for &entry in files {
+		by_parent.entry(gopath::dir(entry.path)).or_default().push(entry);
 	}
-	let mut batches: Vec<(String, Vec<&FastNoopFileEntry>)> = Vec::new();
-	let mut standalone: Vec<&FastNoopFileEntry> = Vec::new();
+	let mut batches: Vec<(String, Vec<FastNoopFileRef<'_>>)> = Vec::new();
+	let mut standalone: Vec<FastNoopFileRef<'_>> = Vec::new();
 	for (parent, group) in by_parent {
 		if group.len() >= 4 {
 			batches.push((parent, group));
@@ -713,7 +850,7 @@ fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_
 	if batches.len() >= 2 && workers > 1 {
 		let chunk_size = batches.len().div_ceil(workers).max(1);
 		rotor_tsrs::threads::scope_io(|scope| {
-			let chunks: Vec<&[(String, Vec<&FastNoopFileEntry>)]> = batches.chunks(chunk_size).collect();
+			let chunks: Vec<&[(String, Vec<FastNoopFileRef<'_>>)]> = batches.chunks(chunk_size).collect();
 			let mut handles = Vec::with_capacity(chunks.len().saturating_sub(1));
 			for chunk in chunks.iter().skip(1) {
 				let chunk = *chunk;
@@ -724,7 +861,7 @@ fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_
 						if failed.load(Ordering::Relaxed) {
 							return;
 						}
-						if !validate_dir_batch(parent, group, written_mtime, had_racy, true) {
+						if !validate_dir_batch_refs(parent, group, written_mtime, had_racy, true) {
 							failed.store(true, Ordering::Relaxed);
 							return;
 						}
@@ -736,7 +873,7 @@ fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_
 					if failed.load(Ordering::Relaxed) {
 						break;
 					}
-					if !validate_dir_batch(parent, group, written_mtime, had_racy, true) {
+					if !validate_dir_batch_refs(parent, group, written_mtime, had_racy, true) {
 						failed.store(true, Ordering::Relaxed);
 						break;
 					}
@@ -751,13 +888,13 @@ fn validate_files_windows(files: &[FastNoopFileEntry], written_mtime: i128, had_
 		}
 	} else {
 		for (parent, group) in &batches {
-			if !validate_dir_batch(parent, group, written_mtime, had_racy, true) {
+			if !validate_dir_batch_refs(parent, group, written_mtime, had_racy, true) {
 				return false;
 			}
 		}
 	}
 	for entry in standalone {
-		if !validate_file_entry(entry, written_mtime, had_racy) {
+		if !validate_file_ref(entry, written_mtime, had_racy) {
 			return false;
 		}
 	}
@@ -948,23 +1085,66 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 	}
 
 	// 2. Manifest and copy-files gate files.
-	let manifest_hash = sha256_file(capture.manifest_path);
-	if !record_output(&mut file_map, capture.manifest_path, manifest_hash) {
-		return;
+	if let Some((stamp, digest)) = capture.manifest_stamp {
+		let cleaned = gopath::clean(&gopath::from_slash(capture.manifest_path));
+		file_map.insert(
+			cleaned.clone(),
+			FastNoopFileEntry {
+				path: cleaned,
+				kind: KIND_OUTPUT,
+				stamp,
+				sha256: Some(digest),
+			},
+		);
+	} else {
+		let manifest_hash = sha256_file(capture.manifest_path);
+		if !record_output(&mut file_map, capture.manifest_path, manifest_hash) {
+			return;
+		}
 	}
 	let copy_cache_path = gopath::join(&[&capture.path_translator.out_dir, COPY_FILES_CACHE_FILENAME]);
-	let copy_cache_hash = sha256_file(&copy_cache_path);
-	if !record_output(&mut file_map, &copy_cache_path, copy_cache_hash) {
-		record_missing(&mut file_map, &copy_cache_path);
+	if let Some((stamp, digest)) = capture.copy_cache_stamp {
+		let cleaned = gopath::clean(&gopath::from_slash(&copy_cache_path));
+		file_map.insert(
+			cleaned.clone(),
+			FastNoopFileEntry {
+				path: cleaned,
+				kind: KIND_OUTPUT,
+				stamp,
+				sha256: Some(digest),
+			},
+		);
+	} else {
+		let copy_cache_hash = sha256_file(&copy_cache_path);
+		if !record_output(&mut file_map, &copy_cache_path, copy_cache_hash) {
+			record_missing(&mut file_map, &copy_cache_path);
+		}
 	}
 
 	// 3. All input files in the incremental manifest (skip synthetic in-memory files).
 	let config_dir = gopath::dir(&native_config);
 	let env_synthetic = gopath::clean(&gopath::join(&[&config_dir, rotor_tsrs::project::ENV_DECL_FILE_NAME]));
 	let macro_synthetic = gopath::clean(&gopath::join(&[&config_dir, rotor_tsrs::project::MACRO_DECL_FILE_NAME]));
+	let input_stamp_map: FxHashMap<&str, (FileStamp, [u8; 32])> = capture
+		.input_stamps
+		.iter()
+		.map(|(path, stamp, digest)| (path.as_str(), (*stamp, *digest)))
+		.collect();
 	for (path, state) in &capture.manifest.files {
 		let cleaned = gopath::clean(&gopath::from_slash(path));
 		if cleaned == env_synthetic || cleaned == macro_synthetic {
+			continue;
+		}
+		if let Some(&(stamp, digest)) = input_stamp_map.get(cleaned.as_str()) {
+			file_map.insert(
+				cleaned.clone(),
+				FastNoopFileEntry {
+					path: cleaned,
+					kind: KIND_INPUT,
+					stamp,
+					sha256: Some(digest),
+				},
+			);
 			continue;
 		}
 		if !record_input(&mut file_map, &cleaned, decode_hex_sha256(&state.hash)) {
@@ -986,6 +1166,20 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 	let mut output_parents: BTreeSet<String> = BTreeSet::new();
 	for (rel_out, hash) in &capture.manifest.outputs {
 		let abs = gopath::join(&[&native_dir, &gopath::from_slash(rel_out)]);
+		if let Some(&(stamp, digest)) = capture.output_stamps.get(rel_out.as_str()) {
+			let cleaned = gopath::clean(&gopath::from_slash(&abs));
+			file_map.insert(
+				cleaned.clone(),
+				FastNoopFileEntry {
+					path: cleaned,
+					kind: KIND_OUTPUT,
+					stamp,
+					sha256: Some(digest),
+				},
+			);
+			output_parents.insert(gopath::dir(&abs));
+			continue;
+		}
 		if !record_output(&mut file_map, &abs, decode_hex_sha256(hash)) {
 			return;
 		}
@@ -1032,6 +1226,11 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 		}
 	}
 
+	// Ensure `.rotor/cache` exists before recording `native_dir`'s directory stamp so a fresh
+	// cold build does not mutate `native_dir`'s mtime after capturing it.
+	let path = cache_path(&dir, &config_path);
+	let _ = fs::create_dir_all(gopath::dir(&path));
+
 	// 6. Watched directories (catches added/removed/renamed files and symlink retargets).
 	record_dir(&mut dir_map, &native_dir, false);
 	if config_dir != native_dir {
@@ -1056,6 +1255,28 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 		let is_out = crate::project::is_path_descendant_of(walked, &capture.path_translator.out_dir);
 		record_dir(&mut dir_map, walked, is_out);
 	}
+	// Resolver walks record physical directories. Watch the lexical ancestors of aliases as
+	// well, since retargeting a nested link can leave its old target and the project root intact.
+	let case_sensitive = capture.program.use_case_sensitive_file_names();
+	for partition in capture.rojo_partitions {
+		let mut path = partition.fs_path.clone();
+		if fs::metadata(&path).is_err() {
+			// A dangling link makes the missing-path check miss until its target is resolved.
+			record_missing(&mut file_map, &path);
+			continue;
+		}
+		while canonical_file_name(&crate::sidecar::realpath_or(&path), case_sensitive)
+			!= canonical_file_name(&path, case_sensitive)
+		{
+			record_dir(&mut dir_map, &path, false);
+			let parent = gopath::dir(&path);
+			if parent == path {
+				break;
+			}
+			record_dir(&mut dir_map, &parent, false);
+			path = parent;
+		}
+	}
 	if let Some(type_roots) = &capture.program.options().type_roots {
 		for root in type_roots {
 			record_dir(&mut dir_map, root, false);
@@ -1078,8 +1299,6 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 	let Some(encoded) = snapshot.encode() else {
 		return;
 	};
-	let path = cache_path(&dir, &config_path);
-	let _ = fs::create_dir_all(gopath::dir(&path));
 	if crate::envdecl::atomic_write_file(&path, &encoded).is_err() {
 		let _ = fs::remove_file(&path);
 	}
@@ -1350,7 +1569,7 @@ mod tests {
 		};
 		let had_racy = AtomicBool::new(false);
 		assert!(
-			!validate_metadata_against_entry(&meta, &wrong_entry, stamp.mtime, &had_racy),
+			!validate_metadata_against_ref(&meta, wrong_entry.as_ref(), stamp.mtime, &had_racy),
 			"racily-clean entry with mismatched SHA-256 must fail validation"
 		);
 	}

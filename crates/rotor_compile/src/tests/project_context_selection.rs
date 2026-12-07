@@ -284,21 +284,26 @@ fn project_context_selection_main_warnings_and_invalid_mount() {
 				error.is_none() && diags.is_empty() && counts.selected_sources == 0 && counts.actual_writes == 0,
 				"{name}: empty selection: {error:?} ({diags:?}), counts {counts:?}"
 			);
-			// A source mount is invalid even in explicit package mode. The declaration-only input
-			// case keeps selection empty after this edit.
+			// A source mount is invalid even in explicit package mode. A declaration-only mount
+			// has no inputs to emit, so it is allowed.
 			temp.write(
 				"default.project.json",
 				main_rojo.replacen(r#""$path":"out""#, r#""$path":"src""#, 1),
 			);
 			let (counts, diags, error) = build();
-			assert!(
-				error.is_some() && diags.join("\n").contains("Rojo"),
-				"{name}: invalid main mount accepted: {error:?} ({diags:?})"
-			);
 			if empty_source {
 				assert_eq!(
 					counts.selected_sources, 0,
 					"{name}: empty-source validation selected files"
+				);
+				assert!(
+					error.is_none() && diags.is_empty(),
+					"{name}: declaration-only mount: {error:?} ({diags:?})"
+				);
+			} else {
+				assert!(
+					error.is_some() && diags.join("\n").contains("Rojo"),
+					"{name}: invalid main mount accepted: {error:?} ({diags:?})"
 				);
 			}
 			temp.write("default.project.json", main_rojo);

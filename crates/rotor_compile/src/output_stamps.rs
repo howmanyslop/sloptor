@@ -194,6 +194,20 @@ impl OutputStamps {
 		}
 	}
 
+	/// Snapshot of all stamps observed or validated during this build, with decoded SHA-256
+	/// digests, for zero-re-stat `fast_noop` persistence.
+	pub(crate) fn observed_stamps(&self) -> FxHashMap<String, (FileStamp, [u8; 32])> {
+		let observed = lock(&self.observed);
+		let mut out = FxHashMap::with_capacity_and_hasher(observed.len(), rustc_hash::FxBuildHasher);
+		for (key, (stamp, hash)) in &*observed {
+			if let Some(digest) = crate::input_stamps::decode_hex(hash) {
+				out.insert(key.clone(), (*stamp, digest));
+			}
+		}
+		drop(observed);
+		out
+	}
+
 	/// Writes the stamps observed for `outputs` (manifest key to hash), unless they are the ones
 	/// loaded. A failure leaves the old file, which the next build checks file by file anyway.
 	pub(crate) fn persist(&self, project_dir: &str, outputs: &BTreeMap<String, String>) {

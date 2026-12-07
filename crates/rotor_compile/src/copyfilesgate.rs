@@ -15,6 +15,7 @@ use crate::compile::Error;
 use crate::gojson::{self, Value};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::output::is_compilable_file_extension;
+use crate::output_stamps::FileStamp;
 
 /// `copyFilesManifestVersion`
 const COPY_FILES_MANIFEST_VERSION: i64 = 2;
@@ -285,10 +286,14 @@ pub(crate) fn build_copy_files_manifest(
 }
 
 /// `writeCopyFilesManifest`: atomic, and skipped when the file already holds the bytes.
-fn write_copy_files_manifest(path: &str, manifest: &CopyFilesManifest) -> Result<(), Error> {
+fn write_copy_files_manifest(path: &str, manifest: &CopyFilesManifest) -> Result<(Option<FileStamp>, [u8; 32]), Error> {
+	use sha2::{Digest, Sha256};
+
 	let data = manifest.to_json();
+	let digest: [u8; 32] = Sha256::digest(data.as_bytes()).into();
 	if fsutil::same_contents(path, data.as_bytes()) {
-		return Ok(());
+		let stamp = fs::symlink_metadata(path).ok().and_then(|meta| FileStamp::of(&meta));
+		return Ok((stamp, digest));
 	}
 	let dir = gopath::dir(path);
 	fsutil::mkdir_all(&dir, 0o755).map_err(|error| {
@@ -309,7 +314,8 @@ fn write_copy_files_manifest(path: &str, manifest: &CopyFilesManifest) -> Result
 		.map_err(|error| Error::message(format!("set copy-files manifest permissions: {error}")))?;
 	temp.persist(path)
 		.map_err(|error| Error::message(format!("replace copy-files manifest: {}", error.error)))?;
-	Ok(())
+	let stamp = fs::symlink_metadata(path).ok().and_then(|meta| FileStamp::of(&meta));
+	Ok((stamp, digest))
 }
 
 /// `tryLoadCopyFilesManifest`: the manifest when it matches this compiler, key and option.
@@ -351,14 +357,21 @@ pub(crate) struct CopyFilesGateOutputs {
 impl CopyFilesGateOutputs {
 	/// The gate's `Persist`: refreshes the copies' mtimes and writes the manifest.
 	pub(crate) fn persist(&self) -> Result<(), Error> {
+		self.persist_with_stamp().map(|_| ())
+	}
+
+	/// Like [`Self::persist`], also returning the written manifest's post-persist stamp and
+	/// SHA-256 digest when written.
+	pub(crate) fn persist_with_stamp(&self) -> Result<Option<(FileStamp, [u8; 32])>, Error> {
 		let Some((cache_path, current)) = &self.persist else {
-			return Ok(());
+			return Ok(None);
 		};
 		let mut current = current.clone();
 		for entry in &mut current.files {
 			entry.dest_mtime_ms = fs::metadata(&entry.dest).map_or(0, |info| mtime_ms(&info));
 		}
-		write_copy_files_manifest(cache_path, &current)
+		let (stamp, digest) = write_copy_files_manifest(cache_path, &current)?;
+		Ok(stamp.map(|stamp| (stamp, digest)))
 	}
 }
 

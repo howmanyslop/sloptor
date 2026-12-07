@@ -140,6 +140,9 @@ pub fn artifact_directories(sets: &[SolutionWatchSet]) -> Vec<String> {
 /// source root inside a generated tree stays a declared input.
 #[must_use]
 pub fn exclusions(key: &WatchKey, artifacts: &[String]) -> Vec<String> {
+	if key.kind == WatchKind::Transformer {
+		return Vec::new();
+	}
 	if key.kind != WatchKind::Root {
 		return artifacts.to_vec();
 	}

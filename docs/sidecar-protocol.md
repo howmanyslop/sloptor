@@ -61,10 +61,11 @@ to the compiler log as they arrive and keeps a tail for error reporting.
 
 ## Warm sessions
 
-Rotor keeps **one worker per `(projectDir, tsConfigPath)` for the life of the
-rotor process**, including across `rotor build -w` rebuilds — the JS program
-stays warm, mirroring upstream's persistent `transformerWatcher`. The worker
-exits when rotor's pipes close.
+Rotor reuses workers by `(projectDir, tsConfigPath)` across builds.
+Source edits in `rotor build -w` keep the JS program warm,
+mirroring upstream's persistent `transformerWatcher`. An edit to a configured
+transformer's entry file discards that project's workers before rebuilding.
+Workers exit when rotor's pipes close.
 
 Edits are communicated via `changedFiles`: rotor stat-diffs the project's
 `.ts`/`.tsx` files against the session's last-seen stamps and ships new text
@@ -127,8 +128,8 @@ and binds far fewer files. Omitting it means "every file the tsconfig names",
 which is what a full build sends.
 
 Within a session the root limit only ever widens, and the first request that
-omits it drops the limit for good. A watch session rebuilds through the same
-warm worker, so a limit that shrank between rebuilds would throw the program
+omits it drops the limit for good. Source edits in watch mode reuse the warm
+worker, so a limit that shrank between those rebuilds would throw the program
 away each time.
 
 `transformSources` is required and must be a boolean. There is no declaration

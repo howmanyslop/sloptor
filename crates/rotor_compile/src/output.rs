@@ -31,7 +31,7 @@ use crate::incremental_manifest::{
 	IncrementalManifest, build_incremental_manifest_with_stamps, encode_incremental_manifest,
 	incremental_manifest_needs_checker, normalize_source_file_path, prune_missing_outputs, read_incremental_manifest,
 	same_incremental_manifest, select_incremental_source_files, write_incremental_manifest,
-	write_incremental_manifest_data,
+	write_incremental_manifest_data, write_incremental_manifest_data_with_stamp, write_manifest_mirror,
 };
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
 use crate::incremental_signature::{narrow_selection_by_declaration_signature, recovered_input_paths};
@@ -39,7 +39,7 @@ use crate::macrodecl::source_uses_macros;
 use crate::outputwriter::OutputWriter;
 use crate::outputwriter::WriteOutcome;
 use crate::package_layout::prepare_package_layout;
-use crate::parallelwrite::{WRITE_SYNC_CUTOFF, parallel_fold_with_cutoff, write_workers};
+use crate::parallelwrite::{WRITE_SYNC_CUTOFF, parallel_fold_with_cutoff, write_workers, write_workers_for_dirs};
 use crate::project::{
 	ProjectOptions, create_path_translator, get_root_dirs, lock, new_project_context_with_import_context,
 	new_project_program_with_options, project_is_package, project_is_package_cached, project_source_files,
@@ -115,7 +115,10 @@ fn io_message(error: &std::io::Error) -> Error {
 ///
 /// A [`BuildFailure`] carrying the diagnostics and the error that stopped the build.
 pub fn build_project_with_options(project_dir: &str, opts: &ProjectOptions) -> Result<BuildResult, BuildFailure> {
-	if let Some(hit) = crate::fast_noop::try_fast_noop_project(project_dir, opts) {
+	if !opts.skip_fast_noop
+		&& !opts.force_reemit
+		&& let Some(hit) = crate::fast_noop::try_fast_noop_project(project_dir, opts)
+	{
 		return hit;
 	}
 	let result = build_project(project_dir, opts.clone());
@@ -177,12 +180,16 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	};
 	opts.rojo_cache.clone_from(&rojo_cache);
 	opts.cached_package_info = project_is_package(&dir).ok();
-	opts.cached_rbxts_options = crate::project::CachedConfig::Loaded(
+	let preloaded_rbxts = opts.preloaded_rbxts_options.as_ref().and_then(|(path, loaded)| {
+		let normalized = tspath::normalize_path(&program.options().config_file_path);
+		(*path == normalized).then(|| loaded.clone())
+	});
+	opts.cached_rbxts_options = crate::project::CachedConfig::Loaded(preloaded_rbxts.unwrap_or_else(|| {
 		crate::rbxts_options::read_rbxts_options(&program.options().config_file_path)
 			.ok()
 			.flatten()
-			.map(Arc::new),
-	);
+			.map(Arc::new)
+	}));
 	opts.cached_rotor_config =
 		crate::project::CachedConfig::Loaded(rotor_config::config::load(&dir).ok().map(Arc::new));
 	let native_pipeline = prepare_flamework_pipeline(&dir, program, &opts)?;
@@ -291,6 +298,8 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	let mut signature_declarations: Option<Vec<DeclarationEmitFile>> = None;
 	if incremental {
 		current_manifest.outputs = writer.current_outputs();
+	}
+	if incremental && !opts.force_reemit {
 		selected_files = select_incremental_source_files(&source_files, &current_manifest, previous_manifest.as_ref());
 		let recovered = recovered_input_paths(&dir, &path_translator, &previous_outputs, &previous_presence);
 		match narrow_selection_by_declaration_signature(
@@ -474,11 +483,17 @@ fn build_after_copy(
 	let mut uses_macros = false;
 	for file in source_files {
 		let text = file.text();
-		if text.contains("$env") && !text.contains("rbxts-transform-env") {
+		if !text.as_bytes().contains(&b'$') {
+			continue;
+		}
+		if !uses_env_macro && text.contains("$env") && !text.contains("rbxts-transform-env") {
 			uses_env_macro = true;
 		}
-		if source_uses_macros(text) {
+		if !uses_macros && source_uses_macros(text) {
 			uses_macros = true;
+		}
+		if uses_env_macro && uses_macros {
+			break;
 		}
 	}
 
@@ -555,8 +570,8 @@ fn build_after_copy(
 	opts.skip_global_diagnostics = incremental
 		&& previous_manifest.is_some_and(|prev| prev.salt == current_manifest.salt)
 		&& selected_files.is_empty();
-	let (outputs, source_maps) =
-		match crate::project::compile_project_source_files(dir, program, &pctx, &selected_files, opts) {
+	let compiled_files =
+		match crate::project::compile_project_source_files_flat(dir, program, &pctx, &selected_files, opts) {
 			Ok(compiled) => compiled,
 			Err(failure) => {
 				return Err(BuildFailure {
@@ -620,13 +635,10 @@ fn build_after_copy(
 				});
 				let write_result = write_compiled_outputs(
 					dir,
-					path_translator,
-					&selected_files,
-					&outputs,
-					&source_maps,
+					&compiled_files,
 					&prepared.source_traces,
 					writer,
-					half_workers,
+					Some(half_workers),
 					timings,
 				);
 				let declaration_result = declarations_written
@@ -635,17 +647,7 @@ fn build_after_copy(
 				(write_result, declaration_result)
 			} else {
 				(
-					write_compiled_outputs(
-						dir,
-						path_translator,
-						&selected_files,
-						&outputs,
-						&source_maps,
-						&prepared.source_traces,
-						writer,
-						write_workers(),
-						timings,
-					),
+					write_compiled_outputs(dir, &compiled_files, &prepared.source_traces, writer, None, timings),
 					Ok(Vec::new()),
 				)
 			};
@@ -658,17 +660,7 @@ fn build_after_copy(
 		})
 	} else {
 		(
-			write_compiled_outputs(
-				dir,
-				path_translator,
-				&selected_files,
-				&outputs,
-				&source_maps,
-				&prepared.source_traces,
-				writer,
-				write_workers(),
-				timings,
-			),
+			write_compiled_outputs(dir, &compiled_files, &prepared.source_traces, writer, None, timings),
 			Ok(Vec::new()),
 			None,
 		)
@@ -714,10 +706,6 @@ fn build_after_copy(
 		}
 	}
 	writer.set_current_outputs(current_outputs.clone());
-	writer.persist_stamps();
-	if !input_stamps.is_empty() {
-		crate::input_stamps::InputStampCache::save(dir, &input_stamps);
-	}
 	// rotor-rs: a build that wrote outputs refreshes, when it persists (after every project of a
 	// solution wrote), the Rojo cache entries those writes invalidated, so the next build loads
 	// them from disk (`RojoResolverCache::refresh`).
@@ -749,46 +737,6 @@ fn build_after_copy(
 		persist: copy_files_gate.persist.clone(),
 		..crate::copyfilesgate::CopyFilesGateOutputs::default()
 	};
-	let manifest_path_owned = manifest_path.to_owned();
-	// Encoded now: a deferred write must not keep the program, which the build frees.
-	// The graph describes original inputs: a transformer can replace their imports.
-	let manifest_data = manifest_changed.then(|| encode_incremental_manifest(&manifest, original_program));
-	let mut persist: crate::project::PendingPersist = Box::new(move || {
-		if let Some(cache) = &rojo_cache {
-			if refresh_rojo_cache {
-				cache.refresh();
-			}
-			cache.persist();
-		}
-		gate.persist()?;
-		if let Some(data) = &manifest_data {
-			write_incremental_manifest_data(&manifest_path_owned, data)?;
-		}
-		Ok(())
-	});
-	match &opts.pending_solution_persists {
-		Some(pending) => lock(pending).push(persist),
-		None => {
-			if let Err(error) = persist() {
-				stop_persistence.stop();
-				return Err(error.into());
-			}
-		}
-	}
-	let build_result = BuildResult {
-		owned_outputs: collect_owned_output_paths(
-			dir,
-			&current_manifest.outputs,
-			&[&copy_files_gate.owned_outputs, include_outputs],
-		),
-		outputs,
-		emitted_files,
-		output_dir: path_translator.out_dir.clone(),
-		uses_env_macro,
-		uses_macros,
-		wrote_rotor_types,
-		diagnostics: Vec::new(),
-	};
 	let fast_noop_eligible = incremental
 		&& opts.overlays.is_empty()
 		&& !opts.emit_declaration_only
@@ -798,6 +746,173 @@ fn build_after_copy(
 		&& !source_files.is_empty()
 		&& !project_uses_transformer_plugins(Some(&original_program.command_line()))
 		&& original_program.get_resolved_project_references().is_empty();
+
+	let (manifest_stamp, copy_cache_stamp, owned_outputs, output_stamps) =
+		if let Some(pending) = &opts.pending_solution_persists {
+			writer.persist_stamps();
+			if !input_stamps.is_empty() {
+				crate::input_stamps::InputStampCache::save(dir, &input_stamps);
+			}
+			let manifest_path_owned = manifest_path.to_owned();
+			// Encoded now: a deferred write must not keep the program, which the build frees.
+			// The graph describes original inputs: a transformer can replace their imports.
+			let manifest_data = manifest_changed.then(|| encode_incremental_manifest(&manifest, original_program));
+			let persist: crate::project::PendingPersist = Box::new(move || {
+				if let Some(cache) = &rojo_cache {
+					if refresh_rojo_cache {
+						cache.refresh();
+					}
+					cache.persist();
+				}
+				gate.persist()?;
+				if let Some(data) = &manifest_data {
+					write_incremental_manifest_data(&manifest_path_owned, data)?;
+				}
+				Ok(())
+			});
+			lock(pending).push(persist);
+			(
+				None,
+				None,
+				collect_owned_output_paths(
+					dir,
+					&current_manifest.outputs,
+					&[&copy_files_gate.owned_outputs, include_outputs],
+				),
+				FxHashMap::default(),
+			)
+		} else {
+			type ManifestStampResult = Result<Option<(Option<crate::output_stamps::FileStamp>, [u8; 32])>, Error>;
+			let has_rojo_or_gate = rojo_cache.is_some() || gate.persist.is_some();
+			let input_stamps_ref = &input_stamps;
+			let rojo_cache_ref = &rojo_cache;
+			let gate_ref = &gate;
+			let persist_stamps = || {
+				writer.persist_stamps();
+				if !input_stamps_ref.is_empty() {
+					crate::input_stamps::InputStampCache::save(dir, input_stamps_ref);
+				}
+			};
+			let persist_rojo_and_gate = || {
+				if let Some(cache) = rojo_cache_ref {
+					if refresh_rojo_cache {
+						cache.refresh();
+					}
+					cache.persist();
+				}
+				if fast_noop_eligible {
+					gate_ref.persist_with_stamp()
+				} else {
+					gate_ref.persist().map(|()| None)
+				}
+			};
+			let persist_manifest = || -> ManifestStampResult {
+				if !manifest_changed {
+					return Ok(None);
+				}
+				let data = encode_incremental_manifest(&manifest, original_program);
+				if incremental || fast_noop_eligible {
+					let written = write_incremental_manifest_data_with_stamp(manifest_path, &data)?;
+					if incremental
+						&& !manifest.files.is_empty()
+						&& let (Some(stamp), digest) = written
+					{
+						write_manifest_mirror(
+							original_program.get_current_directory(),
+							manifest_path,
+							original_program.options().preserve_symlinks.is_true(),
+							stamp,
+							digest,
+							&manifest,
+						);
+					}
+					Ok(Some(written))
+				} else {
+					write_incremental_manifest_data(manifest_path, &data)?;
+					Ok(None)
+				}
+			};
+			let parallel_persist = rotor_tsrs::threads::worker_pool_threads() > 1
+				&& !opts.single_threaded.unwrap_or(false)
+				&& (has_rojo_or_gate || manifest_changed || fast_noop_eligible);
+			let (stamps_ok, gate_result, manifest_result, owned_outputs, output_stamps) = if parallel_persist {
+				rotor_tsrs::threads::scope_io(|scope| {
+					let stamps_handle = scope.spawn(persist_stamps);
+					let gate_handle = has_rojo_or_gate.then(|| scope.spawn(persist_rojo_and_gate));
+					let manifest_result = persist_manifest();
+					let owned_outputs = collect_owned_output_paths(
+						dir,
+						&current_manifest.outputs,
+						&[&copy_files_gate.owned_outputs, include_outputs],
+					);
+					let output_stamps = if fast_noop_eligible {
+						writer.known_output_stamps()
+					} else {
+						FxHashMap::default()
+					};
+					let stamps_ok = stamps_handle.join().is_ok();
+					let gate_result = gate_handle.map_or(Ok(None), |handle| {
+						handle
+							.join()
+							.unwrap_or_else(|_| Err(Error::message("compile: persist copy-files gate panicked")))
+					});
+					(stamps_ok, gate_result, manifest_result, owned_outputs, output_stamps)
+				})
+			} else {
+				persist_stamps();
+				let gate_result = if has_rojo_or_gate {
+					persist_rojo_and_gate()
+				} else {
+					Ok(None)
+				};
+				let manifest_result = persist_manifest();
+				let owned_outputs = collect_owned_output_paths(
+					dir,
+					&current_manifest.outputs,
+					&[&copy_files_gate.owned_outputs, include_outputs],
+				);
+				let output_stamps = if fast_noop_eligible {
+					writer.known_output_stamps()
+				} else {
+					FxHashMap::default()
+				};
+				(true, gate_result, manifest_result, owned_outputs, output_stamps)
+			};
+			if !stamps_ok {
+				stop_persistence.stop();
+				return Err(Error::message("compile: persist output stamps panicked").into());
+			}
+			let copy_cache_stamp = match gate_result {
+				Ok(stamp) => stamp,
+				Err(error) => {
+					stop_persistence.stop();
+					return Err(error.into());
+				}
+			};
+			let manifest_stamp = match manifest_result {
+				Ok(Some((Some(stamp), digest))) => Some((stamp, digest)),
+				Ok(_) => None,
+				Err(error) => {
+					stop_persistence.stop();
+					return Err(error.into());
+				}
+			};
+			(manifest_stamp, copy_cache_stamp, owned_outputs, output_stamps)
+		};
+	let outputs: BTreeMap<String, Vec<u8>> = compiled_files
+		.into_iter()
+		.map(|entry| (entry.rel_out, entry.text))
+		.collect();
+	let build_result = BuildResult {
+		owned_outputs,
+		outputs,
+		emitted_files,
+		output_dir: path_translator.out_dir.clone(),
+		uses_env_macro,
+		uses_macros,
+		wrote_rotor_types,
+		diagnostics: Vec::new(),
+	};
 	if fast_noop_eligible {
 		let package_json_path = opts.cached_package_info.as_ref().map(|(path, _)| path.as_str());
 		let rojo_config_path = opts.cached_rojo_config.as_ref().and_then(|(path, _)| path.as_deref());
@@ -820,10 +935,15 @@ fn build_after_copy(
 			rojo_warnings: &rojo_warnings,
 			rojo_walked_configs: &rojo_state.walked_configs,
 			rojo_walked_directories: &rojo_state.walked_directories,
+			rojo_partitions: pctx.rojo_context.resolver.partitions(),
 			copy_files_gate,
 			include_outputs,
 			source_files,
 			result: &build_result,
+			input_stamps: &input_stamps,
+			output_stamps: &output_stamps,
+			manifest_stamp,
+			copy_cache_stamp,
 		});
 	} else if opts.overlays.is_empty() && !opts.emit_declaration_only && opts.census.is_none() {
 		crate::fast_noop::remove_fast_noop_snapshot(dir, &opts.ts_config_path);
@@ -837,40 +957,32 @@ fn build_after_copy(
 }
 
 /// The compiled output and source map writes, fanned out across the write workers.
-type PlannedOutputEntry = (
+type PlannedOutputEntry<'a> = (
+	&'a str,
 	String,
-	String,
-	Option<String>,
+	&'a [u8],
+	Option<&'a str>,
 	Option<Arc<crate::source_trace::SourceTraceMap>>,
 );
-type PlannedOutputJobs = (Vec<String>, Vec<PlannedOutputEntry>);
+type PlannedOutputJobs<'a> = (Vec<String>, Vec<PlannedOutputEntry<'a>>);
 
-fn prepare_compiled_output_jobs(
+fn prepare_compiled_output_jobs<'a>(
 	dir: &str,
-	path_translator: &PathTranslator,
-	selected_files: &[P<SourceFile>],
-	outputs: &BTreeMap<String, Vec<u8>>,
-	source_maps: &BTreeMap<String, String>,
+	compiled_files: &'a [crate::project::CompiledFileOutput],
 	source_traces: &crate::source_trace::DiagnosticTraces,
 	timings: Option<&crate::timings::BuildTimings>,
-) -> PlannedOutputJobs {
-	let mut rel_outs: Vec<(String, P<SourceFile>)> = Vec::with_capacity(outputs.len());
-	for &file in selected_files {
-		let rel_out = output_path_relative_to_dir(dir, &path_translator.get_output_path(file.file_name()));
-		if outputs.contains_key(&rel_out) {
-			rel_outs.push((rel_out, file));
-		}
-	}
-	let mut write_paths = Vec::with_capacity(rel_outs.len() * 2);
-	let mut planned: Vec<PlannedOutputEntry> = Vec::with_capacity(rel_outs.len());
-	for (rel_out, file) in &rel_outs {
-		let abs_out = gopath::join(&[&gopath::from_slash(dir), &gopath::from_slash(rel_out)]);
-		let raw_source_map = source_maps.get(&format!("{rel_out}.map")).cloned();
+) -> PlannedOutputJobs<'a> {
+	let native_dir = gopath::from_slash(dir);
+	let mut write_paths = Vec::with_capacity(compiled_files.len() * 2);
+	let mut planned: Vec<PlannedOutputEntry<'a>> = Vec::with_capacity(compiled_files.len());
+	for entry in compiled_files {
+		let abs_out = gopath::join(&[&native_dir, &gopath::from_slash(&entry.rel_out)]);
+		let raw_source_map = entry.source_map.as_deref();
 		let trace = if raw_source_map.is_some() {
 			if let Some(timings) = timings {
 				timings.add_scheduled_source_map_write();
 			}
-			source_traces.get(file.file_name()).cloned()
+			source_traces.get(entry.source_file.file_name()).cloned()
 		} else {
 			None
 		};
@@ -878,43 +990,34 @@ fn prepare_compiled_output_jobs(
 		if raw_source_map.is_some() {
 			write_paths.push(format!("{abs_out}.map"));
 		}
-		planned.push((rel_out.clone(), abs_out, raw_source_map, trace));
+		planned.push((
+			entry.rel_out.as_str(),
+			abs_out,
+			entry.text.as_slice(),
+			raw_source_map,
+			trace,
+		));
 	}
 	(write_paths, planned)
 }
 
-#[expect(
-	clippy::too_many_arguments,
-	clippy::too_many_lines,
-	reason = "the write half of Go's BuildProjectWithOptions"
-)]
+#[expect(clippy::too_many_lines, reason = "the write half of Go's BuildProjectWithOptions")]
 fn write_compiled_outputs(
 	dir: &str,
-	path_translator: &PathTranslator,
-	selected_files: &[P<SourceFile>],
-	outputs: &BTreeMap<String, Vec<u8>>,
-	source_maps: &BTreeMap<String, String>,
+	compiled_files: &[crate::project::CompiledFileOutput],
 	source_traces: &crate::source_trace::DiagnosticTraces,
 	writer: &OutputWriter,
-	write_concurrency: usize,
+	write_concurrency: Option<usize>,
 	timings: Option<&crate::timings::BuildTimings>,
 ) -> Result<Vec<String>, Error> {
 	let stop = start_stage(timings, Stage::CompiledOutputWrites);
 	let result = (|| {
-		let (write_paths, planned) = prepare_compiled_output_jobs(
-			dir,
-			path_translator,
-			selected_files,
-			outputs,
-			source_maps,
-			source_traces,
-			timings,
-		);
+		let (write_paths, planned) = prepare_compiled_output_jobs(dir, compiled_files, source_traces, timings);
 		let fresh_dirs = writer.prepare_returning_fresh(&write_paths)?;
 		// Group writes by parent directory so workers do not contend on the same directory
 		// inode lock (APFS); for single-directory projects, fall back to per-file fan-out.
 		let mut by_dir: FxHashMap<String, (bool, Vec<usize>)> = FxHashMap::default();
-		for (index, (_, abs_out, _, _)) in planned.iter().enumerate() {
+		for (index, (_, abs_out, _, _, _)) in planned.iter().enumerate() {
 			let parent = gopath::dir(abs_out);
 			by_dir
 				.entry(parent)
@@ -922,12 +1025,13 @@ fn write_compiled_outputs(
 				.1
 				.push(index);
 		}
+		let write_concurrency =
+			write_concurrency.unwrap_or_else(|| write_workers_for_dirs(by_dir.len(), planned.len()));
 		let write_one = |index: usize,
 		                 parent_fresh: bool|
 		 -> Result<(usize, bool, Vec<WriteOutcome>, Vec<String>), Error> {
-			let (rel_out, abs_out, raw_source_map, trace) = &planned[index];
+			let (rel_out, abs_out, text, raw_source_map, trace) = &planned[index];
 			assert_local_output_path(rel_out)?;
-			let text = outputs.get(rel_out).map_or(&[][..], Vec::as_slice);
 			let mut outcomes = Vec::with_capacity(1 + usize::from(raw_source_map.is_some()));
 			let mut recorded_paths = Vec::with_capacity(1 + usize::from(raw_source_map.is_some()));
 			let main_outcome = writer.write_prepared_keyed_with_fresh(abs_out, rel_out, text, parent_fresh)?;
@@ -956,7 +1060,7 @@ fn write_compiled_outputs(
 			let items: Vec<(usize, bool)> = planned
 				.iter()
 				.enumerate()
-				.map(|(index, (_, abs_out, _, _))| {
+				.map(|(index, (_, abs_out, _, _, _))| {
 					let parent = gopath::dir(abs_out);
 					let parent_fresh = by_dir.get(&parent).is_some_and(|(fresh, _)| *fresh);
 					(index, parent_fresh)
@@ -1025,10 +1129,10 @@ fn write_compiled_outputs(
 			}
 		}
 		Ok(planned
-			.iter()
+			.into_iter()
 			.zip(wrote)
 			.filter(|(_, wrote)| *wrote)
-			.map(|((rel_out, _, _, _), _)| gopath::join(&[&gopath::from_slash(dir), &gopath::from_slash(rel_out)]))
+			.map(|((_, abs_out, _, _, _), _)| abs_out)
 			.collect())
 	})();
 	stop.stop();

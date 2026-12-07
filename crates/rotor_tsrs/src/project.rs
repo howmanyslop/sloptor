@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path as StdPath;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 use rotor_support::gopath;
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
@@ -25,6 +25,23 @@ use crate::tsconfig;
 
 /// File name of the synthetic `$env` declaration (`envdecl.go`).
 pub const ENV_DECL_FILE_NAME: &str = "__rotor_env.d.ts";
+
+/// Configures process-wide `tsrs` compatibility defaults for rotor's fork orderings.
+pub fn init_tsrs_defaults() {
+	static INIT: Once = Once::new();
+	INIT.call_once(|| {
+		tsrs_core::compat::set_rotor_fork(true);
+	});
+}
+
+// Relaxed (stores and loads): set once by one-shot `sloptor build` before creating the program.
+static ALLOW_ONE_SHOT_LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Permits lazy `.d.ts` parsing/binding when [`load_project_in_cached`] runs without a shared
+/// parse cache (intended strictly for one-shot `sloptor build`).
+pub fn allow_lazy_dts_for_one_shot_build() {
+	ALLOW_ONE_SHOT_LAZY_DTS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 /// File name of the synthetic `$nameof` / `$keys` / `$file` declaration (`macrodecl.go`).
 pub const MACRO_DECL_FILE_NAME: &str = "__rotor_macros.d.ts";
 /// The legacy on-disk `$env` companion that suppresses the synthetic declaration.
@@ -203,6 +220,13 @@ fn sanitized_fs(config_path: &str, synthetic: bool) -> Arc<dyn FS> {
 					return Some(text);
 				}
 				let text = bundled_fs.read_file(raw_path)?;
+				let maybe_config_or_dts = raw_path
+					.as_bytes()
+					.get(raw_path.len().saturating_sub(5)..)
+					.is_some_and(|tail| tail.eq_ignore_ascii_case(b".json") || tail.eq_ignore_ascii_case(b".d.ts"));
+				if chain.is_empty() && !maybe_config_or_dts && raw_path != config_path {
+					return Some(text);
+				}
 				let path = gopath::to_slash(raw_path);
 				if tsconfig::is_tsconfig_path(&path) || path == config_path || chain.iter().any(|link| *link == path) {
 					return Some(tsconfig::sanitize_tsconfig(&text));
@@ -351,7 +375,7 @@ pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option
 	}
 	let file_names = parsed.file_names().to_vec();
 	let host = new_cached_fs_compiler_host(project_dir, fs, &bundled::default_lib_path(), None, None, None);
-	tsrs_core::compat::set_rotor_fork(true);
+	init_tsrs_defaults();
 	let mut program_options = ProgramOptions::new(P::new(parsed), host);
 	// Inside a `ProgramScope` (`check --watch`), the scope frees the program and its checkers.
 	let tracked = tracking_programs();
@@ -724,6 +748,21 @@ pub fn load_project_in_cached(
 
 	let fs = project_fs(&config_path);
 	let parsed = parse_command_line(&directory, &config_path, &fs, options)?;
+	init_tsrs_defaults();
+	let has_empty_types = parsed
+		.compiler_options()
+		.is_some_and(|o| o.types.as_ref().is_some_and(Vec::is_empty));
+	let lazy_dts_env = std::env::var_os("TSRS_LAZY_DTS");
+	let use_lazy_dts = cache.is_none()
+		&& !has_empty_types
+		&& (ALLOW_ONE_SHOT_LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed)
+			|| lazy_dts_env.as_deref().is_some_and(|v| v == "1"))
+		&& lazy_dts_env.as_deref().is_none_or(|v| v != "0" && v != "off")
+		&& !tsrs_core::ptr::shared_check::enabled();
+	if use_lazy_dts {
+		tsrs_compiler::enable_lazy_dts();
+		tsrs_compiler::set_force_global_libs(false);
+	}
 	let mut host = new_cached_fs_compiler_host(&directory, fs, &bundled::default_lib_path(), None, None, None);
 	// A shared cache's parses must outlive this program, so they go to the cache's regions or
 	// stay in the thread arenas; a program of its own frees its loader's allocations with it.
@@ -731,8 +770,6 @@ pub fn load_project_in_cached(
 	if let Some(cache) = cache {
 		host = Arc::new(CachingHost { inner: host, cache });
 	}
-	// Union members print in Go's order only with the fork's orderings (`compat::rotor_fork`).
-	tsrs_core::compat::set_rotor_fork(true);
 	let mut program_options = ProgramOptions::new(P::new(parsed), host);
 	// A tracked program's checkers allocate in regions of their own, which its scope frees.
 	program_options.checker_regions = tracking_programs();

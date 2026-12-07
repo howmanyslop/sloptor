@@ -1250,6 +1250,22 @@ impl CheckerPoolImpl {
         });
     }
 
+    /// rotor: like `for_each_checker_group_do_with_state`, with work-stealing enabled across
+    /// active checkers.
+    pub(crate) fn for_each_checker_group_do_stealing_with_state<S>(
+        &self,
+        files: &[P<SourceFile>],
+        single_threaded: bool,
+        init: impl Fn() -> S + Sync,
+        cb: impl Fn(&mut S, &mut Checker, usize, P<SourceFile>) + Sync,
+    ) {
+        self.for_each_checker_group_do_inner(files, single_threaded, true, None, &|| {
+            let mut local = init();
+            let cb = &cb;
+            Box::new(move |checker, index, file| cb(&mut local, checker, index, file))
+        });
+    }
+
     // Share the scheduling body across callbacks; dispatch happens once per file, outside the checker walk.
     fn for_each_checker_group_do_inner<'f>(
         &self,
