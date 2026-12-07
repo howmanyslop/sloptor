@@ -653,6 +653,54 @@ fn hash_input_files(
 	}
 }
 
+fn has_string_module_augmentations(program: &Program) -> bool {
+	program.source_files().iter().any(|file| {
+		file.module_augmentations()
+			.iter()
+			.any(|&module_name| ast::is_string_literal(module_name))
+	})
+}
+
+fn file_needs_checker_for_manifest(file: P<SourceFile>, has_string_augmentations: bool) -> bool {
+	(has_string_augmentations
+		&& (!file.imports().is_empty()
+			|| file
+				.module_augmentations()
+				.iter()
+				.any(|&module_name| ast::is_string_literal(module_name))))
+		|| file
+			.imports()
+			.iter()
+			.any(|&import| !ast::is_string_literal_like(import))
+}
+
+/// Whether [`build_incremental_manifest_with_stamps`] for `program` and `source_files` will
+/// request a type checker from `program`.
+pub(crate) fn incremental_manifest_needs_checker(program: &Program, source_files: &[P<SourceFile>]) -> bool {
+	let has_string_augmentations = has_string_module_augmentations(program);
+	let mut has_non_json_input = false;
+	for file in source_files
+		.iter()
+		.copied()
+		.chain(resolved_non_compiled_inputs(program))
+	{
+		if tspath::has_json_file_extension(file.file_name()) {
+			continue;
+		}
+		has_non_json_input = true;
+		if file_needs_checker_for_manifest(file, has_string_augmentations) {
+			return true;
+		}
+	}
+	if !has_string_augmentations || !has_non_json_input {
+		return false;
+	}
+	program
+		.source_files()
+		.iter()
+		.any(|file| !file.ambient_module_names().is_empty() || !file.pattern_ambient_modules().is_empty())
+}
+
 /// `buildIncrementalManifest` with optional stat-gated input hashing via
 /// `.rotor/cache/input-stamps.bin`. Returns the manifest and the collected disk stamps to persist
 /// in `Stage::Persistence`.
@@ -699,11 +747,7 @@ pub(crate) fn build_incremental_manifest_with_stamps(
 	}
 	let source_set: FxHashSet<String> = items.iter().map(|(_, path, _, _)| path.clone()).collect();
 	let global_declarations = global_declaration_paths(&items);
-	let has_string_augmentations = program.source_files().iter().any(|file| {
-		file.module_augmentations()
-			.iter()
-			.any(|&module_name| ast::is_string_literal(module_name))
-	});
+	let has_string_augmentations = has_string_module_augmentations(program);
 	let ambient_module_paths =
 		collect_ambient_module_paths(program, &input_files, &source_set, has_string_augmentations);
 
@@ -713,17 +757,7 @@ pub(crate) fn build_incremental_manifest_with_stamps(
 		if tspath::has_json_file_extension(file.file_name()) {
 			continue;
 		}
-		let needs_checker = has_string_augmentations
-			&& (!file.imports().is_empty()
-				|| file
-					.module_augmentations()
-					.iter()
-					.any(|&module_name| ast::is_string_literal(module_name)))
-			|| file
-				.imports()
-				.iter()
-				.any(|&import| !ast::is_string_literal_like(import));
-		if needs_checker {
+		if file_needs_checker_for_manifest(*file, has_string_augmentations) {
 			checker_indices.push(index);
 		} else {
 			all_refs[index] =

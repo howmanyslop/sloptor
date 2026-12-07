@@ -153,6 +153,82 @@ fn build_project_flamework_failure_preserves_artifacts_and_incremental_state() {
 	);
 }
 
+#[test]
+fn build_project_flamework_cold_incremental_with_module_augmentation() {
+	// Given: a cold native Flamework incremental project whose manifest needs a checker because
+	// of a string module augmentation and an ambient module declaration.
+	let temp = write_project("flamework-cold-augmentation", "");
+	let dir = temp.dir();
+	enable_incremental_builds(&temp);
+	write_flamework_incremental_file(
+		&temp.join("default.project.json"),
+		r#"{"name":"fixture","tree":{"$className":"DataModel","ReplicatedStorage":{"TS":{"$path":"out"},"rbxts_include":{"$path":"include"}}}}"#,
+	);
+	write_flamework_incremental_file(&temp.join(rotor_config::config::CONFIG_FILE_NAME), "[flamework]\n");
+	write_flamework_incremental_file(&temp.join("src/target.ts"), "export const base = 1;\n");
+	write_flamework_incremental_file(
+		&temp.join("src/augment.d.ts"),
+		"declare module \"./target\" {\n\texport const extra: number;\n}\ndeclare module \"ambient-fixture\" {\n\texport const flag: boolean;\n}\n",
+	);
+	write_flamework_incremental_file(
+		&temp.join("src/index.ts"),
+		"import { base } from \"./target\";\nexport const result = base;\n",
+	);
+
+	// When: the cold build runs (deferring the incremental manifest while replacing the program).
+	let (_, diags, error) = build(&dir, &ProjectOptions::default());
+	assert!(error.is_none(), "cold build: {error:?} (diags: {diags:?})");
+
+	// Then: the deferred incremental manifest is populated and references both target and
+	// augmentation declarations, and a subsequent warm build is a cache hit.
+	let manifest_path = temp.join("out/cache.rbxtsc.tsbuildinfo").to_string_lossy().into_owned();
+	let manifest = read_incremental_manifest(&manifest_path, None)
+		.ok()
+		.flatten()
+		.unwrap_or_else(|| panic!("read incremental manifest {manifest_path}"));
+	assert!(!manifest.files.is_empty(), "cold manifest files should not be empty");
+	assert!(
+		manifest.files.contains_key("project://src/target.ts"),
+		"missing src/target.ts in manifest: {:?}",
+		manifest.files.keys().collect::<Vec<_>>()
+	);
+	assert!(
+		manifest.files.contains_key("project://src/augment.d.ts"),
+		"missing src/augment.d.ts in manifest: {:?}",
+		manifest.files.keys().collect::<Vec<_>>()
+	);
+	let index_state = manifest
+		.files
+		.get("project://src/index.ts")
+		.unwrap_or_else(|| panic!("missing src/index.ts in manifest: {:?}", manifest.files));
+	assert!(
+		index_state
+			.refs
+			.iter()
+			.any(|reference| reference == "project://src/target.ts"),
+		"src/index.ts refs = {:?}, want project://src/target.ts",
+		index_state.refs
+	);
+	assert!(
+		index_state
+			.refs
+			.iter()
+			.any(|reference| reference == "project://src/augment.d.ts"),
+		"src/index.ts refs = {:?}, want project://src/augment.d.ts",
+		index_state.refs
+	);
+
+	let (warm_timings, error, diags) = timed_build(&dir);
+	assert!(error.is_none(), "warm build: {error:?} (diags: {diags:?})");
+	let warm = warm_timings.report().counts;
+	assert!(
+		warm.selected_sources == 0 && warm.actual_writes == 0,
+		"warm build selected={} writes={}, want cache hit",
+		warm.selected_sources,
+		warm.actual_writes
+	);
+}
+
 /// `incrementalManifestSalt`
 fn incremental_manifest_salt(path: &str) -> String {
 	read_incremental_manifest(path, None)
