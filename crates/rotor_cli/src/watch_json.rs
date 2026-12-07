@@ -310,9 +310,10 @@ mod tests {
 		use std::time::{Duration, SystemTime};
 
 		use crate::VERSION;
+		use crate::fswatch::{Event, EventKind};
 		use crate::options::{MergedOptions, include_dir, project_compile_options};
 		use crate::test_fixtures::{
-			EventStream, add_type_roots, buildable_project, concurrency_solution, must_write, s,
+			EventStream, FakeWatcher, add_type_roots, buildable_project, concurrency_solution, must_write, s,
 		};
 		use crate::watch::{run_build_watch_loop, run_check_watch_loop};
 		use crate::watch_json::{JsonBuildReporter, JsonCheckReporter, WatchEventWriter};
@@ -479,8 +480,10 @@ mod tests {
 			let (_temp, root, configs) = concurrency_solution();
 			add_type_roots(&configs);
 			let ts_config_path = s(root.join("tsconfig.json"));
+			// A fake watcher: OS event timing and coalescing are not what this test is about.
+			let watcher = FakeWatcher::default();
 			let events = {
-				let root = s(&root);
+				let (root, watcher) = (s(&root), Arc::new(watcher.clone()));
 				EventStream::start(move |stop, out| {
 					let args = crate::build::BuildArgs {
 						build: true,
@@ -494,7 +497,7 @@ mod tests {
 						MergedOptions::default(),
 						&reload,
 						&mut reporter,
-						Arc::new(crate::fswatch::NotifyWatcher::new(false)),
+						watcher,
 					);
 				})
 			};
@@ -515,12 +518,13 @@ mod tests {
 				"watching = {watching}, want the watched file count"
 			);
 
-			// Publish a complete edit: truncation can notify the OS watcher before the write lands,
-			// producing an intermediate build.
-			let scratch = tempfile::tempdir().expect("temp dir");
-			let updated = scratch.path().join("main.ts");
-			must_write(&updated, "export const s: string = 5;\n");
-			std::fs::rename(&updated, root.join("left/src/main.ts")).expect("rename");
+			let main = root.join("left/src/main.ts");
+			must_write(&main, "export const s: string = 5;\n");
+			let event = Event {
+				kind: EventKind::Update,
+				path: s(&main),
+			};
+			watcher.deliver(root.join("left/src"), &[event], None);
 			let start = events.next("buildStart");
 			assert!(
 				changed(&start).is_some_and(|changed| changed.iter().any(|path| path == "left/src/main.ts")),
