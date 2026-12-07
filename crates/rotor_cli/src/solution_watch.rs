@@ -13,7 +13,7 @@ use std::time::Instant;
 use rotor_compile::SolutionCoordinator;
 use rotor_compile::compile::DiagnosticInfo;
 use rotor_compile::output::BuildResult;
-use rotor_compile::solution_watch::{SolutionWatchSet, WatchAssetEvent};
+use rotor_compile::solution_watch::{SolutionWatchSet, WatchAssetEvent, is_watchable_read_extension};
 use rotor_support::gopath;
 
 use crate::build::Outcome;
@@ -105,6 +105,8 @@ pub enum WatchKind {
 	Macro,
 	/// A configured transformer module's entry file.
 	Transformer,
+	/// An uncovered directory of files read or probed by the project's last build.
+	ExternalDirectory,
 }
 
 /// `solutionWatchKey`: one logical watch.
@@ -136,7 +138,13 @@ impl WatchKey {
 		if self.file_watch() {
 			return (gopath::dir(&gopath::clean(&self.path)), false);
 		}
-		(gopath::clean(&self.path), self.kind != WatchKind::PackageDirectory)
+		(gopath::clean(&self.path), !self.is_nonrecursive_dir())
+	}
+
+	/// Whether this key watches a directory non-recursively.
+	#[must_use]
+	pub const fn is_nonrecursive_dir(&self) -> bool {
+		matches!(self.kind, WatchKind::PackageDirectory | WatchKind::ExternalDirectory)
 	}
 
 	/// `fileWatch`
@@ -255,6 +263,37 @@ impl SolutionWatchEvents {
 			.or_default()
 			.insert(event.path.clone(), event.kind == EventKind::Delete);
 	}
+
+	/// `addExternalDirectory`: events from an uncovered external or symlinked directory.
+	pub fn add_external_directory(&mut self, key: &WatchKey, events: &[Event], error: Option<&WatchError>) {
+		let relevant: Vec<Event> = events
+			.iter()
+			.filter(|event| watch_external_event(key, event))
+			.cloned()
+			.collect();
+		if relevant.is_empty() && error.is_none() {
+			return;
+		}
+		self.add_watch_error(key, &relevant, error);
+		self.projects.insert(key.project.clone());
+	}
+}
+
+fn watch_external_event(key: &WatchKey, event: &Event) -> bool {
+	if gopath::clean(&event.path) == gopath::clean(&key.path) {
+		return event.kind == EventKind::Delete;
+	}
+	let name = gopath::base(&event.path);
+	if crate::watch::is_junk_file(&name)
+		|| crate::watch::is_generated_file(&name)
+		|| name.to_ascii_lowercase().ends_with(".tsbuildinfo")
+	{
+		return false;
+	}
+	if !is_watchable_read_extension(&event.path) {
+		return false;
+	}
+	event.kind == EventKind::Delete || !std::fs::metadata(&event.path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// `solutionWatchDirectories`: the source roots, then the Rojo directories outside every
@@ -301,6 +340,11 @@ pub fn solution_watch_keys(sets: &[SolutionWatchSet]) -> Vec<WatchKey> {
 				keys.push(WatchKey::new(WatchKind::Rojo, project, directory));
 			}
 		}
+		for directory in &set.external_directories {
+			if !directory_is_artifact(&canonical_path(directory), &artifacts) {
+				keys.push(WatchKey::new(WatchKind::ExternalDirectory, project, directory));
+			}
+		}
 		for config in set.ts_config_paths.iter().chain(&set.rojo_configs) {
 			if directory_is_artifact(&canonical_path(config), &artifacts) {
 				continue;
@@ -324,6 +368,24 @@ pub fn solution_watched_file_count(sets: &[SolutionWatchSet]) -> usize {
 		}
 		if key.kind == WatchKind::PackageDirectory {
 			// Discovery only: the relevant files are the exact package inputs.
+			continue;
+		}
+		if key.kind == WatchKind::ExternalDirectory {
+			let dir = canonical_path(&key.path);
+			if let Ok(entries) = std::fs::read_dir(&dir) {
+				for entry in entries.flatten() {
+					let Ok(file_type) = entry.file_type() else {
+						continue;
+					};
+					if file_type.is_dir() {
+						continue;
+					}
+					let name = entry.file_name().to_string_lossy().into_owned();
+					if is_watchable_read_extension(&name) {
+						seen.insert(canonical_path(&gopath::join(&[&dir, &name])));
+					}
+				}
+			}
 			continue;
 		}
 		let mut watcher = TreeWatcher::new(&canonical_path(&key.path), &exclusions(&key, &artifacts));
@@ -428,7 +490,10 @@ fn worker(
 ) -> u8 {
 	let mut coordinator =
 		match SolutionCoordinator::new(ts_config_path, &project_compile_options(ts_config_path, &opts)) {
-			Ok(coordinator) => coordinator,
+			Ok(mut coordinator) => {
+				coordinator.set_track_reads(true);
+				coordinator
+			}
 			Err(error) => {
 				reporter.build_start(None);
 				reporter.build_end(&Outcome {
@@ -470,6 +535,9 @@ fn worker(
 					WatchKind::Rojo => recorded.add_rojo(&key, &filtered, error),
 					WatchKind::PackageFile | WatchKind::PackageDirectory => {
 						recorded.add_package_inputs(&key, &filtered, error);
+					}
+					WatchKind::ExternalDirectory => {
+						recorded.add_external_directory(&key, &filtered, error);
 					}
 					WatchKind::Macro | WatchKind::Transformer => {
 						recorded.add_watch_error(&key, &filtered, error);

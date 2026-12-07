@@ -1,9 +1,10 @@
 //! `solution_watch.go`: what a solution watch subscribes to, and the coordinator operations the
 //! watch loop (`rotor_cli::solution_watch`) drives: watch sets, asset drains and reloads.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rotor_support::{fsutil, gopath};
+use rotor_tsrs::{BuildReads, tspath};
 
 use crate::compile::Error;
 use crate::crossproject::path_within_any_root;
@@ -74,6 +75,8 @@ pub struct SolutionWatchSet {
 	pub macro_files: Vec<String>,
 	/// The physical entry files of configured transformer plugins.
 	pub transformer_files: Vec<String>,
+	/// Uncovered directories of files the last build read or probed.
+	pub external_directories: Vec<String>,
 }
 
 /// `WatchAssetEvent`
@@ -187,6 +190,35 @@ impl SolutionCoordinator {
 			set.package_inputs = Some(layout.watch_inputs(&dir, options.type_roots.as_deref().unwrap_or_default()));
 		}
 		set.macro_files = crate::macro_inputs::macro_watch_files(&project.config_path);
+		if self.track_reads
+			&& let Some(reads) = self.project_reads.get(&project.config_path)
+		{
+			let case_sensitive = rotor_tsrs::vfs::osvfs::fs().use_case_sensitive_file_names();
+			let native_dir = gopath::clean(&gopath::from_slash(&dir));
+			let canonical_dir = canonical_watch_directory(&native_dir);
+			let is_covered = |candidate: &str| directory_covered_by_roots(candidate, &set.root_dirs, case_sensitive);
+			let is_excluded = |candidate: &str| {
+				path_within_any_root(candidate, &set.artifact_directories)
+					|| path_within_any_root(&canonical_watch_directory(candidate), &set.artifact_directories)
+			};
+			let mut external = BTreeSet::new();
+			for candidate in compute_external_watch_dirs(&dir, reads, &is_covered, &is_excluded) {
+				let Some(existing) = resolve_existing_watch_dir(&candidate) else {
+					continue;
+				};
+				let canonical_existing = canonical_watch_directory(&existing);
+				if !can_watch_directory(&existing)
+					|| path_is_within(&existing, &native_dir, case_sensitive)
+					|| path_is_within(&canonical_existing, &canonical_dir, case_sensitive)
+					|| is_excluded(&existing)
+					|| is_covered(&existing)
+				{
+					continue;
+				}
+				external.insert(existing);
+			}
+			set.external_directories = external.into_iter().collect();
+		}
 		set
 	}
 
@@ -334,7 +366,237 @@ pub(crate) fn filter_solution_watch_artifacts(sets: &mut [SolutionWatchSet], can
 	for set in sets.iter_mut() {
 		set.rojo_directories
 			.retain(|path| !path_within_any_root(&canonical(path), &artifacts));
+		set.external_directories
+			.retain(|path| !path_within_any_root(&canonical(path), &artifacts));
 	}
+}
+
+/// Whether `dir` is deep enough under the OS root / user home directory to watch safely.
+#[must_use]
+pub fn can_watch_directory(dir: &str) -> bool {
+	let slash = gopath::to_slash(dir);
+	let components = tspath::get_path_components(&slash, "");
+	let length = components.len();
+	if length <= 2 {
+		return false;
+	}
+	let root_length = perceived_os_root_length_for_watching(&components);
+	length > root_length + 1
+}
+
+fn perceived_os_root_length_for_watching(components: &[String]) -> usize {
+	let length = components.len();
+	if length <= 1 {
+		return 1;
+	}
+	let root = components[0].as_bytes();
+	let mut index_after_os_root = 1;
+	let mut is_dos_style = root.len() >= 2 && tspath::is_volume_character(root[0]) && root[1] == b':';
+	if root != b"/" && !is_dos_style && length > 1 {
+		let second = components[1].as_bytes();
+		if second.len() >= 2 && tspath::is_volume_character(second[0]) && second.ends_with(b"$") {
+			if length == 2 {
+				return 2;
+			}
+			index_after_os_root = 2;
+			is_dos_style = true;
+		}
+	}
+	if is_dos_style && (index_after_os_root >= length || !components[index_after_os_root].eq_ignore_ascii_case("users"))
+	{
+		return index_after_os_root;
+	}
+	if index_after_os_root < length && components[index_after_os_root].eq_ignore_ascii_case("workspaces") {
+		return index_after_os_root + 1;
+	}
+	index_after_os_root + 1
+}
+
+/// Whether `path` has a source, declaration, script, JSON, or TOML extension watched in external
+/// directories.
+#[must_use]
+pub fn is_watchable_read_extension(path: &str) -> bool {
+	let base = gopath::base(path).to_ascii_lowercase();
+	[
+		".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".toml",
+	]
+	.iter()
+	.any(|ext| base.ends_with(ext))
+}
+
+fn is_probed_watch_extension(path: &str) -> bool {
+	let base = gopath::base(path).to_ascii_lowercase();
+	[".ts", ".tsx", ".mts", ".cts", ".json"]
+		.iter()
+		.any(|ext| base.ends_with(ext))
+}
+
+fn path_is_within(root: &str, path: &str, case_sensitive: bool) -> bool {
+	let (root, path) = if case_sensitive {
+		(root.to_owned(), path.to_owned())
+	} else {
+		(root.to_lowercase(), path.to_lowercase())
+	};
+	gopath::rel(&root, &path)
+		.is_ok_and(|rel| rel != ".." && !rel.starts_with(&format!("..{}", gopath::NATIVE.separator())))
+}
+
+fn is_strict_ancestor(ancestor: &str, child: &str, case_sensitive: bool) -> bool {
+	path_is_within(ancestor, child, case_sensitive) && !path_is_within(child, ancestor, case_sensitive)
+}
+
+fn is_symlink_or_reparse_point(path: &str) -> bool {
+	std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+		let file_type = metadata.file_type();
+		file_type.is_symlink() || cfg!(windows) && !(file_type.is_file() || file_type.is_dir())
+	})
+}
+
+fn directory_covered_by_roots(dir: &str, root_dirs: &[String], case_sensitive: bool) -> bool {
+	let clean_dir = gopath::clean(&gopath::from_slash(dir));
+	for root in root_dirs {
+		let clean_root = gopath::clean(&gopath::from_slash(root));
+		if !path_is_within(&clean_root, &clean_dir, case_sensitive) {
+			continue;
+		}
+		if is_symlink_or_reparse_point(&clean_root) {
+			continue;
+		}
+		let Ok(rel) = gopath::rel(&clean_root, &clean_dir) else {
+			continue;
+		};
+		if rel == "." {
+			return true;
+		}
+		let mut current = clean_root;
+		let mut covered = true;
+		for component in rel.split(gopath::NATIVE.separator()) {
+			if component.is_empty() || component == "." {
+				continue;
+			}
+			current = gopath::join(&[&current, component]);
+			if is_symlink_or_reparse_point(&current) {
+				covered = false;
+				break;
+			}
+		}
+		if covered {
+			return true;
+		}
+	}
+	false
+}
+
+fn resolve_existing_watch_dir(dir: &str) -> Option<String> {
+	let mut current = gopath::clean(&gopath::from_slash(dir));
+	loop {
+		if std::fs::metadata(&current).is_ok_and(|metadata| metadata.is_dir()) {
+			return Some(current);
+		}
+		let parent = gopath::dir(&current);
+		if parent == current {
+			return None;
+		}
+		current = parent;
+	}
+}
+
+fn has_missing_external_node_modules(dir: &str, clean_root: &str, canonical_root: &str, case_sensitive: bool) -> bool {
+	let mut current = gopath::clean(&gopath::from_slash(dir));
+	loop {
+		if path_is_within(clean_root, &current, case_sensitive)
+			|| path_is_within(canonical_root, &current, case_sensitive)
+		{
+			return false;
+		}
+		let base = gopath::base(&current);
+		let is_node_modules = if case_sensitive {
+			base == "node_modules"
+		} else {
+			base.eq_ignore_ascii_case("node_modules")
+		};
+		if is_node_modules && !std::fs::metadata(&current).is_ok_and(|metadata| metadata.is_dir()) {
+			return true;
+		}
+		let parent = gopath::dir(&current);
+		if parent == current {
+			return false;
+		}
+		current = parent;
+	}
+}
+
+/// Computes the uncovered parent directories to watch for files and probed paths read during a
+/// build, following tsrs's `compute_desired_watches` semantics.
+#[must_use]
+pub fn compute_external_watch_dirs(
+	project_root: &str,
+	reads: &BuildReads,
+	is_covered: &dyn Fn(&str) -> bool,
+	is_excluded: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+	let clean_root = gopath::clean(&gopath::from_slash(project_root));
+	let canonical_root = canonical_watch_directory(&clean_root);
+	let case_sensitive = rotor_tsrs::vfs::osvfs::fs().use_case_sensitive_file_names();
+	let mut selected: BTreeMap<String, String> = BTreeMap::new();
+	let mut checked_dirs: HashSet<String> = HashSet::new();
+
+	let mut consider = |path: &str, is_probe: bool| {
+		if is_probe && !is_probed_watch_extension(path) {
+			return;
+		}
+		let cleaned = gopath::clean(&gopath::from_slash(path));
+		let dir = gopath::dir(&cleaned);
+		if dir.is_empty() || dir == cleaned {
+			return;
+		}
+		let dedup_check = if case_sensitive {
+			format!("{is_probe}:{dir}")
+		} else {
+			format!("{is_probe}:{}", dir.to_lowercase())
+		};
+		if !checked_dirs.insert(dedup_check) {
+			return;
+		}
+		let canonical = canonical_watch_directory(&dir);
+		if is_probe
+			&& (!can_watch_directory(&dir)
+				|| is_strict_ancestor(&dir, &clean_root, case_sensitive)
+				|| is_strict_ancestor(&canonical, &canonical_root, case_sensitive)
+				|| has_missing_external_node_modules(&dir, &clean_root, &canonical_root, case_sensitive))
+		{
+			return;
+		}
+		if is_excluded(&dir) || is_excluded(&canonical) || is_covered(&dir) || is_covered(&canonical) {
+			return;
+		}
+		let key = if case_sensitive {
+			canonical
+		} else {
+			canonical.to_lowercase()
+		};
+		selected
+			.entry(key)
+			.and_modify(|existing| {
+				if !path_is_within(&clean_root, existing, case_sensitive)
+					&& path_is_within(&clean_root, &dir, case_sensitive)
+				{
+					existing.clone_from(&dir);
+				}
+			})
+			.or_insert(dir);
+	};
+
+	for path in &reads.files {
+		consider(path, false);
+	}
+	for path in &reads.probed_files {
+		consider(path, true);
+	}
+	let mut dirs: Vec<String> = selected.into_values().collect();
+	dirs.sort();
+	dirs.dedup();
+	dirs
 }
 
 /// `solutionWatchArtifactDirectories`
@@ -367,7 +629,8 @@ fn append_distinct_watch_directory(directories: &mut Vec<String>, directory: &st
 
 /// `canonicalWatchDirectory`: the symlink-resolved spelling, resolving the longest existing
 /// parent of a missing path. On Darwin the result is NFC, the path domain the watcher reports.
-pub(crate) fn canonical_watch_directory(directory: &str) -> String {
+#[must_use]
+pub fn canonical_watch_directory(directory: &str) -> String {
 	let directory = gopath::clean(&gopath::from_slash(directory));
 	let canonical = fsutil::eval_symlinks(&directory)
 		.unwrap_or_else(|_| gopath::join(&[&canonical_watch_directory_parent(&directory), &gopath::base(&directory)]));

@@ -148,6 +148,10 @@ impl SolutionBuildDrainer {
 		let mut options = project.options.clone();
 		options.ts_config_path.clone_from(&project.config_path);
 		options.defer_rojo_cache_persist = true;
+		if coordinator.track_reads {
+			options.track_reads = true;
+			options.skip_fast_noop = true;
+		}
 		let warm = Arc::clone(&self.warm);
 		options.on_compile_start = Some(Arc::new(move || {
 			warm.once.call_once(|| warm_transformer_workers(&warm.config_paths));
@@ -498,6 +502,28 @@ impl SolutionCoordinator {
 			}
 			if let Some(built) = &outcome.result {
 				merge_solution_build_result(&mut result, project, built);
+				if self.track_reads {
+					let reads = &built.read_files;
+					let changed = if outcome.err.is_none() {
+						let slot = self.project_reads.entry(project.config_path.clone()).or_default();
+						if *slot == *reads {
+							false
+						} else {
+							slot.clone_from(reads);
+							true
+						}
+					} else if reads.is_empty() {
+						false
+					} else {
+						let slot = self.project_reads.entry(project.config_path.clone()).or_default();
+						let before = slot.clone();
+						slot.merge(reads.clone());
+						*slot != before
+					};
+					if changed {
+						self.watch_sets.remove(&project.config_path);
+					}
+				}
 			}
 			let Some(state) = self.states.get_mut(&project.config_path) else {
 				continue;

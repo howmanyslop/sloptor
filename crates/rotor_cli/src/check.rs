@@ -184,7 +184,11 @@ fn check_on_large_stack(
 	let Some(program) = loaded.program else {
 		let mut pass = render_pass(&loaded.config_diagnostics, &compare_paths_options, render, 0);
 		if scoped {
-			pass.watch_files = vec![config_path];
+			let files: std::collections::BTreeSet<String> = std::iter::once(config_path)
+				.chain(loaded.read_files.files)
+				.map(|path| gopath::clean(&gopath::from_slash(&path)))
+				.collect();
+			pass.watch_files = files.into_iter().collect();
 		}
 		return (pass, None);
 	};
@@ -205,15 +209,32 @@ fn check_on_large_stack(
 	);
 	let warning = refresh_rotor_types(slash_dir, &file_names, program).err();
 	if scoped {
-		pass.watch_files = std::iter::once(config_path)
-			.chain(file_names.iter().cloned())
+		let files: std::collections::BTreeSet<String> = std::iter::once(config_path)
+			.chain(file_names)
+			.chain(loaded.read_files.files)
+			.chain(
+				loaded
+					.read_files
+					.probed_files
+					.into_iter()
+					.filter(|path| is_check_probed_watch_path(path)),
+			)
 			.chain(rotor_compile::macro_inputs::macro_input_files(
 				slash_dir,
 				program.source_files(),
 			))
+			.map(|path| gopath::clean(&gopath::from_slash(&path)))
 			.collect();
+		pass.watch_files = files.into_iter().collect();
 	}
 	(pass, warning)
+}
+
+fn is_check_probed_watch_path(path: &str) -> bool {
+	let base = gopath::base(path).to_ascii_lowercase();
+	[".ts", ".tsx", ".mts", ".cts", ".json"]
+		.iter()
+		.any(|ext| base.ends_with(ext))
 }
 
 fn render_pass(

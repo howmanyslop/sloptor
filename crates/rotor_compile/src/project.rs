@@ -266,6 +266,9 @@ pub struct ProjectOptions {
 	/// Skips the fast-noop check inside `build_project_with_options` (used when the caller already
 	/// checked [`crate::fast_noop::try_fast_noop_project`]).
 	pub skip_fast_noop: bool,
+	/// Records every file read or probed during this build into [`crate::output::BuildResult::read_files`].
+	pub track_reads: bool,
+	pub(crate) read_tracker: Option<Arc<rotor_tsrs::ReadTracker>>,
 	/// Re-emits every source after a configured transformer may have changed mid-build.
 	pub force_reemit: bool,
 	pub(crate) skip_global_diagnostics: bool,
@@ -327,7 +330,7 @@ pub fn new_project_program_with_options(
 		Arc::new(crate::solution_cache::ProjectParseCache::new(Arc::clone(cache), skip))
 			as Arc<dyn rotor_tsrs::project::SourceFileCache>
 	});
-	let program = load_program_cached(&dir, &config_path, &load_options, cache)?;
+	let program = load_program_cached(&dir, &config_path, &load_options, cache, opts.read_tracker.as_ref())?;
 	if opts.overlays.is_empty() {
 		return Ok((dir, program));
 	}
@@ -365,8 +368,15 @@ fn load_program_cached(
 	config_path: &str,
 	options: &rotor_tsrs::ProjectOptions,
 	cache: Option<Arc<dyn rotor_tsrs::project::SourceFileCache>>,
+	tracker: Option<&Arc<rotor_tsrs::ReadTracker>>,
 ) -> Result<&'static Program, Failure> {
-	match rotor_tsrs::project::load_project_in_cached(Path::new(config_path), Some(dir), options, cache) {
+	match rotor_tsrs::project::load_project_in_cached_with_reads(
+		Path::new(config_path),
+		Some(dir),
+		options,
+		cache,
+		tracker,
+	) {
 		Ok(project) => Ok(project.program),
 		Err(rotor_tsrs::LoadError::Config(diagnostics)) => Err(Failure::strings(
 			diagnostics,

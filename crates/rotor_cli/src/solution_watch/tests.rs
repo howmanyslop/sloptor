@@ -660,3 +660,44 @@ fn solution_watch_package_config_symlink_retarget() {
 	let output = read(root.join("out/main.luau"));
 	assert!(output.contains(".Mounted.Two"), "retargeted config is stale:\n{output}");
 }
+
+#[test]
+fn solution_watch_external_directory_ignores_build_artifacts_and_junk() {
+	let project = "/project/app/tsconfig.json";
+	let watched_dir = "/project/right";
+	let key = WatchKey::new(WatchKind::ExternalDirectory, project, watched_dir);
+
+	let mut events = SolutionWatchEvents::default();
+	events.add_external_directory(
+		&key,
+		&[
+			Event::delete("/project/right/.tsbuildinfo-gs1LA3.tmp"),
+			Event::update("/project/right/tsconfig.rbxtsc.tsbuildinfo"),
+			Event::update("/project/right/flamework.build"),
+			Event::update("/project/right/init.luau"),
+			Event::delete("/project/right/init.luau"),
+			Event::update("/project/right/subdir"),
+			Event::delete("/project/right/subdir"),
+			Event::update("/project/right"),
+		],
+		None,
+	);
+	assert!(
+		events.projects.is_empty() && events.paths.is_empty() && events.dead.is_empty(),
+		"unrelated external events triggered rebuild: {events:?}"
+	);
+
+	for relevant in [
+		Event::update("/project/right/index.d.ts"),
+		Event::delete("/project/right/index.d.ts"),
+		Event::update("/project/right/package.json"),
+		Event::delete("/project/right"),
+	] {
+		let mut events = SolutionWatchEvents::default();
+		events.add_external_directory(&key, std::slice::from_ref(&relevant), None);
+		assert!(
+			events.projects.contains(project) && events.paths.contains(&relevant.path),
+			"relevant external event {relevant:?} was ignored: {events:?}"
+		);
+	}
+}

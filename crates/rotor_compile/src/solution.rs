@@ -177,6 +177,10 @@ pub struct SolutionCoordinator {
 	pub(crate) metadata_stale: bool,
 	/// Each project's watch set until it is invalidated.
 	pub(crate) watch_sets: HashMap<String, SolutionWatchSet>,
+	/// Whether drains record per-project VFS reads for watch mode.
+	pub(crate) track_reads: bool,
+	/// Files read and probed by each project's last drain.
+	pub(crate) project_reads: HashMap<String, rotor_tsrs::BuildReads>,
 	/// Last resolved transformer entries, including temporarily missing files.
 	pub(crate) transformer_watch_files: HashMap<String, crate::solution_watch::TransformerWatchFiles>,
 	/// Projects that still need a full emit after a transformer entry changed.
@@ -712,6 +716,8 @@ impl SolutionCoordinator {
 			pending_projects: HashSet::new(),
 			metadata_stale: false,
 			watch_sets: HashMap::new(),
+			track_reads: false,
+			project_reads: HashMap::new(),
 			transformer_watch_files: HashMap::new(),
 			pending_transformer_rebuilds: HashSet::new(),
 			builders,
@@ -720,6 +726,11 @@ impl SolutionCoordinator {
 			#[cfg(test)]
 			satisfied_validator: None,
 		})
+	}
+
+	/// Enables or disables per-project VFS read tracking for watch mode.
+	pub const fn set_track_reads(&mut self, on: bool) {
+		self.track_reads = on;
 	}
 
 	/// The solution graph.
@@ -887,6 +898,8 @@ impl SolutionCoordinator {
 		self.pending_projects = HashSet::new();
 		self.metadata_stale = false;
 		self.watch_sets = HashMap::new();
+		self.project_reads
+			.retain(|project, _| self.states.contains_key(project));
 		self.transformer_watch_files
 			.retain(|project, _| self.states.contains_key(project));
 		self.pending_transformer_rebuilds
