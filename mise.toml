@@ -474,6 +474,9 @@ flag "--channel <channel>" {
 	help "Baseline channel: stable excludes prereleases; all includes them"
 	choices "stable" "all"
 }
+flag "--changelog" {
+	help "Also update CHANGELOG.md; needs an Unreleased section in that file"
+}
 flag "--changelog-path <changelog_path>" {
 	help "Changelog destination relative to the repository root"
 }
@@ -511,7 +514,8 @@ complete "tag" run="git tag --sort=-creatordate 2>/dev/null"
 complete "prev_tag" run="git tag --sort=-creatordate 2>/dev/null"
 """
 run = """
-set -- generate --config communique.toml --github-release --changelog "${usage_tag?}" --max-tokens "${usage_max_tokens:-131072}"
+set -- generate --config communique.toml --github-release "${usage_tag?}" --max-tokens "${usage_max_tokens:-131072}"
+if [ "${usage_changelog:-}" = true ]; then set -- "$@" --changelog; fi
 if [ -n "${usage_prev_tag:-}" ]; then set -- "$@" "$usage_prev_tag"; fi
 if [ -n "${usage_draft:-}" ]; then set -- "$@" --draft "$usage_draft"; fi
 if [ -n "${usage_review_report:-}" ]; then set -- "$@" --review-report "$usage_review_report"; fi
