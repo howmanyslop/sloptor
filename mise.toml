@@ -536,5 +536,18 @@ if [ -n "${usage_base_url:-}" ]; then set -- "$@" --base-url "$usage_base_url"; 
 if [ -n "${usage_header:-}" ]; then eval "for v in $usage_header; do set -- \\"\\$@\\" --header \\"\\$v\\"; done"; fi
 if [ -n "${usage_output:-}" ]; then set -- "$@" --output "$usage_output"; fi
 
-GITHUB_TOKEN="$(gh auth token)" OPENAI_API_KEY="${OPENAI_API_KEY:-$OPENROUTER_API_KEY}" communique "$@"
+status=0
+GITHUB_TOKEN="$(gh auth token)" OPENAI_API_KEY="${OPENAI_API_KEY:-$OPENROUTER_API_KEY}" communique "$@" || status=$?
+
+# Starlight needs a frontmatter title. Turn the guide's leading H1 into one.
+guide="${usage_migration_guide:-}"
+if [ "$status" -eq 0 ] && [ -n "$guide" ] && [ "$(head -n 1 "$guide")" != "---" ]; then
+	title="$(head -n 1 "$guide" | sed "s/^# //; s/'/''/g")"
+	{
+		printf -- "---\ntitle: '%s'\n---\n" "$title"
+		tail -n +2 "$guide"
+	} >"$guide.tmp" && mv "$guide.tmp" "$guide"
+fi
+
+exit "$status"
 """
