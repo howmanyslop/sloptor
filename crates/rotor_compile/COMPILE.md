@@ -163,9 +163,10 @@ Outside the Go file map:
     exist, rather than against a rebuilt manifest (`state_matches_manifest`). Reference validation reads the same disk caches, read-only.
   - A build that selected no files does not collect the Flamework inputs and the salt a second
     time after the pipeline; nothing changed them.
-  - A transform's input program and, once its declarations are emitted, the original program
-    drop their checkers when the transform's output replaces them (tsrs patch 0009,
-    `release_checkers`); `ProgramScope` would otherwise hold them to the end of the build.
+  - A transform's input program and, once its declarations are emitted and any deferred cold
+    manifest does not need its checkers, the original program drop their checkers when the
+    transform's output replaces them (tsrs patch 0009, `release_checkers`); `ProgramScope` would
+    otherwise hold them to the end of the build.
     Go's collector frees them once the programs are unreachable. `rotor_tsrs` binds every
     program it derives as it makes it, so no file's symbols live in a checker's region. A held
     checker, or a later request for one, panics, and in tsrs's poison mode

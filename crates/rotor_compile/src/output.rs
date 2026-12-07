@@ -29,8 +29,9 @@ use crate::flamework_pipeline::{FlameworkPipeline, prepare_flamework_pipeline, r
 use crate::incremental_flamework::flamework_incremental_inputs;
 use crate::incremental_manifest::{
 	IncrementalManifest, build_incremental_manifest_with_stamps, encode_incremental_manifest,
-	normalize_source_file_path, prune_missing_outputs, read_incremental_manifest, same_incremental_manifest,
-	select_incremental_source_files, write_incremental_manifest, write_incremental_manifest_data,
+	incremental_manifest_needs_checker, normalize_source_file_path, prune_missing_outputs, read_incremental_manifest,
+	same_incremental_manifest, select_incremental_source_files, write_incremental_manifest,
+	write_incremental_manifest_data,
 };
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
 use crate::incremental_signature::{narrow_selection_by_declaration_signature, recovered_input_paths};
@@ -531,15 +532,18 @@ fn build_after_copy(
 	if let Some(timings) = timings {
 		timings.set_source_counts(source_files.len(), selected_files.len());
 	}
-	// rotor-rs: the original program is past its last check once a transform replaced it and its
-	// declarations are emitted, so its checkers go before the replacing program's fill up.
+	// rotor-rs: the original program is past its last check once a transform replaced it, its
+	// declarations are emitted, and any deferred cold manifest does not need its checkers, so its
+	// checkers go before the replacing program's fill up.
 	let declarations_ready = !original_program.options().get_emit_declarations()
 		|| signature_declarations.is_some()
 		|| pipeline_opts
 			.declaration_prefetch
 			.as_ref()
 			.is_some_and(|prefetch| prefetch.has_result());
-	if declarations_ready && !std::ptr::eq(*program, original_program) {
+	let manifest_needs_original_checkers =
+		defer_cold_manifest && incremental_manifest_needs_checker(original_program, source_files);
+	if declarations_ready && !manifest_needs_original_checkers && !std::ptr::eq(*program, original_program) {
 		crate::flamework_pipeline::release_transformed_checkers(original_program);
 	}
 
@@ -645,7 +649,11 @@ fn build_after_copy(
 					Ok(Vec::new()),
 				)
 			};
-			let deferred = cold_manifest.and_then(|handle| handle.join().ok());
+			let deferred = cold_manifest.map(|handle| {
+				handle
+					.join()
+					.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+			});
 			(write_result, declaration_result, deferred)
 		})
 	} else {
