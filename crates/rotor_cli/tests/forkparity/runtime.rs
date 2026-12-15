@@ -331,7 +331,7 @@ fn run_behavioral_suite(tools: &RuntimeTools) {
 	for rel in runtime_suite_source_rels(&base_project) {
 		copy_file(&base_project.join("src").join(&rel), &project.join("src").join(&rel));
 	}
-	// Rotor extensions rbxtsc rejects (loop labels): runtime specs with no golden.
+	// Rotor extensions rbxtsc rejects (loop labels) and Rotor corrections: runtime specs with no golden.
 	let rotor_specs = root.join("testdata/conformance/rotor");
 	for name in read_tree(&rotor_specs, &|path| path.ends_with(".spec.ts") && !path.contains('/')).keys() {
 		copy_file(&rotor_specs.join(name), &project.join("src/tests").join(name));

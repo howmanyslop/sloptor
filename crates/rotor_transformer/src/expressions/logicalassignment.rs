@@ -35,9 +35,12 @@ fn transform_coalescing_assignment_expression(
 
 /// `transformLogicalAndAssignmentExpression` (L38-76) and
 /// `transformLogicalOrAssignmentExpression` (L78-116): capture a `_condition` temp from the
-/// writable, truthiness-test the original writable (not the temp), assign the right side to the
-/// temp inside the if, then write the temp back unconditionally (a redundant self-assignment
-/// when the branch was not taken; upstream quirk, ported verbatim). `||=` negates the test.
+/// writable and assign the right side to the temp inside the if. `||=` negates the test.
+///
+/// An identifier target keeps upstream's shape: test the identifier, then write the temp back
+/// unconditionally. A property or element target is a correction to upstream, which reads it
+/// twice and stores on both paths: test the temp, store inside the if, and yield the temp, so
+/// the target is read once and stored only when assigned.
 fn transform_logical_and_or_assignment_expression(
 	state: &mut State<'_>,
 	left: P<Node>,
@@ -49,14 +52,20 @@ fn transform_logical_and_or_assignment_expression(
 	let (value, value_prereqs) = state.capture(|state| transform_expression(state, right));
 
 	let condition_id = state.push_to_var(Some(writable), "condition");
+	let member_target = !state.ast.kind(writable).is_any_identifier();
 
 	let if_statements = state.ast.new_list();
 	state.ast.list_push_list(if_statements, value_prereqs);
 	let assignment = state.ast.assignment(condition_id, AssignmentOperator::Assign, value);
 	state.ast.list_push(if_statements, assignment);
+	if member_target {
+		let store = state.ast.assignment(writable, AssignmentOperator::Assign, condition_id);
+		state.ast.list_push(if_statements, store);
+	}
 
 	let left_type = state.get_type(left);
-	let mut condition = create_truthiness_checks(state, writable, left, left_type);
+	let tested = if member_target { condition_id } else { writable };
+	let mut condition = create_truthiness_checks(state, tested, left, left_type);
 	if negate {
 		condition = state.ast.unary(UnaryOperator::Not, condition);
 	}
@@ -65,6 +74,9 @@ fn transform_logical_and_or_assignment_expression(
 	let statement = state.ast.if_statement(condition, if_statements, Some(else_body.into()));
 	state.prereq(statement);
 
+	if member_target {
+		return condition_id;
+	}
 	let write_back = state.ast.assignment(writable, AssignmentOperator::Assign, condition_id);
 	state.prereq(write_back);
 
@@ -72,7 +84,7 @@ fn transform_logical_and_or_assignment_expression(
 }
 
 /// `transformLogicalOrCoalescingAssignmentExpression` (L118-130): operator-token dispatch; the
-/// returned writable is the expression's value (a re-read of the target).
+/// returned node is the expression's value.
 pub fn transform_logical_or_coalescing_assignment_expression(state: &mut State<'_>, node: P<Node>) -> NodeId {
 	let expression = node.as_binary_expression();
 	let (left, right, operator) = (expression.left, expression.right(), expression.operator_token);
