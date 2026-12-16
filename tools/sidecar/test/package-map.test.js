@@ -11,7 +11,7 @@ const typescriptPath = require.resolve("typescript");
 const packageMapSupported = process.allowedNodeEnvironmentFlags.has("--experimental-package-map");
 
 function createProject(t) {
-  const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotor-package-map-"));
+  const workspaceDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rotor-package-map-")));
   t.after(() => fs.rmSync(workspaceDir, { recursive: true, force: true }));
   const projectDir = path.join(workspaceDir, "packages", "logger");
   fs.mkdirSync(projectDir, { recursive: true });

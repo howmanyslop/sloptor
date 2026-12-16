@@ -27,7 +27,7 @@ jactionlint = "latest"
 luau = "latest"
 mr-boxington = { version = "latest", workflow = "release.yml@refs/heads/main" }
 ni = "latest"
-node = "22"
+node = "26"
 pkl = "latest"
 pnpm = "12.25.1"
 rumdl = "latest"
