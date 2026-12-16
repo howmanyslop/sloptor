@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Security updates only. Raise the limit to also get version updates.
+    open-pull-requests-limit: 0
+    # Vendored upstream sources, kept as reference only.
+    exclude-paths:
+      - "reference/**"
