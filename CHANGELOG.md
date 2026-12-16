@@ -1,5 +1,19 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.1] - 2026-12-16
+
+Watch mode now rebuilds for edits in external directories that the last build read, and builds no longer panic or hang in two cases. `&&=`, `||=`, and used `??=` on property and element targets now emit different Luau, which diverges from `rbxtsc 3.0.0`.
+
+### 🐞 Fixed
+
+- **sloptor build**: Watch mode now rebuilds when a file outside the project tree that the last build read changes, such as a linked package's `out/index.d.ts`, except build output like `.tsbuildinfo`. Previously those edits triggered no rebuild. - by @howmanysmall in [#213](https://github.com/howmanyslop/sloptor/pull/213)
+- **sloptor build**: A cold incremental build of a project with a string module augmentation, such as `declare module "./target"`, and an ambient module declaration no longer panics while it writes the incremental manifest. Previously it panicked on a released type checker. - by @howmanysmall in [#212](https://github.com/howmanyslop/sloptor/pull/212)
+- **sloptor build**: A worker panic in a source parse, package layout build, or Rojo package walk no longer leaves other workers blocked, so the panic propagates instead of hanging. Previously waiting workers hung. - by @howmanysmall in [#220](https://github.com/howmanyslop/sloptor/pull/220)
+
+### 🔧 Changed
+
+- **emit**: `&&=`, `||=`, and used `??=` on property or element targets now emit `local _condition = h.f` and test `if _condition then`, storing only inside the branch. Previously `&&=` tested `if h.f then` and stored on both paths, diverging from `rbxtsc 3.0.0`. - by @christopher-buss in [#232](https://github.com/howmanyslop/sloptor/pull/232)
+
 ## [v3.0.0] - 2026-12-07
 
 Watch mode for `sloptor build` and `sloptor check` now sees edits outside the project tree, and two `sloptor build` failures are fixed: a panic in cold incremental builds and a hang after a worker panic.
@@ -450,6 +464,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.1]: https://github.com/howmanyslop/sloptor/compare/v3.0.0...v3.0.1
 [v3.0.0]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.8...v3.0.0
 [v3.0.0-beta.8]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.7...v3.0.0-beta.8
 [v3.0.0-beta.7]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.5...v3.0.0-beta.7
