@@ -129,7 +129,13 @@ pub(crate) fn find_package_json(directory: &str) -> String {
 	}
 }
 
-pub(crate) fn load_project_build_info(project_directory: &str, package_directory: &str) -> Result<BuildInfo, Error> {
+/// The project's `flamework.build`: the one in `project_directory`, else, when that one does not
+/// exist, the one in `package_directory`, else a new build info.
+///
+/// # Errors
+///
+/// The build info cannot be read or is not valid.
+pub fn load_project_build_info(project_directory: &str, package_directory: &str) -> Result<BuildInfo, Error> {
 	let mut path = gopath::join(&[project_directory, "flamework.build"]);
 	if std::fs::metadata(&path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 		&& project_directory != package_directory
