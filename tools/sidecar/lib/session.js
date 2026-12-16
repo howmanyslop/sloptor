@@ -124,6 +124,10 @@ class SidecarProjectSession {
     this.rootLimitDisabled = false;
     this.parsed = undefined;
     this.service = undefined;
+    // tsBuildInfoFile is the build-info file rotor writes, which the program
+    // reports in place of the config's own: Flamework discards its recorded
+    // build info when the file its options name does not exist.
+    this.tsBuildInfoFile = undefined;
     // programRequired latches once a plugin reads the program it was handed,
     // so later requests skip straight to the LanguageService.
     this.programRequired = false;
@@ -259,7 +263,7 @@ class SidecarProjectSession {
   parseOptionsOnly() {
     const parsed = this.ts.getParsedCommandLineOfConfigFile(
       this.tsConfigPath,
-      {},
+      this.optionsToExtend(),
       { ...createParseHost(this, this.ts), readDirectory: () => [] },
     );
     if (!parsed) {
@@ -269,10 +273,14 @@ class SidecarProjectSession {
     return { ...parsed, errors: parsed.errors.filter((diagnostic) => diagnostic.code !== noInputs) };
   }
 
+  optionsToExtend() {
+    return this.tsBuildInfoFile === undefined ? {} : { tsBuildInfoFile: this.tsBuildInfoFile };
+  }
+
   refreshParsedConfig(createService = true) {
     const parsed = this.ts.getParsedCommandLineOfConfigFile(
       this.tsConfigPath,
-      {},
+      this.optionsToExtend(),
       createParseHost(this, this.ts),
     );
     if (!parsed) {
@@ -511,6 +519,7 @@ class SidecarProjectSession {
       }
 
       this.rebases.clear();
+      this.tsBuildInfoFile = request.tsBuildInfoFile;
       for (const changedFile of request.changedFiles) {
         const actualPath = this.updateFile(changedFile.fileName, changedFile.text);
         if (changedFile.rebase) {
@@ -723,6 +732,9 @@ function validateRequest(request) {
   }
   if (request.rootFileNames !== undefined && (!Array.isArray(request.rootFileNames) || !request.rootFileNames.every((fileName) => typeof fileName === "string"))) {
     return createRequestDiagnostic("rootFileNames must be an array of strings when present");
+  }
+  if (request.tsBuildInfoFile !== undefined && typeof request.tsBuildInfoFile !== "string") {
+    return createRequestDiagnostic("tsBuildInfoFile must be a string when present");
   }
   if (!Array.isArray(request.changedFiles)) {
     return createRequestDiagnostic("changedFiles must be an array");

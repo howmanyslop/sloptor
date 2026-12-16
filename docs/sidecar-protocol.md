@@ -109,6 +109,7 @@ Each request must be a single JSON object with `protocol: 1`.
     "C:/abs/project/src/example.ts",
     "C:/abs/project/src/globals.d.ts"
   ],
+  "tsBuildInfoFile": "C:/abs/project/out/tsconfig.rbxtsc.tsbuildinfo",
   "changedFiles": [
     {
       "fileName": "C:/abs/project/src/example.ts",
@@ -131,6 +132,15 @@ Within a session the root limit only ever widens, and the first request that
 omits it drops the limit for good. Source edits in watch mode reuse the warm
 worker, so a limit that shrank between those rebuilds would throw the program
 away each time.
+
+`tsBuildInfoFile` is optional. When present, the worker's program reports it as
+the `tsBuildInfoFile` compiler option in place of the config's own. Rotor sends
+it only when the config sets that option, and sends the incremental build-info
+file it writes, which has a `.rbxtsc` infix: Flamework discards the build info
+it recorded when the file that option names does not exist.
+
+Each transform request sets the option again: a later transform request in the
+same session that omits `tsBuildInfoFile` gets the config's own value back.
 
 `transformSources` is required and must be a boolean. There is no declaration
 mode: the worker only ever transforms sources.
