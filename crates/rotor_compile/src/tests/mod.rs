@@ -35,6 +35,7 @@ mod imports;
 mod incremental;
 mod incremental_flamework;
 mod incremental_flamework_build;
+mod incremental_paths;
 mod incremental_plugin_salt;
 mod incremental_signature;
 mod incremental_signature_build;

@@ -184,54 +184,67 @@ pub(crate) fn incremental_path_encoder<'a>(dir: &str, program: Option<&'a Progra
 			return best;
 		}
 		let mut best_link: Option<String> = None;
-		let first = normalize_source_file_path(name);
-		let mut queue = vec![first.clone()];
-		let mut seen = FxHashSet::from_iter([first]);
-		let mut depth = 0;
-		while depth < aliases.len() && !queue.is_empty() {
-			let mut next = Vec::new();
-			for current in &queue {
-				let mut ancestor = current.clone();
-				loop {
-					if let Some(links) = aliases.get(&canonical(&ancestor)) {
-						for link in links {
-							let rel = gopath::rel(&ancestor, current).unwrap_or_default();
-							let candidate = gopath::join(&[link, &rel]);
-							if !seen.insert(candidate.clone()) {
-								continue;
-							}
-							next.push(candidate.clone());
-							let candidate_relative = encode_project_relative(&candidate);
-							if let Some(store_suffix) =
-								path_after_segments(&candidate_relative, &["node_modules", ".pnpm"])
-								&& (is_project_local || in_virtual_store)
-								&& !store_suffix.starts_with("node_modules/")
-							{
-								continue;
-							}
-							if best_link
-								.as_ref()
-								.is_none_or(|best_link| less_incremental_path(&candidate_relative, best_link))
-							{
-								best = encode_relative(&candidate);
-								best_link = Some(candidate_relative);
-							}
-						}
-					}
-					let parent = gopath::dir(&ancestor);
-					if parent == ancestor {
-						break;
-					}
-					ancestor = parent;
-				}
+		for candidate in alias_spellings(&aliases, &canonical, name) {
+			let candidate_relative = encode_project_relative(&candidate);
+			if let Some(store_suffix) = path_after_segments(&candidate_relative, &["node_modules", ".pnpm"])
+				&& (is_project_local || in_virtual_store)
+				&& !store_suffix.starts_with("node_modules/")
+			{
+				continue;
 			}
-			queue = next;
-			depth += 1;
+			if best_link
+				.as_ref()
+				.is_none_or(|best_link| less_incremental_path(&candidate_relative, best_link))
+			{
+				best = encode_relative(&candidate);
+				best_link = Some(candidate_relative);
+			}
 		}
 		encoded.borrow_mut().insert(name.to_owned(), best.clone());
 		best
 	};
 	Box::new(move |name: &str| recurse(name, &encode_inner))
+}
+
+/// Every spelling of `name` reached by mapping a real directory to its links, level by level, in
+/// the order found.
+pub(crate) fn alias_spellings(
+	aliases: &FxHashMap<String, Vec<String>>,
+	canonical: &dyn Fn(&str) -> String,
+	name: &str,
+) -> Vec<String> {
+	let mut spellings = Vec::new();
+	let first = normalize_source_file_path(name);
+	let mut queue = vec![first.clone()];
+	let mut seen = FxHashSet::from_iter([first]);
+	let mut depth = 0;
+	while depth < aliases.len() && !queue.is_empty() {
+		let mut next = Vec::new();
+		for current in &queue {
+			let mut ancestor = current.clone();
+			loop {
+				if let Some(links) = aliases.get(&canonical(&ancestor)) {
+					for link in links {
+						let rel = gopath::rel(&ancestor, current).unwrap_or_default();
+						let candidate = gopath::join(&[link, &rel]);
+						if !seen.insert(candidate.clone()) {
+							continue;
+						}
+						next.push(candidate.clone());
+						spellings.push(candidate);
+					}
+				}
+				let parent = gopath::dir(&ancestor);
+				if parent == ancestor {
+					break;
+				}
+				ancestor = parent;
+			}
+		}
+		queue = next;
+		depth += 1;
+	}
+	spellings
 }
 
 /// An encoder that encodes a template's prefix with itself.
