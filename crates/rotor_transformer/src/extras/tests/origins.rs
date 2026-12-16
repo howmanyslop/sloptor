@@ -802,17 +802,23 @@ fn logical_assignment_operator_origins() {
 
 #[test]
 fn logical_assignment_member_target_origins() {
-	for operator in ["??=", "&&=", "||="] {
-		let source = format!("declare const h: {{ f: boolean }};\nh.f {operator} false;");
+	let cases = [
+		("??=", "h.f ??= false;", 0, false),
+		("&&=", "h.f &&= false;", 0, true),
+		("||=", "h.f ||= false;", 0, true),
+		("used ??=", "const r = (h.f ??= false);", 11, true),
+	];
+	for (operator, line, column, reads_into_temp) in cases {
+		let source = format!("declare const h: {{ f?: boolean }};\n{line}");
 		with_expression_origin_state(&source, true, |state| {
 			let statements = file_statements(state);
 			let ast = &state.ast;
-			let target = position(1, 0);
+			let target = position(1, column);
 			let mut reads = Vec::new();
 			let mut stores = Vec::new();
 			let mut condition = None;
 			for statement in ast.list_to_vec(statements) {
-				if ast.get::<VariableDeclaration>(statement).is_some() {
+				if reads.is_empty() && ast.get::<VariableDeclaration>(statement).is_some() {
 					reads.push(origin(ast, declaration_right(ast, statement)).map(|origin| origin.start));
 				}
 				if let Some(branch) = ast.get::<IfStatement>(statement) {
@@ -827,13 +833,13 @@ fn logical_assignment_member_target_origins() {
 					}
 				}
 			}
-			let want_operator = position(1, 4);
+			let want_operator = position(1, column + 4);
 			assert!(
 				condition.is_some_and(|origin| origin.start == want_operator && origin.operator == Some(want_operator)),
 				"{operator}: condition origin = {condition:?}, want start and operator {want_operator:?}"
 			);
 			assert_eq!(stores, [Some(target)], "{operator}: the store maps to the target");
-			let want_reads: &[Option<Position>] = if operator == "??=" { &[] } else { &[Some(target)] };
+			let want_reads: &[Option<Position>] = if reads_into_temp { &[Some(target)] } else { &[] };
 			assert_eq!(reads, want_reads, "{operator}: the read maps to the target");
 		});
 	}

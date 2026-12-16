@@ -44,8 +44,10 @@ and fall-through instead of dropping all clauses after `default`. Switches with
 
 The logical assignment correction is also an intentional byte-parity exception:
 for `&&=` and `||=` on a property or element target, Rotor reads the target once,
-tests that value, and stores only when it assigns, as JavaScript does. Identifier
-targets retain their existing output.
+tests that value, and stores only when it assigns, as JavaScript does. A `??=` on
+such a target whose value is used also reads it once and yields the value read or
+assigned; `testdata/diff/golden/39_mixed3c.luau` includes this. Identifier targets
+and statement-position `??=` retain their existing output.
 
 ## Working on the documentation
 

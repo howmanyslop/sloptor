@@ -126,10 +126,12 @@ do
 		return found
 	end)
 	function Panel:render()
-		if self.cache == nil then
-			self.cache = labels
+		local _condition = self.cache
+		if _condition == nil then
+			_condition = labels
+			self.cache = _condition
 		end
-		local entries = (self.cache)
+		local entries = _condition
 		local children = {}
 		for slot, title in entries do
 			local _arg0 = React.createElement(Card, {
@@ -143,11 +145,11 @@ do
 			title = self.props.header,
 		}
 		local _left = "order"
-		local _condition = self.props.accent
-		if _condition == nil then
-			_condition = 0
+		local _condition_1 = self.props.accent
+		if _condition_1 == nil then
+			_condition_1 = 0
 		end
-		_object[_left] = _condition
+		_object[_left] = _condition_1
 		local shared = _object
 		local _array = {}
 		local _length = #_array
