@@ -855,22 +855,121 @@ if holder.m == nil then
 	holder.m = 3
 end
 local _condition = holder.n
-local _value = holder.n
-if not (_value ~= 0 and _value == _value and _value) then
+if not (_condition ~= 0 and _condition == _condition and _condition) then
 	_condition = 4
+	holder.n = _condition
 end
-holder.n = _condition
 local _condition_1 = holder.n
-local _value_1 = holder.n
-if _value_1 ~= 0 and _value_1 == _value_1 and _value_1 then
+if _condition_1 ~= 0 and _condition_1 == _condition_1 and _condition_1 then
 	_condition_1 = 6
+	holder.n = _condition_1
 end
-holder.n = _condition_1
-if holder.m == nil then
-	holder.m = 9
+local _condition_2 = holder.m
+if _condition_2 == nil then
+	_condition_2 = 9
+	holder.m = _condition_2
 end
-local m = (holder.m)
+local m = _condition_2
 print(t1, t2, holder, p, q, r, m)
+";
+	assert_eq!(render_source(source), want);
+}
+
+/// `&&=` and `||=` over property and element targets read the target once, test that value, and
+/// store only on the assigning path; the object and key are evaluated once.
+#[test]
+fn logical_and_or_assignment_reads_member_targets_once() {
+	let source = "declare function g(): boolean;
+declare function getH(): { f: boolean };
+declare function key(): string;
+declare const h: { f: boolean };
+declare const t: Record<string, boolean>;
+declare const k: string;
+h.f &&= g();
+h.f ||= g();
+t[k] &&= g();
+getH().f ||= g();
+t[key()] &&= g();
+const r = (h.f ||= g());
+print(r);
+";
+	let want = "local _condition = h.f
+if _condition then
+	_condition = g()
+	h.f = _condition
+end
+local _condition_1 = h.f
+if not _condition_1 then
+	_condition_1 = g()
+	h.f = _condition_1
+end
+local _condition_2 = t[k]
+if _condition_2 then
+	_condition_2 = g()
+	t[k] = _condition_2
+end
+local _exp = getH()
+local _condition_3 = _exp.f
+if not _condition_3 then
+	_condition_3 = g()
+	_exp.f = _condition_3
+end
+local _index = key()
+local _condition_4 = t[_index]
+if _condition_4 then
+	_condition_4 = g()
+	t[_index] = _condition_4
+end
+local _condition_5 = h.f
+if not _condition_5 then
+	_condition_5 = g()
+	h.f = _condition_5
+end
+local r = _condition_5
+print(r)
+";
+	assert_eq!(render_source(source), want);
+}
+
+/// A used `??=` over a property or element target reads the target once and yields the value
+/// read or assigned; as a statement it keeps its single-read form.
+#[test]
+fn coalescing_assignment_value_reads_member_targets_once() {
+	let source = "declare function g(): number;
+declare function getH(): { f?: number };
+declare function key(): string;
+declare const h: { f?: number };
+declare const t: Record<string, number | undefined>;
+h.f ??= g();
+const a = (h.f ??= g());
+const b = (getH().f ??= g());
+const c = (t[key()] ??= g());
+print(a, b, c);
+";
+	let want = "if h.f == nil then
+	h.f = g()
+end
+local _condition = h.f
+if _condition == nil then
+	_condition = g()
+	h.f = _condition
+end
+local a = _condition
+local _exp = getH()
+local _condition_1 = _exp.f
+if _condition_1 == nil then
+	_condition_1 = g()
+	_exp.f = _condition_1
+end
+local b = _condition_1
+local _index = key()
+local _condition_2 = t[_index]
+if _condition_2 == nil then
+	_condition_2 = g()
+	t[_index] = _condition_2
+end
+local c = _condition_2
+print(a, b, c)
 ";
 	assert_eq!(render_source(source), want);
 }

@@ -42,6 +42,13 @@ case before executing bodies in source order. This preserves JavaScript matching
 and fall-through instead of dropping all clauses after `default`. Switches with
 `default` last retain their existing output.
 
+The logical assignment correction is also an intentional byte-parity exception:
+for `&&=` and `||=` on a property or element target, Rotor reads the target once,
+tests that value, and stores only when it assigns, as JavaScript does. A `??=` on
+such a target whose value is used also reads it once and yields the value read or
+assigned; `testdata/diff/golden/39_mixed3c.luau` includes this. Identifier targets
+and statement-position `??=` retain their existing output.
+
 ## Working on the documentation
 
 The site is an Astro Starlight package in [`documentation/`](https://github.com/howmanyslop/sloptor/blob/main/documentation/). The command reference is generated from the CLI by `sloptor gen-docs`, which the docs `dev`, `check`, and `build` scripts run first:
@@ -73,6 +80,6 @@ The tag triggers the `release` GitHub Actions workflow, which verifies the tag, 
 
 ## Ground rules
 
-- **Byte-parity is law**: except for the documented try-exit and switch corrections above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
+- **Byte-parity is law**: except for the documented try-exit, switch, and logical assignment corrections above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
 - `third_party/tsrs` is a generated mirror — never edit it by hand; re-vendor with `mise run tsrs:mirror`.
 - `mise run rust:check` must be clean before commits.
