@@ -243,6 +243,8 @@ fn legacy_flamework_globs_survive_incremental_builds_with_ts_build_info_file() {
 	)
 	.expect("rename");
 	step("rename", &["a", "c"]);
+	std::fs::remove_file(temp.join("src/server/features/a/component.ts")).expect("remove");
+	step("delete", &["c"]);
 
 	std::fs::remove_file(temp.join("flamework.build")).expect("remove flamework.build");
 	temp.write("src/shared/unrelated.ts", "export const unrelated = 2;\n");
@@ -251,6 +253,32 @@ fn legacy_flamework_globs_survive_incremental_builds_with_ts_build_info_file() {
 		error.is_some() && diags.iter().any(|diag| diag.contains("dirty environment")),
 		"missing flamework.build with build info: {error:?} {diags:?}"
 	);
+}
+
+/// Catches a warm build with `declaration` on that narrows by declaration signature and drops the
+/// file that calls `addPathsGlob` when a build only deletes a matching file.
+#[test]
+fn legacy_flamework_globs_drop_deleted_match_with_declaration() {
+	let (temp, _sessions) = legacy_flamework_glob_fixture(true);
+	let config = std::fs::read_to_string(temp.join("tsconfig.json")).expect("read tsconfig");
+	temp.write(
+		"tsconfig.json",
+		config.replace(
+			"\"incremental\": true,",
+			"\"incremental\": true,\n\t\t\"declaration\": true,",
+		),
+	);
+	temp.write("src/server/features/b/component.ts", "export const feature = \"b\";\n");
+	let dir = temp.dir();
+	let step = |step: &str, want: &[&str]| {
+		let (diags, error) = build_in_new_worker(&dir);
+		assert!(error.is_none() && diags.is_empty(), "{step}: {error:?} {diags:?}");
+		check_feature_globs(&temp, step, want);
+	};
+
+	step("initial build", &["a", "b"]);
+	std::fs::remove_file(temp.join("src/server/features/b/component.ts")).expect("remove");
+	step("delete", &["a"]);
 }
 
 /// Catches the plugin rejecting a missing `flamework.build` when the tsconfig does not set

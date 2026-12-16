@@ -25,6 +25,7 @@ use crate::copyfilesgate::{
 use crate::declaration_prefetch::DeclarationPrefetch;
 use crate::declmap::shift_declaration_map_columns;
 use crate::declpaths::{DeclarationPathRewriter, TextEdit, apply_text_edits, non_overlapping_text_edits};
+use crate::flamework_config::project_uses_legacy_flamework_transformer;
 use crate::flamework_pipeline::{FlameworkPipeline, prepare_flamework_pipeline, run_compile_pipeline_with_options};
 use crate::incremental_flamework::flamework_incremental_inputs;
 use crate::incremental_manifest::{
@@ -34,7 +35,9 @@ use crate::incremental_manifest::{
 	write_incremental_manifest_data, write_incremental_manifest_data_with_stamp, write_manifest_mirror,
 };
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
-use crate::incremental_signature::{narrow_selection_by_declaration_signature, recovered_input_paths};
+use crate::incremental_signature::{
+	changed_source_paths, narrow_selection_by_declaration_signature, plugin_glob_origins, recovered_input_paths,
+};
 use crate::macrodecl::source_uses_macros;
 use crate::outputwriter::OutputWriter;
 use crate::outputwriter::WriteOutcome;
@@ -358,16 +361,30 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	if incremental && !opts.force_reemit {
 		selected_files = select_incremental_source_files(&source_files, &current_manifest, previous_manifest.as_ref());
 		let recovered = recovered_input_paths(&dir, &path_translator, &previous_outputs, &previous_presence);
-		match narrow_selection_by_declaration_signature(
-			&dir,
-			program,
-			&source_files,
-			&recovered,
-			&current_manifest,
-			previous_manifest.as_ref(),
-			&previous_outputs,
-			timings,
-		) {
+		let previous = previous_manifest
+			.as_ref()
+			.filter(|previous| previous.salt == current_manifest.salt);
+		let changed = previous.map_or_default(|previous| changed_source_paths(&current_manifest, previous));
+		let glob_origins =
+			if !changed.is_empty() && project_uses_legacy_flamework_transformer(Some(&program.command_line())) {
+				plugin_glob_origins(&dir, &changed)
+			} else {
+				HashSet::new()
+			};
+		let extra_seeds = &recovered | &glob_origins;
+		match previous.and_then(|previous| {
+			narrow_selection_by_declaration_signature(
+				&dir,
+				program,
+				&source_files,
+				&changed,
+				&extra_seeds,
+				&current_manifest,
+				previous,
+				&previous_outputs,
+				timings,
+			)
+		}) {
 			Some((narrowed, declarations)) => {
 				selected_files = narrowed;
 				signature_declarations = Some(declarations);
@@ -377,7 +394,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 					.iter()
 					.map(|file| normalize_source_file_path(file.file_name()))
 					.collect();
-				selected_paths.extend(recovered);
+				selected_paths.extend(extra_seeds);
 				selected_files = source_files
 					.iter()
 					.copied()

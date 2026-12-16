@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+use rotor_flamework::glob::glob_matches;
+use rotor_flamework::project_discovery::load_project_build_info;
 use rotor_rojo::PathTranslator;
 use rotor_support::{gopath, logservice};
 use rotor_tsrs::P;
@@ -17,9 +19,11 @@ use rotor_tsrs::tspath;
 
 use crate::compile::Error;
 use crate::incremental_manifest::{IncrementalManifest, accumulate_reverse_deps, normalize_source_file_path};
+use crate::incremental_paths::relative_incremental_path;
 use crate::output::{DeclarationEmitFile, emit_declaration_texts, emits_declaration_output};
 use crate::outputwriter_manifest::OutputPresenceIndex;
 use crate::package_layout::hex_sha256;
+use crate::project::find_package_json;
 use crate::timings::{BuildTimings, Stage, log_stage_named};
 
 /// `declarationSignatureSelection`
@@ -139,27 +143,65 @@ pub(crate) fn changed_source_paths(current: &IncrementalManifest, previous: &Inc
 	changed
 }
 
+/// The files whose `Flamework.addPathsGlob` patterns, as the `rbxts-transformer-flamework` plugin
+/// last recorded them in `flamework.build`, match a `changed` source, whether added, changed or
+/// removed. Compiling the file that calls `addPathsGlob` is enough: the plugin matches its globs
+/// again on disk when it saves the build info.
+pub(crate) fn plugin_glob_origins(dir: &str, changed: &BTreeSet<String>) -> HashSet<String> {
+	if changed.is_empty() {
+		return HashSet::new();
+	}
+	let project_dir = gopath::from_slash(dir).into_owned();
+	let package_dir = find_package_json(&project_dir).map_or_else(|| project_dir.clone(), |path| gopath::dir(&path));
+	let Ok(build) = load_project_build_info(&project_dir, &package_dir) else {
+		return HashSet::new();
+	};
+	let Some(origins) = build
+		.snapshot()
+		.metadata
+		.and_then(|metadata| metadata.globs)
+		.and_then(|globs| globs.origins)
+	else {
+		return HashSet::new();
+	};
+	let changed: Vec<String> = changed
+		.iter()
+		.map(|path| relative_incremental_path(&package_dir, path))
+		.collect();
+	origins
+		.into_iter()
+		.filter(|(_, patterns)| {
+			patterns
+				.iter()
+				.flatten()
+				.any(|pattern| changed.iter().any(|path| glob_matches(pattern, path).unwrap_or(false)))
+		})
+		.map(|(origin, _)| normalize_source_file_path(&gopath::join(&[&package_dir, &gopath::from_slash(&origin)])))
+		.collect()
+}
+
 /// What [`narrow_selection_by_declaration_signature`] decided: `None` when the selection stood
 /// down and the build uses the closure selection instead.
 pub(crate) type Narrowed = Option<(Vec<P<SourceFile>>, Vec<DeclarationEmitFile>)>;
 
-/// `narrowSelectionByDeclarationSignature`
+/// `narrowSelectionByDeclarationSignature`: `previous` has the salt of `current`, and `changed` is
+/// their [`changed_source_paths`].
 #[expect(clippy::too_many_arguments, reason = "Go's signature")]
 pub(crate) fn narrow_selection_by_declaration_signature(
 	dir: &str,
 	program: &'static Program,
 	source_files: &[P<SourceFile>],
+	changed: &BTreeSet<String>,
 	extra_seeds: &HashSet<String>,
 	current: &IncrementalManifest,
-	previous: Option<&IncrementalManifest>,
+	previous: &IncrementalManifest,
 	previous_outputs: &std::collections::BTreeMap<String, String>,
 	timings: Option<&BuildTimings>,
 ) -> Narrowed {
-	let previous = previous.filter(|previous| previous.salt == current.salt)?;
 	if previous_outputs.is_empty() || !program.options().get_emit_declarations() {
 		return None;
 	}
-	let mut seeds = changed_source_paths(current, previous);
+	let mut seeds = changed.clone();
 	seeds.extend(declaration_importers(&seeds, current, previous));
 	seeds.extend(extra_seeds.iter().cloned());
 	if seeds.is_empty() {
