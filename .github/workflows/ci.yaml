@@ -173,9 +173,8 @@ jobs:
       # The task7 flamework tests hard-link a ~2,400-file node_modules into
       # fresh temp dirs dozens of times. The default %TEMP% is on C:, the slow
       # OS disk; RUNNER_TEMP is on D: beside the workspace.
-      # This must come after the toolchain step: mise-action extracts into
-      # %TEMP% and renames into C:\Users\...\mise, which fails with EXDEV once
-      # %TEMP% is on D:.
+      # Order versus the toolchain step is free: mise-action extracts under
+      # RUNNER_TEMP into D:\mise, and copies instead of renaming on EXDEV.
       - if: runner.os == 'Windows'
         name: Move temp directories off the OS disk
         run: |
