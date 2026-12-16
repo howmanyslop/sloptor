@@ -89,6 +89,9 @@ Outside the Go file map:
 - `OutputWriter` confines writes without `os.Root`. Each output's parent directory is resolved
   once and cached (`dir_roots`, Go's `dirRoot`), and only a final symlink is resolved per write.
 - tsrs diagnostics have no string codes, so every diagnostic code is `TS####`.
+- The alias walk of `incrementalPathEncoder` (`incremental_paths::alias_spellings`) follows
+  each link at most once per chain of mappings. Go's walk does not end for a link inside its
+  own target or for linked package cycles.
 - Stage 5b:
   - The solution's shared parse cache goes through a `SourceFileCache` hook on a caching
     `CompilerHost` in `rotor_tsrs` (`load_project_in_cached`); Go's shared `cachedvfs` stat
