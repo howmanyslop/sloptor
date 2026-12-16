@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0
+-- Compiled with sloptor v3.0.1
 -- object spread
 local base = {
 	x = 1,

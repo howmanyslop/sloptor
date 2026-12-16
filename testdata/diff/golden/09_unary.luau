@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0
+-- Compiled with sloptor v3.0.1
 local i = 0
 i += 1
 i -= 1

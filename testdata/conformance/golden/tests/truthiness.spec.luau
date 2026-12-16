@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0
+-- Compiled with sloptor v3.0.1
 return function()
 	it("should support JS truthiness", function()
 		local function isTruthy(x)

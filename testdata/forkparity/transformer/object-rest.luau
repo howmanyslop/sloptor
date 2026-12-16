@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0
+-- Compiled with sloptor v3.0.1
 local function objectRest()
 	local obj = {
 		a = 1,

@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.0
+-- Compiled with sloptor v3.0.1
 local filled = table.create(4)
 filled[1] = 7
 local tags = {
