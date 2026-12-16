@@ -207,7 +207,7 @@ pub(crate) fn incremental_path_encoder<'a>(dir: &str, program: Option<&'a Progra
 }
 
 /// Every spelling of `name` reached by mapping a real directory to its links, level by level, in
-/// the order found.
+/// the order found. One chain of mappings follows each link at most once.
 pub(crate) fn alias_spellings(
 	aliases: &FxHashMap<String, Vec<String>>,
 	canonical: &dyn Fn(&str) -> String,
@@ -215,22 +215,28 @@ pub(crate) fn alias_spellings(
 ) -> Vec<String> {
 	let mut spellings = Vec::new();
 	let first = normalize_source_file_path(name);
-	let mut queue = vec![first.clone()];
+	let mut queue: Vec<(String, Vec<String>)> = vec![(first.clone(), Vec::new())];
 	let mut seen = FxHashSet::from_iter([first]);
 	let mut depth = 0;
 	while depth < aliases.len() && !queue.is_empty() {
 		let mut next = Vec::new();
-		for current in &queue {
+		for (current, used) in &queue {
 			let mut ancestor = current.clone();
 			loop {
 				if let Some(links) = aliases.get(&canonical(&ancestor)) {
 					for link in links {
+						let link_key = canonical(link);
+						if used.contains(&link_key) {
+							continue;
+						}
 						let rel = gopath::rel(&ancestor, current).unwrap_or_default();
 						let candidate = gopath::join(&[link, &rel]);
 						if !seen.insert(candidate.clone()) {
 							continue;
 						}
-						next.push(candidate.clone());
+						let mut chain = used.clone();
+						chain.push(link_key);
+						next.push((candidate.clone(), chain));
 						spellings.push(candidate);
 					}
 				}
