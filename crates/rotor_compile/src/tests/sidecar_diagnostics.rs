@@ -145,6 +145,13 @@ fn sidecar_diagnostic_info_clamps_length_to_text() {
 }
 
 #[test]
+fn sidecar_diagnostic_info_rounds_end_inside_pair_up() {
+	let text = "a😀b;\nconst c = 1;\n";
+	let got = info(&diagnostic(FILE, 0, 2), Some(text));
+	assert_eq!(&text[got.offset..got.offset + got.len], "a😀");
+}
+
+#[test]
 fn sidecar_diagnostic_info_keeps_file_outside_program() {
 	let got = info(&diagnostic("/elsewhere/a.ts", 3, 1), None);
 	assert_eq!(got.file_name, "/elsewhere/a.ts");

@@ -2068,7 +2068,10 @@ pub(crate) fn sidecar_diagnostic_info(
 	let Some(offset) = utf16_to_byte_offset(text, start) else {
 		return info;
 	};
-	let end = utf16_to_byte_offset(text, start.saturating_add(diagnostic.length.max(0)))
+	// An end inside a surrogate pair rounds up to the pair's end; one past the text clamps to it.
+	let end_units = start.saturating_add(diagnostic.length.max(0));
+	let end = utf16_to_byte_offset(text, end_units)
+		.or_else(|| utf16_to_byte_offset(text, end_units.saturating_add(1)))
 		.unwrap_or(text.len())
 		.max(offset);
 	info.offset = offset;
