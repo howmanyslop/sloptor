@@ -268,17 +268,7 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 		if file.trace_map.is_empty() {
 			continue;
 		}
-		let mut original = program.get_source_file(&file.file_name);
-		if original.is_none() {
-			let sources = canonical_sources.get_or_insert_with(|| {
-				project_source_files(program)
-					.into_iter()
-					.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
-					.collect()
-			});
-			original = sources.get(&canonical_sidecar_path(&file.file_name)).copied();
-		}
-		let Some(original) = original else {
+		let Some(original) = sidecar_source_file(program, &file.file_name, &mut canonical_sources) else {
 			stop_decode();
 			return Err(Failure::bare(Error::message(format!(
 				"compile: transformer trace source missing from program: {}",
@@ -1994,17 +1984,7 @@ fn report_sidecar_diagnostics(
 		let source = if diagnostic.file.is_empty() {
 			None
 		} else {
-			program.get_source_file(&diagnostic.file).or_else(|| {
-				canonical_sources
-					.get_or_insert_with(|| {
-						project_source_files(program)
-							.into_iter()
-							.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
-							.collect()
-					})
-					.get(&canonical_sidecar_path(&diagnostic.file))
-					.copied()
-			})
+			sidecar_source_file(program, &diagnostic.file, &mut canonical_sources)
 		};
 		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases);
 		if info.warning {
@@ -2019,6 +1999,26 @@ fn report_sidecar_diagnostics(
 	Err(Failure {
 		diagnostics: errors,
 		error: Error::message("compile: transformer sidecar diagnostics"),
+	})
+}
+
+/// The program file the sidecar names `file_name`, matched by canonical path when the spelling
+/// differs; `canonical_sources` caches that index on first use.
+fn sidecar_source_file(
+	program: &Program,
+	file_name: &str,
+	canonical_sources: &mut Option<HashMap<String, P<SourceFile>>>,
+) -> Option<P<SourceFile>> {
+	program.get_source_file(file_name).or_else(|| {
+		canonical_sources
+			.get_or_insert_with(|| {
+				project_source_files(program)
+					.into_iter()
+					.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
+					.collect()
+			})
+			.get(&canonical_sidecar_path(file_name))
+			.copied()
 	})
 }
 
