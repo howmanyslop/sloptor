@@ -248,6 +248,30 @@ mod tests {
 	}
 
 	#[test]
+	fn build_json_result_keeps_no_location_diagnostic_unlocated() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let file = dir.path().join("a.ts");
+		std::fs::write(&file, "const a = 1;\n").expect("write");
+		let file_name = file.to_string_lossy().into_owned();
+		let got = json_result(
+			"",
+			&Outcome {
+				result: None,
+				diagnostics: vec![DiagnosticInfo {
+					message: "file-level".to_owned(),
+					file_name,
+					..DiagnosticInfo::default()
+				}],
+				elapsed: Duration::ZERO,
+				error: Some("build failed".to_owned()),
+			},
+		);
+		let first = &got.diagnostics[0];
+		assert!(!first.file.is_empty());
+		assert_eq!((first.line, first.col), (0, 0));
+	}
+
+	#[test]
 	fn watch_event_writer_emits_one_object_per_line() {
 		let dir = tempfile::tempdir().expect("temp dir");
 		let root = dir.path().to_string_lossy().into_owned();

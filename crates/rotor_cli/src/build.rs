@@ -614,6 +614,8 @@ pub fn json_result(dir: &str, outcome: &Outcome) -> JsonResult {
 		};
 		if !diagnostic.file_name.is_empty() {
 			entry.file = rel_display(dir, &diagnostic.file_name);
+		}
+		if !diagnostic.file_name.is_empty() && diagnostic.line != 0 {
 			(entry.line, entry.col) = line_col_of(&diagnostic.file_name, diagnostic.offset);
 		}
 		result.diagnostics.push(entry);
