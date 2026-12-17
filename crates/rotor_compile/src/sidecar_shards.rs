@@ -10,6 +10,7 @@ use rotor_tsrs::P;
 use rotor_tsrs::ast::SourceFile;
 
 use crate::compile::Error;
+use crate::flamework_config::LEGACY_FLAMEWORK_TRANSFORMER;
 use crate::project::{Cancellation, lock};
 use crate::sidecar::{
 	SidecarCallStats, SidecarResult, run_transformer_sidecar_call, run_transformer_sidecar_shard, sidecar_failure,
@@ -18,6 +19,7 @@ use crate::sidecar::{
 use crate::transformer_host::{
 	TransformerCall, TransformerRequest, TransformerResponse, canonical_transformer_request_paths,
 };
+use crate::transformer_order::effective_transformer_plugins;
 
 /// `sidecarShardsEnv`
 const SIDECAR_SHARDS_ENV: &str = "ROTOR_SIDECAR_SHARDS";
@@ -93,9 +95,8 @@ pub(crate) fn split_sidecar_shards(files: &[P<SourceFile>], count: usize) -> Vec
 /// `runShardedTransformerSidecar`: the configured transformers are per-file, so each shard sees
 /// the same checker answers about its files that a single worker would.
 pub(crate) fn run_sharded_transformer_sidecar(cancel: Option<&Cancellation>, call: &TransformerCall) -> SidecarResult {
-	let count = sidecar_shard_count(call.compile_files.len());
-	// A configured parallel split already divides the request between its own two workers.
-	if count <= 1 || call.parallel.is_some() {
+	let count = transformer_shard_count(call);
+	if count <= 1 {
 		return run_transformer_sidecar_call(cancel, call);
 	}
 	let shards = split_sidecar_shards(&call.compile_files, count);
@@ -164,6 +165,25 @@ pub(crate) fn run_sharded_transformer_sidecar(cancel: Option<&Cancellation>, cal
 		}
 	}
 	Ok((response, merged))
+}
+
+/// How many workers `call` fans out across: one when a configured parallel split already divides
+/// it between its own two workers, and one when the config runs `rbxts-transformer-flamework`,
+/// whose workers would each save `flamework.build` and drop the globs the others recorded.
+pub(crate) fn transformer_shard_count(call: &TransformerCall) -> usize {
+	if call.parallel.is_some() {
+		return 1;
+	}
+	let count = sidecar_shard_count(call.compile_files.len());
+	if count > 1
+		&& effective_transformer_plugins(&call.config_path).is_ok_and(|plugins| {
+			plugins
+				.iter()
+				.any(|plugin| plugin.transform == LEGACY_FLAMEWORK_TRANSFORMER)
+		}) {
+		return 1;
+	}
+	count
 }
 
 /// `mergeSidecarShardStats`: durations are the fan-out's wall time, so they take the slowest

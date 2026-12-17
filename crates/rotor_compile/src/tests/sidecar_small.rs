@@ -13,6 +13,7 @@ use super::sidecar::{
 	PREFIX_STRING_PLUGIN, SessionsGuard, build, env_value, repo_sidecar_dir, round_trip, symlink_fixture_typescript,
 };
 use super::{Temp, write_project};
+use crate::flamework_config::LEGACY_FLAMEWORK_TRANSFORMER;
 use crate::project::ProjectOptions;
 use crate::sidecar::{
 	close_sidecar_sessions, set_test_env, sidecar_env, sidecar_node_options, sidecar_slot_count, sidecar_slot_for,
@@ -20,9 +21,11 @@ use crate::sidecar::{
 };
 use crate::sidecar_install::{extract_sidecar_into, resolve_sidecar_dir};
 use crate::sidecar_roots::narrowed_sidecar_roots;
-use crate::sidecar_shards::{SIDECAR_SHARD_MIN_FILES, set_build_share, sidecar_shard_count, split_sidecar_shards};
+use crate::sidecar_shards::{
+	SIDECAR_SHARD_MIN_FILES, set_build_share, sidecar_shard_count, split_sidecar_shards, transformer_shard_count,
+};
 use crate::transformer_host::{
-	TransformerChangedFile, TransformerRequest, TransformerResponse, with_transformer_callback,
+	TransformerCall, TransformerChangedFile, TransformerRequest, TransformerResponse, with_transformer_callback,
 };
 
 const GRACE: Duration = Duration::from_millis(50);
@@ -346,6 +349,30 @@ fn sidecar_shard_count_keeps_small_requests_on_one_worker() {
 	);
 	set_test_env("ROTOR_SIDECAR_SHARDS", "1");
 	assert_eq!(sidecar_shard_count(SIDECAR_SHARD_MIN_FILES * 4), 1, "sharding off");
+}
+
+/// Catches a large transform with the Flamework plugin fanning out across workers that each save
+/// `flamework.build`, where the last save drops the globs that the others recorded.
+#[test]
+fn transformer_shard_count_keeps_the_flamework_plugin_on_one_worker() {
+	set_test_env("ROTOR_SIDECAR_SHARDS", "4");
+	let temp = Temp::new();
+	let files: Vec<P<SourceFile>> = (0..SIDECAR_SHARD_MIN_FILES * 4)
+		.map(|index| parse_source_file(&format!("/proj/src/{index}.ts"), "export {};\n"))
+		.collect();
+	let shards = |transform: &str| {
+		temp.write(
+			"tsconfig.json",
+			format!(r#"{{"compilerOptions":{{"plugins":[{{"transform":"{transform}"}}]}}}}"#),
+		);
+		transformer_shard_count(&TransformerCall {
+			config_path: temp.join("tsconfig.json").to_string_lossy().into_owned(),
+			compile_files: files.clone(),
+			..TransformerCall::default()
+		})
+	};
+	assert_eq!(shards("rbxts-transform-env"), 4, "other plugin");
+	assert_eq!(shards(LEGACY_FLAMEWORK_TRANSFORMER), 1, "Flamework plugin");
 }
 
 /// Catches every one of several concurrent builds starting its full pool of Node workers.

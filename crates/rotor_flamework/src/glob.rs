@@ -42,9 +42,7 @@ pub fn expand_globs(
 	for (index, pattern) in patterns.iter().enumerate() {
 		let mut matches = Vec::new();
 		for name in &files {
-			let is_match = match_glob(&clean_patterns[index], name)
-				.map_err(|message| Error::kinded(ErrorKind::InvalidGlob, &format!(" {}: {message}", quote(pattern))))?;
-			if !is_match {
+			if !match_clean_glob(pattern, &clean_patterns[index], name)? {
 				continue;
 			}
 			let output = translate_output_path(root, translator, name).map_err(|error| {
@@ -61,6 +59,22 @@ pub fn expand_globs(
 		expanded.insert(pattern.clone(), matches);
 	}
 	Ok(expanded)
+}
+
+/// Whether the slash-separated, root-relative `name` matches `pattern` the way [`expand_globs`]
+/// matches it.
+///
+/// # Errors
+///
+/// The pattern escapes the root or is malformed.
+pub fn glob_matches(pattern: &str, name: &str) -> Result<bool, Error> {
+	match_clean_glob(pattern, &clean_glob_pattern(pattern)?, name)
+}
+
+/// [`match_glob`] of `clean`, the cleaned `pattern`, with its error reported against `pattern`.
+fn match_clean_glob(pattern: &str, clean: &str, name: &str) -> Result<bool, Error> {
+	match_glob(clean, name)
+		.map_err(|message| Error::kinded(ErrorKind::InvalidGlob, &format!(" {}: {message}", quote(pattern))))
 }
 
 /// `fs.WalkDir(os.DirFS(root), ".")`, keeping regular files: lexical order, symlinks not

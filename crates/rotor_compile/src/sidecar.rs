@@ -25,7 +25,7 @@ use crate::afterdeclarations::{
 use crate::compile::{Error, Failure};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::overlayfs::rekey_overlays_to_program;
-use crate::project::{Cancellation, ProjectOptions, lock, project_source_files};
+use crate::project::{Cancellation, ProjectOptions, create_path_translator, lock, project_source_files};
 use crate::source_trace::{DiagnosticTraces, SourceTraceMap};
 use crate::timings::{Stage, log_stage, log_stage_named, project_label};
 use crate::transformer_host::{
@@ -233,6 +233,11 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 		config_path: config_path.clone(),
 		compile_files: source_files.to_vec(),
 		stamp_files: project_source_files(program),
+		ts_build_info_file: if program.options().ts_build_info_file.is_empty() {
+			String::new()
+		} else {
+			create_path_translator(program, true).build_info_output_path
+		},
 		overlays: overlays.clone(),
 		plugins: plugins.map(<[String]>::to_vec),
 		state: state.cloned(),

@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use super::sidecar::{SessionsGuard, must_build, output_text};
+use super::sidecar::{SessionsGuard, build, must_build, output_text};
 use super::{Temp, copy_dir, repo_root};
+use crate::compile::Error;
 use crate::project::ProjectOptions;
 use crate::sidecar::set_test_env;
 
@@ -156,5 +157,150 @@ fn flamework_native_add_paths_rebuilds_on_added_and_removed_module() {
 	assert!(
 		!build_info.contains(r#""globs""#),
 		"plain addPaths changed runtime glob metadata: {build_info}"
+	);
+}
+
+const FEATURE_GLOB: &str = "src/server/features/*/component.ts";
+
+/// The fixture with `main.server.ts` calling `Flamework.addPathsGlob` on [`FEATURE_GLOB`] and one
+/// matching file, and with the tsconfig's `tsBuildInfoFile` kept or removed.
+fn legacy_flamework_glob_fixture(ts_build_info_file: bool) -> (Temp, SessionsGuard) {
+	let (temp, sessions) = legacy_flamework_fixture();
+	if !ts_build_info_file {
+		let config = std::fs::read_to_string(temp.join("tsconfig.json")).expect("read tsconfig");
+		let config = config.replace("\"tsBuildInfoFile\": \"out/tsconfig.tsbuildinfo\",", "");
+		temp.write("tsconfig.json", config);
+	}
+	temp.write(
+		"src/server/main.server.ts",
+		format!(
+			"import {{ Flamework }} from \"@flamework/core\";\n\nFlamework.addPathsGlob(\"{FEATURE_GLOB}\");\nFlamework.ignite();\n"
+		),
+	);
+	temp.write("src/server/features/a/component.ts", "export const feature = \"a\";\n");
+	(temp, sessions)
+}
+
+/// One CLI build, which runs in a new worker, as each CLI build does.
+fn build_in_new_worker(dir: &str) -> (Vec<String>, Option<Error>) {
+	let opts = ProjectOptions {
+		emit_include_files: true,
+		..ProjectOptions::default()
+	};
+	let (_, diags, error) = build(dir, &opts);
+	crate::sidecar::close_sidecar_sessions();
+	(diags, error)
+}
+
+/// Checks that `flamework.build` and `globs.json` list exactly the features in `want`.
+fn check_feature_globs(temp: &Temp, step: &str, want: &[&str]) {
+	let build_info = std::fs::read_to_string(temp.join("flamework.build")).expect("read flamework.build");
+	let build_info: serde_json::Value = serde_json::from_str(&build_info).expect("parse flamework.build");
+	let mut matches: Vec<String> = build_info["metadata"]["globs"]["paths"][FEATURE_GLOB]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(|path| path.as_str().map(str::to_owned))
+		.collect();
+	matches.sort();
+	let want_matches: Vec<String> = want
+		.iter()
+		.map(|feature| format!("out/server/features/{feature}/component.lua"))
+		.collect();
+	assert_eq!(matches, want_matches, "{step}: flamework.build glob matches");
+	let globs = std::fs::read_to_string(temp.join("include/flamework/globs.json")).unwrap_or_default();
+	for feature in ["a", "b", "c"] {
+		let listed = globs.contains(&format!(r#""features","{feature}","component""#));
+		assert_eq!(
+			listed,
+			want.contains(&feature),
+			"{step}: globs.json lists {feature}: {globs}"
+		);
+	}
+}
+
+/// Catches a warm build that drops the plugin's recorded globs when the tsconfig sets
+/// `tsBuildInfoFile`, and a missing `flamework.build` that the plugin does not reject.
+#[test]
+fn legacy_flamework_globs_survive_incremental_builds_with_ts_build_info_file() {
+	let (temp, _sessions) = legacy_flamework_glob_fixture(true);
+	let dir = temp.dir();
+	let step = |step: &str, want: &[&str]| {
+		let (diags, error) = build_in_new_worker(&dir);
+		assert!(error.is_none() && diags.is_empty(), "{step}: {error:?} {diags:?}");
+		check_feature_globs(&temp, step, want);
+	};
+
+	step("initial build", &["a"]);
+	temp.write("src/shared/unrelated.ts", "export const unrelated = 1;\n");
+	step("unrelated edit", &["a"]);
+	temp.write("src/server/features/b/component.ts", "export const feature = \"b\";\n");
+	step("add", &["a", "b"]);
+	std::fs::create_dir_all(temp.join("src/server/features/c")).expect("mkdir");
+	std::fs::rename(
+		temp.join("src/server/features/b/component.ts"),
+		temp.join("src/server/features/c/component.ts"),
+	)
+	.expect("rename");
+	step("rename", &["a", "c"]);
+	std::fs::remove_file(temp.join("src/server/features/a/component.ts")).expect("remove");
+	step("delete", &["c"]);
+
+	std::fs::remove_file(temp.join("flamework.build")).expect("remove flamework.build");
+	temp.write("src/shared/unrelated.ts", "export const unrelated = 2;\n");
+	let (diags, error) = build_in_new_worker(&dir);
+	assert!(
+		error.is_some() && diags.iter().any(|diag| diag.contains("dirty environment")),
+		"missing flamework.build with build info: {error:?} {diags:?}"
+	);
+}
+
+/// Catches a warm build with `declaration` on that narrows by declaration signature and drops the
+/// file that calls `addPathsGlob` when a build only deletes a matching file.
+#[test]
+fn legacy_flamework_globs_drop_deleted_match_with_declaration() {
+	let (temp, _sessions) = legacy_flamework_glob_fixture(true);
+	let config = std::fs::read_to_string(temp.join("tsconfig.json")).expect("read tsconfig");
+	temp.write(
+		"tsconfig.json",
+		config.replace(
+			"\"incremental\": true,",
+			"\"incremental\": true,\n\t\t\"declaration\": true,",
+		),
+	);
+	temp.write("src/server/features/b/component.ts", "export const feature = \"b\";\n");
+	let dir = temp.dir();
+	let step = |step: &str, want: &[&str]| {
+		let (diags, error) = build_in_new_worker(&dir);
+		assert!(error.is_none() && diags.is_empty(), "{step}: {error:?} {diags:?}");
+		check_feature_globs(&temp, step, want);
+	};
+
+	step("initial build", &["a", "b"]);
+	std::fs::remove_file(temp.join("src/server/features/b/component.ts")).expect("remove");
+	step("delete", &["a"]);
+}
+
+/// Catches the plugin rejecting a missing `flamework.build` when the tsconfig does not set
+/// `tsBuildInfoFile`, which rbxtsc and native Flamework accept.
+#[test]
+fn legacy_flamework_accepts_missing_build_without_ts_build_info_file() {
+	let (temp, _sessions) = legacy_flamework_glob_fixture(false);
+	let dir = temp.dir();
+	let (diags, error) = build_in_new_worker(&dir);
+	assert!(
+		error.is_none() && diags.is_empty(),
+		"initial build: {error:?} {diags:?}"
+	);
+	assert!(
+		temp.join("tsconfig.rbxtsc.tsbuildinfo").exists(),
+		"initial build wrote no build info"
+	);
+	std::fs::remove_file(temp.join("flamework.build")).expect("remove flamework.build");
+	temp.write("src/shared/unrelated.ts", "export const unrelated = 1;\n");
+	let (diags, error) = build_in_new_worker(&dir);
+	assert!(
+		error.is_none() && diags.is_empty(),
+		"missing flamework.build: {error:?} {diags:?}"
 	);
 }

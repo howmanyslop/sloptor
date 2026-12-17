@@ -1,7 +1,7 @@
 //! `incremental_signature_test.go`: the declaration-signature selection rule.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rotor_support::gopath;
 use rotor_tsrs::P;
@@ -10,9 +10,11 @@ use rotor_tsrs::tscore::ScriptKind;
 use rotor_tsrs::tspath;
 
 use crate::compile::Error;
-use crate::incremental_manifest::{IncrementalFileState, IncrementalManifest, select_incremental_source_files};
+use crate::incremental_manifest::{
+	IncrementalFileState, IncrementalManifest, normalize_source_file_path, select_incremental_source_files,
+};
 use crate::incremental_signature::{
-	DeclarationSignatureSelection, changed_source_paths, select_by_declaration_signature,
+	DeclarationSignatureSelection, changed_source_paths, plugin_glob_origins, select_by_declaration_signature,
 };
 use crate::output::DeclarationEmitFile;
 use crate::outputwriter::OutputWriter;
@@ -308,4 +310,51 @@ fn signature_output_key_matches_the_writer_key() {
 			"outputKey({slash_path:?})"
 		);
 	}
+}
+
+/// Writes a `flamework.build` in which `origin` uses `pattern`, as the Flamework plugin records it.
+fn write_flamework_glob(temp: &crate::tests::Temp, pattern: &str, origin: &str) {
+	let path = temp.join("flamework.build").to_string_lossy().into_owned();
+	let mut build = rotor_flamework::BuildInfo::new(&path, rotor_flamework::FLAMEWORK_VERSION);
+	build.add_glob(pattern, origin);
+	temp.write(
+		"flamework.build",
+		build.marshal_ordered_json().expect("encode flamework.build"),
+	);
+}
+
+/// Catches a warm plugin build that leaves out the file calling `addPathsGlob` when a file its
+/// pattern matches is removed.
+#[test]
+fn plugin_glob_origins_selects_origins_whose_pattern_matches_a_change() {
+	let temp = crate::tests::Temp::new();
+	temp.write("package.json", "{}");
+	write_flamework_glob(&temp, "src/features/*.ts", "src/main.ts");
+	let path = |rel: &str| normalize_source_file_path(&temp.join(rel).to_string_lossy());
+
+	let origins = plugin_glob_origins(&temp.dir(), &BTreeSet::from([path("src/features/removed.ts")]));
+	assert_eq!(origins, HashSet::from([path("src/main.ts")]));
+	let origins = plugin_glob_origins(&temp.dir(), &BTreeSet::from([path("src/other.ts")]));
+	assert!(origins.is_empty(), "unmatched change selected {origins:?}");
+}
+
+/// Catches a project without the Flamework plugin selecting the glob origins of a `flamework.build`
+/// that native Flamework or an earlier plugin build left behind.
+#[test]
+fn plugin_glob_origins_need_the_flamework_plugin() {
+	let temp = crate::tests::write_project("@scope/glob-origins", "");
+	crate::tests::output::enable_incremental_builds(&temp);
+	temp.write("src/features/a.ts", "export const a = 1;\n");
+	write_flamework_glob(&temp, "src/features/*.ts", "src/main.ts");
+	let opts = crate::ProjectOptions::default();
+	crate::tests::output::build(&temp.dir(), &opts);
+
+	temp.write("src/features/a.ts", "export const a = 2;\n");
+	let warm = crate::tests::output::build(&temp.dir(), &opts);
+	let compiled: Vec<&String> = warm.outputs.keys().collect();
+	assert!(
+		compiled.iter().any(|path| path.ends_with("a.luau"))
+			&& !compiled.iter().any(|path| path.ends_with("main.luau")),
+		"warm build compiled {compiled:?}"
+	);
 }

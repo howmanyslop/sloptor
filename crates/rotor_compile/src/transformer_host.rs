@@ -33,6 +33,9 @@ pub struct TransformerRequest {
 	pub compile_file_names: Option<Vec<String>>,
 	/// The narrowed root set; empty leaves the worker's roots alone.
 	pub root_file_names: Vec<String>,
+	/// The build-info file rotor writes, which the worker's program reports as `tsBuildInfoFile`;
+	/// empty leaves the config's own.
+	pub ts_build_info_file: String,
 	/// The texts the worker must use instead of disk; `None` is Go's nil slice.
 	pub changed_files: Option<Vec<TransformerChangedFile>>,
 	/// The plugin entries as raw JSON; empty runs the config's own.
@@ -180,6 +183,7 @@ impl TransformerRequest {
 		if !self.root_file_names.is_empty() {
 			object = object.raw("rootFileNames", &gojson::string_array(&self.root_file_names));
 		}
+		object = object.string_omitempty("tsBuildInfoFile", &self.ts_build_info_file);
 		object = object.raw(
 			"changedFiles",
 			&self.changed_files.as_ref().map_or_else(
@@ -483,6 +487,7 @@ pub(crate) struct TransformerCall {
 	pub(crate) config_path: String,
 	pub(crate) compile_files: Vec<P<SourceFile>>,
 	pub(crate) stamp_files: Vec<P<SourceFile>>,
+	pub(crate) ts_build_info_file: String,
 	pub(crate) overlays: BTreeMap<String, String>,
 	/// `None` is Go's nil plugin list: the worker runs the config's own.
 	pub(crate) plugins: Option<Vec<String>>,
@@ -552,6 +557,7 @@ pub(crate) fn prepare_transformer_request(
 		..TransformerRequest::default()
 	};
 	request.root_file_names = narrowed_sidecar_roots(&call.compile_files, &call.stamp_files);
+	request.ts_build_info_file.clone_from(&call.ts_build_info_file);
 	if crate::sidecar::getenv("ROTOR_REACT_SYNTAX_HOST").is_some_and(|value| value == "1")
 		&& call.source_origin == TRANSFORMER_ORIGINAL_AUTHORED
 	{

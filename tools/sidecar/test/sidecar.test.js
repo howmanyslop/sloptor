@@ -943,6 +943,27 @@ test("rootFileNames must be an array of strings when present", () => {
   assert.match(response.diagnostics[0].message, /rootFileNames must be an array of strings/);
 });
 
+test("tsBuildInfoFile replaces the config's build-info file in the worker program", () => {
+  const project = narrowRootsProject();
+  const session = new sidecar.SidecarProjectSession(ts, project.projectRoot, project.configPath);
+  session.programRequired = true;
+  const buildInfoFile = path.join(project.projectRoot, "out", "tsconfig.rbxtsc.tsbuildinfo");
+
+  const response = session.handleRequest({ ...narrowRootsRequest(project, [project.files.a]), tsBuildInfoFile: buildInfoFile });
+
+  assert.deepEqual(response.diagnostics, []);
+  assert.equal(toSlash(session.service.getProgram().getCompilerOptions().tsBuildInfoFile), toSlash(buildInfoFile));
+});
+
+test("tsBuildInfoFile must be a string when present", () => {
+  const project = narrowRootsProject();
+  const server = new sidecar.SidecarServer(ts);
+  const response = server.handleRequest({ ...narrowRootsRequest(project, [project.files.a]), tsBuildInfoFile: 1 });
+
+  assert.equal(response.diagnostics.length, 1);
+  assert.match(response.diagnostics[0].message, /tsBuildInfoFile must be a string/);
+});
+
 // The root limit never shrinks, so a file that leaves the project stays in it.
 // getScriptFileNames drops what is not on disk, so the stale root costs the
 // program nothing and never reaches TypeScript as a missing root.
