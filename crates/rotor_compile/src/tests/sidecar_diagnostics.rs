@@ -12,7 +12,7 @@ use crate::incremental_manifest::normalize_source_file_path;
 use crate::output::build_project_with_options;
 use crate::project::ProjectOptions;
 use crate::sidecar::sidecar_diagnostic_info;
-use crate::transformer_host::{TransformerDiagnostic, TransformerRebase};
+use crate::transformer_host::{TransformerDiagnostic, TransformerRebase, TransformerResponse};
 
 const FILE: &str = "/project/src/main.ts";
 
@@ -21,7 +21,7 @@ fn diagnostic(file: &str, start: i64, length: i64) -> TransformerDiagnostic {
 		category: "error".to_owned(),
 		code: "2339".to_owned(),
 		file: file.to_owned(),
-		start,
+		start: Some(start),
 		length,
 		message: "Property 'x' does not exist.".to_owned(),
 	}
@@ -98,6 +98,25 @@ fn sidecar_diagnostic_info_keeps_file_without_start() {
 		assert_eq!(got.file_name, FILE);
 		assert_eq!((got.offset, got.len, got.line, got.col), (0, 0, 0, 0));
 	}
+}
+
+#[test]
+fn sidecar_response_without_start_has_no_start() {
+	let response = TransformerResponse::from_json(
+		r#"{"diagnostics":[{"category":"error","code":"1","file":"/project/src/main.ts","message":"m"},{"category":"error","code":"1","file":"/project/src/main.ts","start":0,"length":2,"message":"m"}]}"#,
+	)
+	.expect("decodes");
+	assert_eq!(response.diagnostics[0].start, None);
+	assert_eq!(response.diagnostics[1].start, Some(0));
+}
+
+#[test]
+fn sidecar_diagnostic_info_without_start_key_has_no_span() {
+	let mut file_level = diagnostic(FILE, 0, 0);
+	file_level.start = None;
+	let got = info(&file_level, Some("const a = 1;\n"));
+	assert_eq!(got.file_name, FILE);
+	assert_eq!((got.offset, got.len, got.line, got.col), (0, 0, 0, 0));
 }
 
 #[test]

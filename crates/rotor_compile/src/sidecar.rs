@@ -2052,10 +2052,13 @@ pub(crate) fn sidecar_diagnostic_info(
 		return info;
 	}
 	let text = source.text();
-	let Some(offset) = utf16_to_byte_offset(text, diagnostic.start) else {
+	let Some(start) = diagnostic.start else {
 		return info;
 	};
-	let end = utf16_to_byte_offset(text, diagnostic.start.saturating_add(diagnostic.length.max(0)))
+	let Some(offset) = utf16_to_byte_offset(text, start) else {
+		return info;
+	};
+	let end = utf16_to_byte_offset(text, start.saturating_add(diagnostic.length.max(0)))
 		.unwrap_or(text.len())
 		.max(offset);
 	info.offset = offset;
