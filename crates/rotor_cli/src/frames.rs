@@ -158,6 +158,15 @@ impl<'a> Sources<'a> {
 			}
 		}
 		let location = self.location(&diagnostic.file_name, diagnostic.offset, diagnostic.len);
+		// A file without a span still names the file.
+		let message = if location.is_none() && !diagnostic.file_name.is_empty() {
+			format!(
+				"{}: {message}",
+				ui::rel_for_display(&rotor_support::gopath::from_slash(&diagnostic.file_name))
+			)
+		} else {
+			message
+		};
 		let related = diagnostic
 			.related
 			.iter()

@@ -22,7 +22,7 @@ use rotor_tsrs::tsoptions::ParsedCommandLine;
 use crate::afterdeclarations::{
 	count_configured_after_declarations, take_after_declarations_scan, warn_unsupported_after_declarations,
 };
-use crate::compile::{Error, Failure};
+use crate::compile::{DiagnosticInfo, Error, Failure, line_col_in, type_script_diagnostic_code};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::overlayfs::rekey_overlays_to_program;
 use crate::project::{Cancellation, ProjectOptions, lock, project_source_files};
@@ -257,27 +257,13 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 			usize::try_from(response.after_declarations_transformers).unwrap_or(0),
 		);
 	}
-	let mut error_diags = Vec::new();
-	for diagnostic in &response.diagnostics {
-		let text = format_sidecar_diagnostic(diagnostic);
-		if diagnostic.category.eq_ignore_ascii_case("warning") {
-			logservice::warn(&text);
-			continue;
-		}
-		error_diags.push(text);
-	}
-	if !error_diags.is_empty() {
-		return Err(Failure::strings(
-			error_diags,
-			Error::message("compile: transformer sidecar diagnostics"),
-		));
-	}
+	let rebases: HashMap<String, Arc<TransformerRebase>> =
+		state.as_ref().map_or_default(|state| lock(state).rebases.clone());
+	report_sidecar_diagnostics(&response.diagnostics, program, &rebases)?;
 	let stop_decode = log_stage(&config_path, Stage::SidecarResponseDecode);
 	let mut source_traces = DiagnosticTraces::default();
 	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
 	let mut transformed_files = response.transformed;
-	let rebases: HashMap<String, Arc<TransformerRebase>> =
-		state.as_ref().map_or_default(|state| lock(state).rebases.clone());
 	for file in &mut transformed_files {
 		if file.trace_map.is_empty() {
 			continue;
@@ -1484,21 +1470,7 @@ pub(crate) fn validate_transformer_host(
 			usize::try_from(response.after_declarations_transformers).unwrap_or(0),
 		);
 	}
-	let mut error_diags = Vec::new();
-	for diagnostic in &response.diagnostics {
-		let text = format_sidecar_diagnostic(diagnostic);
-		if diagnostic.category.eq_ignore_ascii_case("warning") {
-			logservice::warn(&text);
-			continue;
-		}
-		error_diags.push(text);
-	}
-	if !error_diags.is_empty() {
-		return Err(Failure::strings(
-			error_diags,
-			Error::message("compile: transformer sidecar diagnostics"),
-		));
-	}
+	report_sidecar_diagnostics(&response.diagnostics, program, &HashMap::new())?;
 	Ok(())
 }
 
@@ -2009,12 +1981,112 @@ pub(crate) fn sidecar_plugin_names(plugins: Option<&[String]>, config_path: &str
 		.map_or_default(|plugins| plugins.into_iter().map(|plugin| plugin.transform).collect())
 }
 
-/// `formatSidecarDiagnostic`
-pub(crate) fn format_sidecar_diagnostic(diagnostic: &TransformerDiagnostic) -> String {
+/// Logs the sidecar's warnings and fails with its errors, each located in the text the sidecar
+/// was sent.
+fn report_sidecar_diagnostics(
+	diagnostics: &[TransformerDiagnostic],
+	program: &Program,
+	rebases: &HashMap<String, Arc<TransformerRebase>>,
+) -> Result<(), Failure> {
+	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
+	let mut errors = Vec::new();
+	for diagnostic in diagnostics {
+		let source = if diagnostic.file.is_empty() {
+			None
+		} else {
+			program.get_source_file(&diagnostic.file).or_else(|| {
+				canonical_sources
+					.get_or_insert_with(|| {
+						project_source_files(program)
+							.into_iter()
+							.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
+							.collect()
+					})
+					.get(&canonical_sidecar_path(&diagnostic.file))
+					.copied()
+			})
+		};
+		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases);
+		if info.warning {
+			logservice::warn(&format_sidecar_diagnostic(&info));
+			continue;
+		}
+		errors.push(info);
+	}
+	if errors.is_empty() {
+		return Ok(());
+	}
+	Err(Failure {
+		diagnostics: errors,
+		error: Error::message("compile: transformer sidecar diagnostics"),
+	})
+}
+
+/// A sidecar diagnostic as a `DiagnosticInfo`. `source` is the program file the diagnostic names,
+/// if any; its text is what the sidecar parsed unless the request rebased the file, so only then
+/// does the diagnostic get a span.
+pub(crate) fn sidecar_diagnostic_info(
+	diagnostic: &TransformerDiagnostic,
+	source: Option<&SourceFile>,
+	rebases: &HashMap<String, Arc<TransformerRebase>>,
+) -> DiagnosticInfo {
+	let code = diagnostic
+		.code
+		.parse::<i32>()
+		.map_or_else(|_| diagnostic.code.clone(), type_script_diagnostic_code);
+	let mut info = DiagnosticInfo {
+		code,
+		message: diagnostic.message.clone(),
+		warning: diagnostic.category.eq_ignore_ascii_case("warning"),
+		..DiagnosticInfo::default()
+	};
 	if diagnostic.file.is_empty() {
+		return info;
+	}
+	let Some(source) = source else {
+		info.file_name.clone_from(&diagnostic.file);
+		return info;
+	};
+	source.file_name().clone_into(&mut info.file_name);
+	if rebases.contains_key(&normalize_source_file_path(source.file_name())) {
+		return info;
+	}
+	let text = source.text();
+	let Some(offset) = utf16_to_byte_offset(text, diagnostic.start) else {
+		return info;
+	};
+	let end = utf16_to_byte_offset(text, diagnostic.start.saturating_add(diagnostic.length.max(0)))
+		.unwrap_or(text.len())
+		.max(offset);
+	info.offset = offset;
+	info.len = end - offset;
+	(info.line, info.col) = line_col_in(text, offset);
+	info
+}
+
+/// The byte offset of the UTF-16 offset `units` in `text`, clamped to its end; `None` for a
+/// negative offset, one past the end, or one inside a surrogate pair.
+fn utf16_to_byte_offset(text: &str, units: i64) -> Option<usize> {
+	let mut remaining = usize::try_from(units).ok()?;
+	for (index, character) in text.char_indices() {
+		if remaining == 0 {
+			return Some(index);
+		}
+		remaining = remaining.checked_sub(character.len_utf16())?;
+	}
+	(remaining == 0).then_some(text.len())
+}
+
+/// `formatSidecarDiagnostic`: `file:line:col: message`, `file: message` without a span.
+pub(crate) fn format_sidecar_diagnostic(diagnostic: &DiagnosticInfo) -> String {
+	if diagnostic.file_name.is_empty() {
 		return diagnostic.message.clone();
 	}
-	format!("{}: {}", gopath::from_slash(&diagnostic.file), diagnostic.message)
+	let file = gopath::from_slash(&diagnostic.file_name);
+	if diagnostic.line == 0 {
+		return format!("{file}: {}", diagnostic.message);
+	}
+	format!("{file}:{}:{}: {}", diagnostic.line, diagnostic.col, diagnostic.message)
 }
 
 /// `normalizeOverlayPath`

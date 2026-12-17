@@ -181,6 +181,11 @@ outside these phases. Existing `--verbose` output displays the phase details;
 - request validation errors using code `invalid-request`
 - internal worker failures using code `sidecar-internal`
 
+`start` and `length` are UTF-16 offsets into the text the worker parsed. The
+compiler maps them to byte offsets, a line and a column in the program text it
+sent, and reports a numeric `code` as `TS####`. A diagnostic in a file sent with
+a `rebase`, or in a file outside the program, keeps its file but has no span.
+
 ## Semantics Mirrored From Upstream
 
 The worker mirrors the upstream `roblox-ts` transformer behavior in these areas:

@@ -194,11 +194,27 @@ pub(crate) fn build_result(built: Result<BuildResult, BuildFailure>) -> DrainRes
 			messages: Vec::new(),
 			error: None,
 		},
-		Err(failure) => DrainResult {
-			messages: failure.failure.messages(),
-			result: failure.result.map(|result| *result),
-			error: Some(failure.failure.error),
-		},
+		Err(failure) => {
+			let mut result = failure.result.map(|result| *result);
+			// Keep located diagnostics; the messages alone drop the file and span.
+			if failure
+				.failure
+				.diagnostics
+				.iter()
+				.any(|diagnostic| !diagnostic.file_name.is_empty())
+				&& result.as_ref().is_none_or(|result| result.diagnostics.is_empty())
+			{
+				result
+					.get_or_insert_with(BuildResult::default)
+					.diagnostics
+					.clone_from(&failure.failure.diagnostics);
+			}
+			DrainResult {
+				messages: failure.failure.messages(),
+				result,
+				error: Some(failure.failure.error),
+			}
+		}
 	}
 }
 

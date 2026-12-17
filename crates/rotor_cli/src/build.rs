@@ -578,14 +578,7 @@ fn outcome_from_built(built: Result<BuildResult, BuildFailure>, elapsed: Duratio
 			let result = result.map(|result| *result);
 			let diagnostics = match &result {
 				Some(result) if !result.diagnostics.is_empty() => result.diagnostics.clone(),
-				_ => failure
-					.messages()
-					.into_iter()
-					.map(|message| DiagnosticInfo {
-						message,
-						..DiagnosticInfo::default()
-					})
-					.collect(),
+				_ => failure.diagnostics.clone(),
 			};
 			Outcome {
 				result,
