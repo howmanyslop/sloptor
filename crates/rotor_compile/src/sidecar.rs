@@ -179,6 +179,7 @@ pub(crate) fn prepare_transformer_program_with_host(
 		None,
 		TRANSFORMER_ORIGINAL_AUTHORED,
 		None,
+		&DiagnosticTraces::default(),
 	)?;
 	if std::ptr::eq(transformed.program, program) {
 		transformed.source_files = source_files.to_vec();
@@ -205,6 +206,7 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 	state: Option<&Arc<Mutex<SidecarBuildState>>>,
 	source_origin: &str,
 	parallel: Option<&crate::sidecar_parallel::ParallelPrefix>,
+	traces: &DiagnosticTraces,
 ) -> Result<PreparedTransformerProgram, Failure> {
 	let mut config_path = program.options().config_file_path.clone();
 	if config_path.is_empty() {
@@ -259,7 +261,7 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 	}
 	let rebases: HashMap<String, Arc<TransformerRebase>> =
 		state.as_ref().map_or_default(|state| lock(state).rebases.clone());
-	report_sidecar_diagnostics(&response.diagnostics, program, &rebases)?;
+	report_sidecar_diagnostics(&response.diagnostics, program, &rebases, traces)?;
 	let stop_decode = log_stage(&config_path, Stage::SidecarResponseDecode);
 	let mut source_traces = DiagnosticTraces::default();
 	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
@@ -1460,7 +1462,12 @@ pub(crate) fn validate_transformer_host(
 			usize::try_from(response.after_declarations_transformers).unwrap_or(0),
 		);
 	}
-	report_sidecar_diagnostics(&response.diagnostics, program, &HashMap::new())?;
+	report_sidecar_diagnostics(
+		&response.diagnostics,
+		program,
+		&HashMap::new(),
+		&DiagnosticTraces::default(),
+	)?;
 	Ok(())
 }
 
@@ -1972,11 +1979,12 @@ pub(crate) fn sidecar_plugin_names(plugins: Option<&[String]>, config_path: &str
 }
 
 /// Logs the sidecar's warnings and fails with its errors, each located in the text the sidecar
-/// was sent.
+/// was sent and remapped through `traces` to the file it came from.
 fn report_sidecar_diagnostics(
 	diagnostics: &[TransformerDiagnostic],
 	program: &Program,
 	rebases: &HashMap<String, Arc<TransformerRebase>>,
+	traces: &DiagnosticTraces,
 ) -> Result<(), Failure> {
 	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
 	let mut errors = Vec::new();
@@ -1986,7 +1994,7 @@ fn report_sidecar_diagnostics(
 		} else {
 			sidecar_source_file(program, &diagnostic.file, &mut canonical_sources)
 		};
-		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases);
+		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases, traces);
 		if info.warning {
 			logservice::warn(&format_sidecar_diagnostic(&info));
 			continue;
@@ -2024,11 +2032,13 @@ fn sidecar_source_file(
 
 /// A sidecar diagnostic as a `DiagnosticInfo`. `source` is the program file the diagnostic names,
 /// if any; its text is what the sidecar parsed unless the request rebased the file, so only then
-/// does the diagnostic get a span.
+/// does the diagnostic get a span. `traces` map that text back to the file it came from; a span
+/// they cannot map is dropped.
 pub(crate) fn sidecar_diagnostic_info(
 	diagnostic: &TransformerDiagnostic,
 	source: Option<&SourceFile>,
 	rebases: &HashMap<String, Arc<TransformerRebase>>,
+	traces: &DiagnosticTraces,
 ) -> DiagnosticInfo {
 	let code = diagnostic
 		.code
@@ -2064,7 +2074,16 @@ pub(crate) fn sidecar_diagnostic_info(
 	info.offset = offset;
 	info.len = end - offset;
 	(info.line, info.col) = line_col_in(text, offset);
-	info
+	if traces.get(&info.file_name).is_none() {
+		return info;
+	}
+	traces.try_remap(&info, text).unwrap_or(DiagnosticInfo {
+		offset: 0,
+		len: 0,
+		line: 0,
+		col: 0,
+		..info
+	})
 }
 
 /// The byte offset of the UTF-16 offset `units` in `text`, clamped to its end; `None` for a

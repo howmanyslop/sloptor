@@ -361,6 +361,7 @@ fn external_transformer_stage(
 		state,
 		source_origin,
 		parallel,
+		traces,
 	)?;
 	let remapped = if std::ptr::eq(transformed.program, program) {
 		source_files

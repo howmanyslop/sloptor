@@ -12,6 +12,7 @@ use crate::incremental_manifest::normalize_source_file_path;
 use crate::output::build_project_with_options;
 use crate::project::ProjectOptions;
 use crate::sidecar::sidecar_diagnostic_info;
+use crate::source_trace::{DiagnosticTraces, SourceTraceMap};
 use crate::transformer_host::{TransformerDiagnostic, TransformerRebase, TransformerResponse};
 
 const FILE: &str = "/project/src/main.ts";
@@ -34,7 +35,12 @@ fn utf16_index(text: &str, needle: &str) -> i64 {
 
 fn info(diagnostic: &TransformerDiagnostic, text: Option<&str>) -> DiagnosticInfo {
 	let source = text.map(|text| parse_source_file(FILE, text));
-	sidecar_diagnostic_info(diagnostic, source.as_deref(), &HashMap::new())
+	sidecar_diagnostic_info(
+		diagnostic,
+		source.as_deref(),
+		&HashMap::new(),
+		&DiagnosticTraces::default(),
+	)
 }
 
 #[test]
@@ -157,7 +163,48 @@ fn sidecar_diagnostic_info_skips_span_of_rebased_file() {
 			ranges: Vec::new(),
 		}),
 	);
-	let got = sidecar_diagnostic_info(&diagnostic(FILE, 13, 5), Some(&source), &rebases);
+	let got = sidecar_diagnostic_info(
+		&diagnostic(FILE, 13, 5),
+		Some(&source),
+		&rebases,
+		&DiagnosticTraces::default(),
+	);
+	assert_eq!(got.file_name, FILE);
+	assert_eq!((got.offset, got.len, got.line, got.col), (0, 0, 0, 0));
+}
+
+fn traced(authored: &str, mappings: &[(u32, u32, u32, u32)]) -> DiagnosticTraces {
+	let mut traces = DiagnosticTraces::default();
+	traces.0.insert(
+		normalize_source_file_path(FILE),
+		Arc::new(SourceTraceMap::for_test(FILE, authored, mappings)),
+	);
+	traces
+}
+
+#[test]
+fn sidecar_diagnostic_info_remaps_through_incoming_traces() {
+	let generated = "const a = 1;\nconst value = a.x;\n";
+	let authored = "// header\n\nconst value = a.x;\n";
+	let source = parse_source_file(FILE, generated);
+	let traces = traced(authored, &[(0, 0, 0, 0), (1, 0, 2, 0)]);
+	let got = sidecar_diagnostic_info(
+		&diagnostic(FILE, utf16_index(generated, "value"), 5),
+		Some(&source),
+		&HashMap::new(),
+		&traces,
+	);
+	let offset = authored.find("const value").expect("const");
+	assert_eq!(got.file_name, FILE);
+	assert_eq!((got.offset, got.len, got.line, got.col), (offset, 5, 3, 1));
+}
+
+#[test]
+fn sidecar_diagnostic_info_drops_span_it_cannot_remap() {
+	let generated = "const a = 1;\nconst value = a.x;\n";
+	let source = parse_source_file(FILE, generated);
+	let traces = traced("const value = a.x;\n", &[(1, 0, 0, 0)]);
+	let got = sidecar_diagnostic_info(&diagnostic(FILE, 6, 1), Some(&source), &HashMap::new(), &traces);
 	assert_eq!(got.file_name, FILE);
 	assert_eq!((got.offset, got.len, got.line, got.col), (0, 0, 0, 0));
 }
