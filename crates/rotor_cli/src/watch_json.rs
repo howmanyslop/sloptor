@@ -172,7 +172,7 @@ mod tests {
 
 	use super::WatchEventWriter;
 	use crate::VERSION;
-	use crate::build::{Outcome, json_result};
+	use crate::build::{Outcome, json_result, rel_display};
 	use crate::json::JsonResult;
 
 	fn at() -> jiff::Timestamp {
@@ -259,7 +259,7 @@ mod tests {
 				result: None,
 				diagnostics: vec![DiagnosticInfo {
 					message: "file-level".to_owned(),
-					file_name,
+					file_name: file_name.clone(),
 					..DiagnosticInfo::default()
 				}],
 				elapsed: Duration::ZERO,
@@ -267,7 +267,7 @@ mod tests {
 			},
 		);
 		let first = &got.diagnostics[0];
-		assert!(!first.file.is_empty());
+		assert_eq!(first.file, rel_display("", &file_name));
 		assert_eq!((first.line, first.col), (0, 0));
 	}
 

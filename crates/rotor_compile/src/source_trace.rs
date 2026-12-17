@@ -202,10 +202,7 @@ impl DiagnosticTraces {
 		if self.0.is_empty() || info.file_name.is_empty() {
 			return info;
 		}
-		match self.try_remap(&info, generated) {
-			Some(remapped) => remapped,
-			None => info,
-		}
+		self.try_remap(&info, generated).unwrap_or(info)
 	}
 
 	/// [`DiagnosticTraces::remap`], `None` when the file has no trace or the trace cannot map the
