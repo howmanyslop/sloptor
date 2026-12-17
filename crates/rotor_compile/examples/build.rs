@@ -36,7 +36,13 @@ fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		}
 		Err(failure) => {
-			let _ = writeln!(stderr, "{}: {:?}", failure.failure, failure.failure.messages());
+			let messages: Vec<String> = failure
+				.failure
+				.diagnostics
+				.iter()
+				.map(rotor_compile::compile::format_located_diagnostic)
+				.collect();
+			let _ = writeln!(stderr, "{}: {messages:?}", failure.failure);
 			ExitCode::FAILURE
 		}
 	}

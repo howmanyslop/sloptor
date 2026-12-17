@@ -286,6 +286,7 @@ fn apply_transformer_sidecar_with_plugins_runs_prefix_and_suffix_once() {
 				None,
 				"",
 				None,
+				&crate::source_trace::DiagnosticTraces::default(),
 			)
 		};
 		let first = apply(program, &prefix)
@@ -330,6 +331,7 @@ fn apply_transformer_sidecar_leaves_declarations_to_native_emit() {
 			None,
 			"",
 			None,
+			&crate::source_trace::DiagnosticTraces::default(),
 		)
 		.unwrap_or_else(|failure| {
 			panic!(

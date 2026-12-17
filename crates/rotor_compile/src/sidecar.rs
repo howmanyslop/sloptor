@@ -22,7 +22,9 @@ use rotor_tsrs::tsoptions::ParsedCommandLine;
 use crate::afterdeclarations::{
 	count_configured_after_declarations, take_after_declarations_scan, warn_unsupported_after_declarations,
 };
-use crate::compile::{Error, Failure};
+use crate::compile::{
+	DiagnosticInfo, Error, Failure, format_located_diagnostic, line_col_in, type_script_diagnostic_code,
+};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::overlayfs::rekey_overlays_to_program;
 use crate::project::{Cancellation, ProjectOptions, create_path_translator, lock, project_source_files};
@@ -179,6 +181,7 @@ pub(crate) fn prepare_transformer_program_with_host(
 		None,
 		TRANSFORMER_ORIGINAL_AUTHORED,
 		None,
+		&DiagnosticTraces::default(),
 	)?;
 	if std::ptr::eq(transformed.program, program) {
 		transformed.source_files = source_files.to_vec();
@@ -205,6 +208,7 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 	state: Option<&Arc<Mutex<SidecarBuildState>>>,
 	source_origin: &str,
 	parallel: Option<&crate::sidecar_parallel::ParallelPrefix>,
+	traces: &DiagnosticTraces,
 ) -> Result<PreparedTransformerProgram, Failure> {
 	let mut config_path = program.options().config_file_path.clone();
 	if config_path.is_empty() {
@@ -262,42 +266,18 @@ pub(crate) fn apply_transformer_sidecar_with_plugins_and_host(
 			usize::try_from(response.after_declarations_transformers).unwrap_or(0),
 		);
 	}
-	let mut error_diags = Vec::new();
-	for diagnostic in &response.diagnostics {
-		let text = format_sidecar_diagnostic(diagnostic);
-		if diagnostic.category.eq_ignore_ascii_case("warning") {
-			logservice::warn(&text);
-			continue;
-		}
-		error_diags.push(text);
-	}
-	if !error_diags.is_empty() {
-		return Err(Failure::strings(
-			error_diags,
-			Error::message("compile: transformer sidecar diagnostics"),
-		));
-	}
+	let rebases: HashMap<String, Arc<TransformerRebase>> =
+		state.as_ref().map_or_default(|state| lock(state).rebases.clone());
+	report_sidecar_diagnostics(&response.diagnostics, program, &rebases, traces)?;
 	let stop_decode = log_stage(&config_path, Stage::SidecarResponseDecode);
 	let mut source_traces = DiagnosticTraces::default();
 	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
 	let mut transformed_files = response.transformed;
-	let rebases: HashMap<String, Arc<TransformerRebase>> =
-		state.as_ref().map_or_default(|state| lock(state).rebases.clone());
 	for file in &mut transformed_files {
 		if file.trace_map.is_empty() {
 			continue;
 		}
-		let mut original = program.get_source_file(&file.file_name);
-		if original.is_none() {
-			let sources = canonical_sources.get_or_insert_with(|| {
-				project_source_files(program)
-					.into_iter()
-					.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
-					.collect()
-			});
-			original = sources.get(&canonical_sidecar_path(&file.file_name)).copied();
-		}
-		let Some(original) = original else {
+		let Some(original) = sidecar_source_file(program, &file.file_name, &mut canonical_sources) else {
 			stop_decode();
 			return Err(Failure::bare(Error::message(format!(
 				"compile: transformer trace source missing from program: {}",
@@ -1489,21 +1469,12 @@ pub(crate) fn validate_transformer_host(
 			usize::try_from(response.after_declarations_transformers).unwrap_or(0),
 		);
 	}
-	let mut error_diags = Vec::new();
-	for diagnostic in &response.diagnostics {
-		let text = format_sidecar_diagnostic(diagnostic);
-		if diagnostic.category.eq_ignore_ascii_case("warning") {
-			logservice::warn(&text);
-			continue;
-		}
-		error_diags.push(text);
-	}
-	if !error_diags.is_empty() {
-		return Err(Failure::strings(
-			error_diags,
-			Error::message("compile: transformer sidecar diagnostics"),
-		));
-	}
+	report_sidecar_diagnostics(
+		&response.diagnostics,
+		program,
+		&HashMap::new(),
+		&DiagnosticTraces::default(),
+	)?;
 	Ok(())
 }
 
@@ -2014,12 +1985,128 @@ pub(crate) fn sidecar_plugin_names(plugins: Option<&[String]>, config_path: &str
 		.map_or_default(|plugins| plugins.into_iter().map(|plugin| plugin.transform).collect())
 }
 
-/// `formatSidecarDiagnostic`
-pub(crate) fn format_sidecar_diagnostic(diagnostic: &TransformerDiagnostic) -> String {
-	if diagnostic.file.is_empty() {
-		return diagnostic.message.clone();
+/// Logs the sidecar's warnings and fails with its errors, each located in the text the sidecar
+/// was sent and remapped through `traces` to the file it came from.
+fn report_sidecar_diagnostics(
+	diagnostics: &[TransformerDiagnostic],
+	program: &Program,
+	rebases: &HashMap<String, Arc<TransformerRebase>>,
+	traces: &DiagnosticTraces,
+) -> Result<(), Failure> {
+	let mut canonical_sources: Option<HashMap<String, P<SourceFile>>> = None;
+	let mut errors = Vec::new();
+	for diagnostic in diagnostics {
+		let source = if diagnostic.file.is_empty() {
+			None
+		} else {
+			sidecar_source_file(program, &diagnostic.file, &mut canonical_sources)
+		};
+		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases, traces);
+		if info.warning {
+			logservice::warn(&format_located_diagnostic(&info));
+			continue;
+		}
+		errors.push(info);
 	}
-	format!("{}: {}", gopath::from_slash(&diagnostic.file), diagnostic.message)
+	if errors.is_empty() {
+		return Ok(());
+	}
+	Err(Failure {
+		diagnostics: errors,
+		error: Error::message("compile: transformer sidecar diagnostics"),
+	})
+}
+
+/// The program file the sidecar names `file_name`, matched by canonical path when the spelling
+/// differs; `canonical_sources` caches that index on first use.
+fn sidecar_source_file(
+	program: &Program,
+	file_name: &str,
+	canonical_sources: &mut Option<HashMap<String, P<SourceFile>>>,
+) -> Option<P<SourceFile>> {
+	program.get_source_file(file_name).or_else(|| {
+		canonical_sources
+			.get_or_insert_with(|| {
+				project_source_files(program)
+					.into_iter()
+					.map(|candidate| (canonical_sidecar_path(candidate.file_name()), candidate))
+					.collect()
+			})
+			.get(&canonical_sidecar_path(file_name))
+			.copied()
+	})
+}
+
+/// A sidecar diagnostic as a `DiagnosticInfo`. `source` is the program file the diagnostic names,
+/// if any; its text is what the sidecar parsed unless the request rebased the file, so only then
+/// does the diagnostic get a span. `traces` map that text back to the file it came from; a span
+/// they cannot map is dropped.
+pub(crate) fn sidecar_diagnostic_info(
+	diagnostic: &TransformerDiagnostic,
+	source: Option<&SourceFile>,
+	rebases: &HashMap<String, Arc<TransformerRebase>>,
+	traces: &DiagnosticTraces,
+) -> DiagnosticInfo {
+	let code = diagnostic
+		.code
+		.parse::<i32>()
+		.map_or_else(|_| diagnostic.code.clone(), type_script_diagnostic_code);
+	let mut info = DiagnosticInfo {
+		code,
+		message: diagnostic.message.clone(),
+		warning: diagnostic.category.eq_ignore_ascii_case("warning"),
+		..DiagnosticInfo::default()
+	};
+	if diagnostic.file.is_empty() {
+		return info;
+	}
+	let Some(source) = source else {
+		info.file_name.clone_from(&diagnostic.file);
+		return info;
+	};
+	source.file_name().clone_into(&mut info.file_name);
+	if rebases.contains_key(&normalize_source_file_path(source.file_name())) {
+		return info;
+	}
+	let text = source.text();
+	let Some(start) = diagnostic.start else {
+		return info;
+	};
+	let Some(offset) = utf16_to_byte_offset(text, start) else {
+		return info;
+	};
+	// An end inside a surrogate pair rounds up to the pair's end; one past the text clamps to it.
+	let end_units = start.saturating_add(diagnostic.length.max(0));
+	let end = utf16_to_byte_offset(text, end_units)
+		.or_else(|| utf16_to_byte_offset(text, end_units.saturating_add(1)))
+		.unwrap_or(text.len())
+		.max(offset);
+	info.offset = offset;
+	info.len = end - offset;
+	(info.line, info.col) = line_col_in(text, offset);
+	if traces.get(&info.file_name).is_none() {
+		return info;
+	}
+	traces.try_remap(&info, text).unwrap_or(DiagnosticInfo {
+		offset: 0,
+		len: 0,
+		line: 0,
+		col: 0,
+		..info
+	})
+}
+
+/// The byte offset of the UTF-16 offset `units` in `text`, clamped to its end; `None` for a
+/// negative offset, one past the end, or one inside a surrogate pair.
+fn utf16_to_byte_offset(text: &str, units: i64) -> Option<usize> {
+	let mut remaining = usize::try_from(units).ok()?;
+	for (index, character) in text.char_indices() {
+		if remaining == 0 {
+			return Some(index);
+		}
+		remaining = remaining.checked_sub(character.len_utf16())?;
+	}
+	(remaining == 0).then_some(text.len())
 }
 
 /// `normalizeOverlayPath`

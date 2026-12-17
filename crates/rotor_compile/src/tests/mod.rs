@@ -63,6 +63,7 @@ mod rotortypes;
 mod sidecar;
 mod sidecar_acceptance;
 mod sidecar_declaration;
+mod sidecar_diagnostics;
 mod sidecar_overlay;
 mod sidecar_parallel;
 mod sidecar_parallel_process;

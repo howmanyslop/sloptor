@@ -157,7 +157,21 @@ impl<'a> Sources<'a> {
 				notes.push(line.trim().to_owned());
 			}
 		}
-		let location = self.location(&diagnostic.file_name, diagnostic.offset, diagnostic.len);
+		// Line 0 means no location; offset 0 is then not a span.
+		let location = if diagnostic.line == 0 {
+			None
+		} else {
+			self.location(&diagnostic.file_name, diagnostic.offset, diagnostic.len)
+		};
+		// A file without a span still names the file.
+		let message = if location.is_none() && !diagnostic.file_name.is_empty() {
+			format!(
+				"{}: {message}",
+				ui::rel_for_display(&rotor_support::gopath::from_slash(&diagnostic.file_name))
+			)
+		} else {
+			message
+		};
 		let related = diagnostic
 			.related
 			.iter()
@@ -303,8 +317,29 @@ pub fn files(frames: &[Frame]) -> usize {
 
 #[cfg(test)]
 mod tests {
-	use super::{Frame, Location, Related, Severity, render};
+	use std::collections::BTreeMap;
+
+	use rotor_compile::compile::DiagnosticInfo;
+
+	use super::{Frame, Location, Related, Severity, Sources, render};
 	use crate::ui::Paint;
+
+	#[test]
+	fn a_diagnostic_without_a_line_has_no_location() {
+		let mut overlays = BTreeMap::new();
+		overlays.insert("/p/a.ts".to_owned(), "const a = 1;\n".to_owned());
+		let frame = Sources::new(Some(&overlays)).frame(&DiagnosticInfo {
+			message: "file-level".to_owned(),
+			file_name: "/p/a.ts".to_owned(),
+			..DiagnosticInfo::default()
+		});
+		assert_eq!(frame.location, None);
+		assert!(
+			frame.message.ends_with("a.ts: file-level"),
+			"message: {}",
+			frame.message
+		);
+	}
 
 	#[test]
 	fn a_frame_underlines_its_span_and_lists_notes() {

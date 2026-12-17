@@ -145,8 +145,8 @@ pub struct TransformerDiagnostic {
 	pub code: String,
 	/// The file.
 	pub file: String,
-	/// The start offset.
-	pub start: i64,
+	/// The start offset; `None` when the sidecar sent none (a file-level diagnostic).
+	pub start: Option<i64>,
 	/// The length.
 	pub length: i64,
 	/// The message.
@@ -284,6 +284,13 @@ fn int_field(object: &serde_json::Map<String, Value>, key: &str, path: &str) -> 
 	})
 }
 
+/// [`int_field`] that tells a missing key or `null` apart from 0.
+fn optional_int_field(object: &serde_json::Map<String, Value>, key: &str, path: &str) -> Result<Option<i64>, String> {
+	field(object, key)
+		.map(|value| value.as_i64().ok_or_else(|| type_error("int", value, path)))
+		.transpose()
+}
+
 fn string_field(object: &serde_json::Map<String, Value>, key: &str, path: &str) -> Result<String, String> {
 	match field(object, key) {
 		None => Ok(String::new()),
@@ -369,7 +376,7 @@ impl TransformerResponse {
 					category: take_string_field(object, "category", "TransformerResponse.diagnostics.category")?,
 					code: take_string_field(object, "code", "TransformerResponse.diagnostics.code")?,
 					file: take_string_field(object, "file", "TransformerResponse.diagnostics.file")?,
-					start: int_field(object, "start", "TransformerResponse.diagnostics.start")?,
+					start: optional_int_field(object, "start", "TransformerResponse.diagnostics.start")?,
 					length: int_field(object, "length", "TransformerResponse.diagnostics.length")?,
 					message: take_string_field(object, "message", "TransformerResponse.diagnostics.message")?,
 				})

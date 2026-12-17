@@ -198,29 +198,29 @@ impl DiagnosticTraces {
 	/// `remap`: rewrites a diagnostic whose position indexes the reprinted `generated` text so it
 	/// indexes the original file instead.
 	#[must_use]
-	pub fn remap(&self, mut info: DiagnosticInfo, generated: &str) -> DiagnosticInfo {
+	pub fn remap(&self, info: DiagnosticInfo, generated: &str) -> DiagnosticInfo {
 		if self.0.is_empty() || info.file_name.is_empty() {
 			return info;
 		}
-		let Some(trace) = self.get(&info.file_name) else {
-			return info;
-		};
-		let Some((line, column)) = utf16_position(generated, info.offset) else {
-			return info;
-		};
-		let Some(original) = trace.original_position(SourcePosition { line, column }) else {
-			return info;
-		};
-		let Some(offset) = byte_offset_of(&trace.text, original.line, original.column) else {
-			return info;
-		};
+		self.try_remap(&info, generated).unwrap_or(info)
+	}
+
+	/// [`DiagnosticTraces::remap`], `None` when the file has no trace or the trace cannot map the
+	/// position.
+	#[must_use]
+	pub fn try_remap(&self, info: &DiagnosticInfo, generated: &str) -> Option<DiagnosticInfo> {
+		let trace = self.get(&info.file_name)?;
+		let (line, column) = utf16_position(generated, info.offset)?;
+		let original = trace.original_position(SourcePosition { line, column })?;
+		let offset = byte_offset_of(&trace.text, original.line, original.column)?;
+		let mut info = info.clone();
 		info.offset = offset;
 		(info.line, info.col) = line_col_in(&trace.text, offset);
 		// The span is measured in the reprinted text; nothing guarantees it fits what is left of
 		// the original file.
 		let remaining = trace.text.len() - offset;
 		info.len = info.len.min(remaining);
-		info
+		Some(info)
 	}
 
 	/// `remapAll`: [`DiagnosticTraces::remap`] over diagnostics from the same generated text.
