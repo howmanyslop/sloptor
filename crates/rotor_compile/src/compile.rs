@@ -372,6 +372,20 @@ pub fn diagnostic_info_messages(diagnostics: &[DiagnosticInfo]) -> Vec<String> {
 		.collect()
 }
 
+/// `formatSidecarDiagnostic`: `file:line:col: message`, `file: message` without a span, the
+/// message alone without a file.
+#[must_use]
+pub fn format_located_diagnostic(diagnostic: &DiagnosticInfo) -> String {
+	if diagnostic.file_name.is_empty() {
+		return diagnostic.message.clone();
+	}
+	let file = rotor_support::gopath::from_slash(&diagnostic.file_name);
+	if diagnostic.line == 0 {
+		return format!("{file}: {}", diagnostic.message);
+	}
+	format!("{file}:{}:{}: {}", diagnostic.line, diagnostic.col, diagnostic.message)
+}
+
 /// `stringDiagnostics`
 #[must_use]
 pub fn string_diagnostics(diagnostics: Vec<String>) -> Vec<DiagnosticInfo> {

@@ -7,7 +7,7 @@ use super::sidecar::{SessionsGuard, set_repo_sidecar_path, write_sidecar_plugin_
 use super::sidecar_declaration::sidecar_declaration_config;
 use super::sidecar_small::parse_source_file;
 use super::{large_stack, write_project};
-use crate::compile::{DiagnosticInfo, line_col_in};
+use crate::compile::{DiagnosticInfo, format_located_diagnostic, line_col_in};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::output::build_project_with_options;
 use crate::project::ProjectOptions;
@@ -278,4 +278,18 @@ fn sidecar_plugin_diagnostic_has_location() {
 	assert_eq!(diagnostic.code, "TS9001");
 	assert_eq!((diagnostic.offset, diagnostic.len), (offset, "missing".len()));
 	assert_eq!((diagnostic.line, diagnostic.col), (2, 14));
+}
+
+#[test]
+fn format_located_diagnostic_names_file_and_span() {
+	let mut info = DiagnosticInfo {
+		message: "m".to_owned(),
+		..DiagnosticInfo::default()
+	};
+	assert_eq!(format_located_diagnostic(&info), "m");
+	info.file_name = "src/main.ts".to_owned();
+	let file = rotor_support::gopath::from_slash("src/main.ts");
+	assert_eq!(format_located_diagnostic(&info), format!("{file}: m"));
+	(info.line, info.col) = (2, 5);
+	assert_eq!(format_located_diagnostic(&info), format!("{file}:2:5: m"));
 }

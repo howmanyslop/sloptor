@@ -22,7 +22,9 @@ use rotor_tsrs::tsoptions::ParsedCommandLine;
 use crate::afterdeclarations::{
 	count_configured_after_declarations, take_after_declarations_scan, warn_unsupported_after_declarations,
 };
-use crate::compile::{DiagnosticInfo, Error, Failure, line_col_in, type_script_diagnostic_code};
+use crate::compile::{
+	DiagnosticInfo, Error, Failure, format_located_diagnostic, line_col_in, type_script_diagnostic_code,
+};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::overlayfs::rekey_overlays_to_program;
 use crate::project::{Cancellation, ProjectOptions, lock, project_source_files};
@@ -1996,7 +1998,7 @@ fn report_sidecar_diagnostics(
 		};
 		let info = sidecar_diagnostic_info(diagnostic, source.as_deref(), rebases, traces);
 		if info.warning {
-			logservice::warn(&format_sidecar_diagnostic(&info));
+			logservice::warn(&format_located_diagnostic(&info));
 			continue;
 		}
 		errors.push(info);
@@ -2100,18 +2102,6 @@ fn utf16_to_byte_offset(text: &str, units: i64) -> Option<usize> {
 		remaining = remaining.checked_sub(character.len_utf16())?;
 	}
 	(remaining == 0).then_some(text.len())
-}
-
-/// `formatSidecarDiagnostic`: `file:line:col: message`, `file: message` without a span.
-pub(crate) fn format_sidecar_diagnostic(diagnostic: &DiagnosticInfo) -> String {
-	if diagnostic.file_name.is_empty() {
-		return diagnostic.message.clone();
-	}
-	let file = gopath::from_slash(&diagnostic.file_name);
-	if diagnostic.line == 0 {
-		return format!("{file}: {}", diagnostic.message);
-	}
-	format!("{file}:{}:{}: {}", diagnostic.line, diagnostic.col, diagnostic.message)
 }
 
 /// `normalizeOverlayPath`
