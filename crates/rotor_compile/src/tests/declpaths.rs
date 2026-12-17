@@ -352,7 +352,7 @@ fn declaration_path_rewrite_root_dirs() {
 		let fixture = Fixture::new(", \"rootDirs\": [\"src\", \"test\"]", &files);
 		assert_eq!(
 			fixture.rewrite("test/spec.ts", decl),
-			"import { Value } from \"./value\";\n",
+			"import { Value } from \"../src/value\";\n",
 			"with rootDirs"
 		);
 	});

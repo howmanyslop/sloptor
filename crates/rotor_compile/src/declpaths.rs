@@ -5,8 +5,8 @@
 //! the Luau runtime resolves neither. The rewrite is applied to the emitted text, driven by a
 //! reparse of that text.
 //!
-//! As in Go, an unresolved specifier falls back to a real resolver pass, nested `import()` types
-//! are visited, and `rootDirs` applies unconditionally (inherited from rbxtsc).
+//! As in Go, an unresolved specifier falls back to a real resolver pass and nested `import()` types
+//! are visited. `rootDirs` does not apply: rbxtsc creates `transformPaths` without `useRootDirs`.
 
 use rotor_tsrs::ast::{self, Kind, Node, SourceFile, SourceFileParseOptions};
 use rotor_tsrs::compiler::Program;
@@ -79,7 +79,6 @@ pub(crate) struct DeclarationPathRewriter {
 	program: &'static Program,
 	options: P<CompilerOptions>,
 	implicit_extensions: Vec<&'static str>,
-	root_dirs: Vec<String>,
 	compare: tspath::ComparePathsOptions,
 	current_directory: String,
 	use_case_sensitive: bool,
@@ -110,19 +109,10 @@ impl DeclarationPathRewriter {
 		}
 		let use_case_sensitive = program.host().fs().use_case_sensitive_file_names();
 		let current_directory = program.host().get_current_directory().to_owned();
-		// Upstream filters rootDirs with path.isAbsolute; a relative entry is dropped.
-		let root_dirs = options
-			.root_dirs
-			.iter()
-			.flatten()
-			.filter(|dir| tspath::is_rooted_disk_path(&tspath::normalize_slashes(dir)))
-			.map(|dir| tspath::normalize_path(dir))
-			.collect();
 		Some(Self {
 			program,
 			options,
 			implicit_extensions: extensions,
-			root_dirs,
 			compare: tspath::ComparePathsOptions {
 				use_case_sensitive_file_names: use_case_sensitive,
 				current_directory: String::new(),
@@ -228,17 +218,8 @@ impl DeclarationPathRewriter {
 		}
 
 		let resolved_file_name = tspath::normalize_path(resolved.resolved_file_name);
-		let mut directory = file_directory.to_owned();
-		let mut module_directory = tspath::get_directory_path(&resolved_file_name);
-		if !self.root_dirs.is_empty() {
-			let file_root = self.longest_containing_root(containing_file);
-			let module_root = self.longest_containing_root(&resolved_file_name);
-			if !file_root.is_empty() && !module_root.is_empty() {
-				directory = self.relative_from(file_root, &directory);
-				module_directory = self.relative_from(module_root, &module_directory);
-			}
-		}
-		let relative = self.relative_from(&directory, &module_directory);
+		let module_directory = tspath::get_directory_path(&resolved_file_name);
+		let relative = self.relative_from(file_directory, &module_directory);
 		let mut resolved_path = slash_join(&relative, &tspath::get_base_file_name(&resolved_file_name));
 		if let Some(extension) = self
 			.implicit_extensions
@@ -260,17 +241,6 @@ impl DeclarationPathRewriter {
 	/// `relativeFrom`: `path.relative` with the platform's case rule.
 	fn relative_from(&self, from: &str, to: &str) -> String {
 		relative_from(&self.compare, from, to)
-	}
-
-	/// `longestContainingRoot`: the longest `rootDirs` entry containing `candidate`.
-	fn longest_containing_root(&self, candidate: &str) -> &str {
-		let mut best = "";
-		for root in &self.root_dirs {
-			if tspath::contains_path(root, candidate, &self.compare) && root.len() > best.len() {
-				best = root;
-			}
-		}
-		best
 	}
 }
 

@@ -92,6 +92,9 @@ Outside the Go file map:
 - The alias walk of `incrementalPathEncoder` (`incremental_paths::alias_spellings`) follows
   each link at most once per chain of mappings. Go's walk does not end for a link inside its
   own target or for linked package cycles.
+- Declaration specifiers ignore `rootDirs` (`declpaths.rs`). Go ports the `useRootDirs` branch of
+  rbxtsc's `transformPaths`, which rbxtsc never turns on, so a module in another `rootDirs` entry
+  got a specifier into the wrong output directory.
 - Stage 5b:
   - The solution's shared parse cache goes through a `SourceFileCache` hook on a caching
     `CompilerHost` in `rotor_tsrs` (`load_project_in_cached`); Go's shared `cachedvfs` stat

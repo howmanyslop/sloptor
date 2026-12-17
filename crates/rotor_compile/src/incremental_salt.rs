@@ -85,7 +85,7 @@ pub(crate) fn incremental_salt_with_flamework(
 		payload = payload.raw("macroInputs", &gojson::string_map(&macro_inputs));
 	}
 	payload = payload
-		.string("version", "rotor-incremental-v5")
+		.string("version", "rotor-incremental-v6")
 		.raw("compilerOptions", &options_json)
 		.string("configFilePath", &portable.config_file_path)
 		.string("outDir", &portable.out_dir)
