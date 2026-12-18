@@ -1,5 +1,25 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.2] - 2026-12-18
+
+Warm builds with `rbxts-transformer-flamework` keep their `addPathsGlob` globs, plugin diagnostics now show file, line, and column, and incremental builds that hang on linked packages finish. One change needs action: a build now fails when `flamework.build` is deleted in a project that sets `tsBuildInfoFile`.
+
+### ⚠️ Breaking Changes
+
+- **sloptor build**: In a project that sets `tsBuildInfoFile`, a build with `rbxts-transformer-flamework` now fails with `dirty environment` when `flamework.build` is missing but `<name>.rbxtsc.tsbuildinfo` exists. Previously it succeeded; restore `flamework.build` or delete `<name>.rbxtsc.tsbuildinfo` before rebuilding. - by @christopher-buss in [#254](https://github.com/howmanyslop/sloptor/pull/254)
+
+### 🐞 Fixed
+
+- **sloptor build**: With `rbxts-transformer-flamework` as a tsconfig plugin, warm builds keep the `addPathsGlob` globs in `flamework.build` and `include/flamework/globs.json` after removed or renamed matches, transforms of 512 or more files, and unrelated edits when `tsBuildInfoFile` is set. Previously `Flamework.addPathsGlob` found no modules at runtime after those builds. - by @christopher-buss in [#254](https://github.com/howmanyslop/sloptor/pull/254)
+- **sloptor build**: Builds with two or more package links into their own target, or in a linked package cycle, now finish the incremental manifest step. Previously those builds never finished; other layouts are unchanged. - by @christopher-buss in [#252](https://github.com/howmanyslop/sloptor/pull/252)
+- **sloptor build**: With `rootDirs` set, a `paths` import in an emitted `.d.ts` now uses the relative path between source directories, such as `../src/value` from `test/entry.d.ts`. Previously it wrote `./value`, which pointed into the wrong directory and diverged from `rbxtsc 3.0.0`. - by @christopher-buss in [#253](https://github.com/howmanyslop/sloptor/pull/253)
+
+### 🔧 Changed
+
+- **diagnostics**: Plugin diagnostics now show `file:line:col: message` and a code frame instead of `file: message`, with spans mapped back to authored source and numeric codes shown as `TS####`. A diagnostic with no span keeps only its file; `--json` reports `file`, `line`, and `col` for these. - by @christopher-buss in [#256](https://github.com/howmanyslop/sloptor/pull/256)
+- **sloptor build**: Transforms of 512 or more files run on one worker when the config uses `rbxts-transformer-flamework`, instead of up to four. Previously each worker saved `flamework.build`, and the last save dropped other workers' globs. - by @christopher-buss in [#254](https://github.com/howmanyslop/sloptor/pull/254)
+- **sloptor build**: Incremental projects rebuild once after upgrading, because the incremental salt changed for the `rootDirs` fix. Previously an unchanged `.d.ts` kept its old specifier until its source changed. - by @christopher-buss in [#253](https://github.com/howmanyslop/sloptor/pull/253)
+
 ## [v3.0.1] - 2026-12-16
 
 Watch mode now rebuilds for edits in external directories that the last build read, and builds no longer panic or hang in two cases. `&&=`, `||=`, and used `??=` on property and element targets now emit different Luau, which diverges from `rbxtsc 3.0.0`.
@@ -464,6 +484,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.2]: https://github.com/howmanyslop/sloptor/compare/v3.0.1...v3.0.2
 [v3.0.1]: https://github.com/howmanyslop/sloptor/compare/v3.0.0...v3.0.1
 [v3.0.0]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.8...v3.0.0
 [v3.0.0-beta.8]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.7...v3.0.0-beta.8
