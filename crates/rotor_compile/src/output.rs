@@ -36,7 +36,7 @@ use crate::incremental_manifest::{
 };
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
 use crate::incremental_signature::{
-	changed_source_paths, narrow_selection_by_declaration_signature, plugin_glob_origins, recovered_input_paths,
+	PluginGlobOrigins, changed_source_paths, narrow_selection_by_declaration_signature, recovered_input_paths,
 };
 use crate::macrodecl::source_uses_macros;
 use crate::outputwriter::OutputWriter;
@@ -367,7 +367,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 		let changed = previous.map_or_default(|previous| changed_source_paths(&current_manifest, previous));
 		let glob_origins =
 			if !changed.is_empty() && project_uses_legacy_flamework_transformer(Some(&program.command_line())) {
-				plugin_glob_origins(&dir, &changed)
+				PluginGlobOrigins::load(&dir).matching(&changed)
 			} else {
 				HashSet::new()
 			};
