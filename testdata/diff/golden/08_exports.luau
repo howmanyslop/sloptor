@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.1
+-- Compiled with sloptor v3.0.2
 local exports = {}
 local constant = 42
 exports.mutable = "start"

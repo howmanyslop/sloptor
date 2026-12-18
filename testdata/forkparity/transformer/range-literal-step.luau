@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.1
+-- Compiled with sloptor v3.0.2
 local function descendingRange()
 	for i = 9, 1, -1 do
 		print(i)

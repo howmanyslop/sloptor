@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.1
+-- Compiled with sloptor v3.0.2
 local function iterateTable(t)
 	local sum = 0
 	for k, v in t do

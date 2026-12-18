@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.1
+-- Compiled with sloptor v3.0.2
 local function safeRead(index, ...)
 	local a = (...)
 	local b = (select(2, ...))
