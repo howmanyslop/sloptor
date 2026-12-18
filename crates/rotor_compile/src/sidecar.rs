@@ -391,8 +391,8 @@ pub struct SidecarSession {
 	pub(crate) stamps: HashMap<String, SidecarFileStamp>,
 	/// The files whose worker text came from a caller overlay, keyed the way
 	/// `changed_files_for` looks an overlay up, valued with the path a request carries. The
-	/// worker's overrides outlive the round trip that set them, so a dropped overlay is undone by
-	/// hand.
+	/// worker's override of a file on disk outlives the round trip that set it, so a dropped overlay
+	/// is undone by hand.
 	pub(crate) overlaid: BTreeMap<String, String>,
 	pub(crate) dead: bool,
 	/// The worker's stderr, kept past `close` as Go's session keeps its tail, so a closed or
@@ -1077,7 +1077,7 @@ impl SidecarSession {
 
 	/// `revertDroppedOverlays`: resends the disk text of every overlay this round trip no longer
 	/// carries, stamping it so the stat-diff does not send it again. A file overlaid and then
-	/// deleted keeps its override in the worker: there is nothing to resend.
+	/// deleted has nothing to resend: the worker drops its override on the next round trip.
 	fn revert_dropped_overlays(
 		&mut self,
 		overlaid: &BTreeMap<String, TransformerChangedFile>,

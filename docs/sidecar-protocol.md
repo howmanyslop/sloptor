@@ -71,7 +71,9 @@ Edits are communicated via `changedFiles`: rotor stat-diffs the project's
 `.ts`/`.tsx` files against the session's last-seen stamps and ships new text
 for anything that changed, which bumps the worker's LanguageService script
 versions (upstream `updateFile` semantics). A request on a fresh worker sends
-no changed files — the worker reads from disk. If a worker dies mid-request,
+no changed files — the worker reads from disk. The worker keeps each file's
+override until the file is gone from disk and a request no longer sends it, so
+a deleted or renamed file leaves the program. If a worker dies mid-request,
 rotor respawns it once and retries.
 
 **Caller source overlays** (`ProjectOptions.Overlays`, which `rotor
@@ -79,7 +81,8 @@ diagnostics` fills from its stdin request) ride the same field, under
 different rules. An overlay exists nowhere on disk, so no stat describes it:
 each one ships on every round trip, fresh worker or not. An overlay the next
 round trip drops is undone by resending the file's disk text, because the
-worker's override map outlives the request that filled it.
+worker's override map outlives the request that filled it. The worker drops an
+overlay with no disk text when a round trip stops sending it.
 
 Known limitation: a warm worker's *plugin-visible* view of an edited ambient
 `.d.ts` can be stale until the watch session restarts (stamps cover the
