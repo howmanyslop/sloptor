@@ -130,6 +130,10 @@ Outside the Go file map:
     smaller default pool than Go.
   - Tests override the environment the sidecar reads through `sidecar::set_test_env` (Go's
     `t.Setenv`); the process environment is never touched.
+  - An incremental round trip that compiles a glob origin, a file whose `addPathsGlob` patterns
+    `flamework.build` records, sends no root limit, so the worker loads the full program
+    (`sidecar_roots.rs`). Go narrows every incremental round trip, so a transformer that reads
+    the files a glob matches from the program saw only the ones the build compiled.
 - Stage 6:
   - `rotor_jecs::transform` (`package_symbol`, transform.rs:491): the fallback walk over
     resolved modules visits them sorted by path, then by name and mode, where Go ranges over a

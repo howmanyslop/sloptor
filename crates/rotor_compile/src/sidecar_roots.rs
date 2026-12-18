@@ -5,17 +5,37 @@
 //! per-file transformer sees the same answers it would in a full build.
 //!
 //! HAZARD: a transformer that enumerates `program.getSourceFiles()` sees fewer files than in a
-//! full build. The known plugins are all per-file.
+//! full build. A round trip that compiles a glob origin, whose output can depend on files it
+//! does not import, gets the full program; the other known plugins are all per-file.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use rotor_support::gopath;
 use rotor_tsrs::ast::{self, SourceFile};
 use rotor_tsrs::{P, tspath};
 
-/// `narrowedSidecarRoots`: empty for a full build, which leaves the worker's roots alone.
-pub(crate) fn narrowed_sidecar_roots(compile_files: &[P<SourceFile>], project_files: &[P<SourceFile>]) -> Vec<String> {
-	if compile_files.is_empty() || compile_files.len() >= project_files.len() {
+use crate::compile::Error;
+use crate::incremental_manifest::normalize_source_file_path;
+use crate::project::Cancellation;
+use crate::sidecar::SidecarCallStats;
+use crate::transformer_host::{TransformerCall, TransformerHost, TransformerResponse};
+
+/// `narrowedSidecarRoots`: empty for a full build, which leaves the worker's roots alone, and for
+/// a call that compiles one of `glob_origins`, the normalized paths of the files that call
+/// `addPathsGlob`.
+pub(crate) fn narrowed_sidecar_roots(
+	compile_files: &[P<SourceFile>],
+	project_files: &[P<SourceFile>],
+	glob_origins: &HashSet<String>,
+) -> Vec<String> {
+	if compile_files.is_empty()
+		|| compile_files.len() >= project_files.len()
+		|| !glob_origins.is_empty()
+			&& compile_files
+				.iter()
+				.any(|file| glob_origins.contains(&normalize_source_file_path(file.file_name())))
+	{
 		return Vec::new();
 	}
 	let mut roots = Vec::with_capacity(compile_files.len());
@@ -52,4 +72,46 @@ pub(crate) fn contributes_ambient_declarations(source_file: P<SourceFile>) -> bo
 		.module_augmentations()
 		.iter()
 		.any(|augmentation| !ast::is_string_literal(*augmentation))
+}
+
+/// A host that hands each call the project's glob origins for
+/// [`narrowed_sidecar_roots`].
+pub(crate) struct GlobOriginTransformerHost<'a> {
+	inner: &'a dyn TransformerHost,
+	glob_origins: Arc<HashSet<String>>,
+}
+
+impl<'a> GlobOriginTransformerHost<'a> {
+	pub(crate) const fn new(inner: &'a dyn TransformerHost, glob_origins: Arc<HashSet<String>>) -> Self {
+		Self { inner, glob_origins }
+	}
+}
+
+impl TransformerHost for GlobOriginTransformerHost<'_> {
+	fn transform(
+		&self,
+		cancel: Option<&Cancellation>,
+		call: TransformerCall,
+	) -> Result<(TransformerResponse, SidecarCallStats), Error> {
+		self.inner.transform(
+			cancel,
+			TransformerCall {
+				glob_origins: Arc::clone(&self.glob_origins),
+				..call
+			},
+		)
+	}
+
+	fn validate(
+		&self,
+		cancel: Option<&Cancellation>,
+		dir: &str,
+		config_path: &str,
+	) -> Result<(TransformerResponse, SidecarCallStats), Error> {
+		self.inner.validate(cancel, dir, config_path)
+	}
+
+	fn uses_subprocess_sidecar(&self) -> bool {
+		self.inner.uses_subprocess_sidecar()
+	}
 }

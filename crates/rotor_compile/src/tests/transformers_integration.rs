@@ -281,6 +281,64 @@ fn legacy_flamework_globs_drop_deleted_match_with_declaration() {
 	step("delete", &["a"]);
 }
 
+/// A transformer that replaces the string `"__FEATURES__"` with the sorted names of the feature
+/// folders whose files are in the program.
+const FEATURES_PLUGIN: &str = r#"const ts = require("typescript");
+module.exports = (program) => (context) => (file) => {
+	const names = program
+		.getSourceFiles()
+		.map((sf) => sf.fileName.replace(/\\/g, "/"))
+		.filter((name) => name.includes("/src/server/features/"))
+		.map((name) => name.split("/").at(-2))
+		.sort()
+		.join(",");
+	const visit = (node) =>
+		ts.isStringLiteral(node) && node.text === "__FEATURES__"
+			? context.factory.createStringLiteral(names)
+			: ts.visitEachChild(node, visit, context);
+	return ts.visitNode(file, visit);
+};
+"#;
+
+/// Catches a warm build that hands the transformers of the file calling `addPathsGlob` only the
+/// files it compiles, so a transformer that reads the files the glob matches from the program
+/// misses the unchanged ones.
+#[test]
+fn legacy_flamework_globs_give_the_origin_the_full_program_on_warm_builds() {
+	let (temp, _sessions) = legacy_flamework_glob_fixture(true);
+	let config = std::fs::read_to_string(temp.join("tsconfig.json")).expect("read tsconfig");
+	temp.write(
+		"tsconfig.json",
+		config.replace(
+			"{ \"transform\": \"rbxts-transform-env\" }",
+			"{ \"transform\": \"rbxts-transform-env\" },\n\t\t\t{ \"transform\": \"./plugins/features.js\" }",
+		),
+	);
+	temp.write("plugins/features.js", FEATURES_PLUGIN);
+	let main = std::fs::read_to_string(temp.join("src/server/main.server.ts")).expect("read main");
+	temp.write(
+		"src/server/main.server.ts",
+		format!("{main}export const features = \"__FEATURES__\";\n"),
+	);
+	temp.write("src/server/features/b/component.ts", "export const feature = \"b\";\n");
+	let dir = temp.dir();
+	let step = |step: &str| {
+		let (diags, error) = build_in_new_worker(&dir);
+		assert!(error.is_none() && diags.is_empty(), "{step}: {error:?} {diags:?}");
+		let main = std::fs::read_to_string(temp.join("out/server/main.server.luau")).expect("read main output");
+		assert!(main.contains(r#""a,b""#), "{step}: main lists every feature:\n{main}");
+	};
+
+	step("initial build");
+	temp.write("src/server/features/b/component.ts", "export const feature = \"b2\";\n");
+	step("edit a match");
+	let main = std::fs::read_to_string(temp.join("src/server/main.server.ts")).expect("read main");
+	temp.write("src/server/main.server.ts", format!("{main}print(\"edited\");\n"));
+	step("edit the origin");
+	std::fs::remove_file(temp.join("out/server/main.server.luau")).expect("remove main output");
+	step("recover the origin's output");
+}
+
 /// Catches the plugin rejecting a missing `flamework.build` when the tsconfig does not set
 /// `tsBuildInfoFile`, which rbxtsc and native Flamework accept.
 #[test]

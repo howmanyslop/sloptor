@@ -179,6 +179,11 @@ impl PluginGlobOrigins {
 		Self { package_dir, origins }
 	}
 
+	/// Every recorded origin.
+	pub(crate) fn paths(&self) -> HashSet<String> {
+		self.origins.iter().map(|(origin, _)| origin.clone()).collect()
+	}
+
 	/// The origins whose patterns match a `changed` source, whether added, changed or removed.
 	/// Compiling the file that calls `addPathsGlob` is enough: the plugin matches its globs again
 	/// on disk when it saves the build info.
