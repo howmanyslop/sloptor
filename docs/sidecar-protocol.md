@@ -126,10 +126,14 @@ files being compiled plus every `.d.ts` in the project; TypeScript still pulls
 each root's import closure into the program, so a transformer asking the
 checker about a compiled file gets the same answers while the worker parses
 and binds far fewer files. Omitting it means "every file the tsconfig names",
-which is what a full build sends.
+which is what a full build sends. Rotor also omits it on an incremental round
+trip that compiles a glob origin, a file whose `addPathsGlob` patterns
+`flamework.build` records, because its output can depend on files it does not
+import.
 
 Within a session the root limit only ever widens, and the first request that
-omits it drops the limit for good. Source edits in watch mode reuse the warm
+omits it drops the limit for good. In a watch or API session, the first glob
+origin round trip therefore drops the limit for the rest of the session. Source edits in watch mode reuse the warm
 worker, so a limit that shrank between those rebuilds would throw the program
 away each time.
 

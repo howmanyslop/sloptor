@@ -1,7 +1,7 @@
 //! `transformer_host.go`: the native-to-JavaScript transformer protocol, shared by the Node
 //! sidecar and API callback hosts, and the request each call sends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use rotor_config::config::ParallelTransformersConfig;
@@ -502,6 +502,8 @@ pub(crate) struct TransformerCall {
 	pub(crate) parallel: Option<ParallelTransformersConfig>,
 	pub(crate) parallel_build: Option<Arc<CliTransformerBuild>>,
 	pub(crate) source_origin: String,
+	/// The project's glob origins: a round trip that compiles one gets the full program.
+	pub(crate) glob_origins: Arc<HashSet<String>>,
 }
 
 /// `transformerOriginalAuthored`
@@ -563,7 +565,7 @@ pub(crate) fn prepare_transformer_request(
 		plugins: call.plugins.clone().unwrap_or_default(),
 		..TransformerRequest::default()
 	};
-	request.root_file_names = narrowed_sidecar_roots(&call.compile_files, &call.stamp_files);
+	request.root_file_names = narrowed_sidecar_roots(&call.compile_files, &call.stamp_files, &call.glob_origins);
 	request.ts_build_info_file.clone_from(&call.ts_build_info_file);
 	if crate::sidecar::getenv("ROTOR_REACT_SYNTAX_HOST").is_some_and(|value| value == "1")
 		&& call.source_origin == TRANSFORMER_ORIGINAL_AUTHORED

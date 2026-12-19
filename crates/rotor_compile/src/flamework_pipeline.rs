@@ -25,6 +25,7 @@ use crate::sidecar::{
 	prepare_transformer_program_with_host, remap_program_source_files, transformer_host_for,
 };
 use crate::sidecar_parallel::{ParallelPrefix, parallel_prefix_context};
+use crate::sidecar_roots::GlobOriginTransformerHost;
 use crate::sidecar_shards::warm_transformer_sidecar_shards;
 use crate::source_trace::{DiagnosticTraces, compose_source_trace_maps};
 use crate::timings::log_stage_named;
@@ -167,6 +168,11 @@ pub(crate) fn run_compile_pipeline_with_options(
 	let host: &dyn TransformerHost = prefetching
 		.as_ref()
 		.map_or(base, |prefetching| prefetching as &dyn TransformerHost);
+	let with_glob_origins = (!opts.plugin_glob_origins.is_empty())
+		.then(|| GlobOriginTransformerHost::new(host, Arc::clone(&opts.plugin_glob_origins)));
+	let host: &dyn TransformerHost = with_glob_origins
+		.as_ref()
+		.map_or(host, |with_glob_origins| with_glob_origins as &dyn TransformerHost);
 	// Project setup already rejected unmatched overlays (or left them to the solution-wide
 	// check); the transformer and native stages need only this program's exact spellings.
 	let overlays = if overlays.is_empty() {

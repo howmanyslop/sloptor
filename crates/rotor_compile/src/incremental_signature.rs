@@ -143,41 +143,65 @@ pub(crate) fn changed_source_paths(current: &IncrementalManifest, previous: &Inc
 	changed
 }
 
-/// The files whose `Flamework.addPathsGlob` patterns, as the `rbxts-transformer-flamework` plugin
-/// last recorded them in `flamework.build`, match a `changed` source, whether added, changed or
-/// removed. Compiling the file that calls `addPathsGlob` is enough: the plugin matches its globs
-/// again on disk when it saves the build info.
-pub(crate) fn plugin_glob_origins(dir: &str, changed: &BTreeSet<String>) -> HashSet<String> {
-	if changed.is_empty() {
-		return HashSet::new();
+/// The `Flamework.addPathsGlob` patterns of each file that calls it, as the
+/// `rbxts-transformer-flamework` plugin last recorded them in `flamework.build`.
+#[derive(Debug, Default)]
+pub(crate) struct PluginGlobOrigins {
+	package_dir: String,
+	/// Each origin's normalized absolute path and its patterns, relative to `package_dir`.
+	origins: Vec<(String, Vec<String>)>,
+}
+
+impl PluginGlobOrigins {
+	/// The origins recorded in the `flamework.build` of the project in `dir`; none when it has
+	/// none or cannot be read.
+	pub(crate) fn load(dir: &str) -> Self {
+		let project_dir = gopath::from_slash(dir).into_owned();
+		let package_dir =
+			find_package_json(&project_dir).map_or_else(|| project_dir.clone(), |path| gopath::dir(&path));
+		let Ok(build) = load_project_build_info(&project_dir, &package_dir) else {
+			return Self::default();
+		};
+		let origins = build
+			.snapshot()
+			.metadata
+			.and_then(|metadata| metadata.globs)
+			.and_then(|globs| globs.origins)
+			.unwrap_or_default()
+			.into_iter()
+			.map(|(origin, patterns)| {
+				(
+					normalize_source_file_path(&gopath::join(&[&package_dir, &gopath::from_slash(&origin)])),
+					patterns.into_iter().flatten().collect(),
+				)
+			})
+			.collect();
+		Self { package_dir, origins }
 	}
-	let project_dir = gopath::from_slash(dir).into_owned();
-	let package_dir = find_package_json(&project_dir).map_or_else(|| project_dir.clone(), |path| gopath::dir(&path));
-	let Ok(build) = load_project_build_info(&project_dir, &package_dir) else {
-		return HashSet::new();
-	};
-	let Some(origins) = build
-		.snapshot()
-		.metadata
-		.and_then(|metadata| metadata.globs)
-		.and_then(|globs| globs.origins)
-	else {
-		return HashSet::new();
-	};
-	let changed: Vec<String> = changed
-		.iter()
-		.map(|path| relative_incremental_path(&package_dir, path))
-		.collect();
-	origins
-		.into_iter()
-		.filter(|(_, patterns)| {
-			patterns
-				.iter()
-				.flatten()
-				.any(|pattern| changed.iter().any(|path| glob_matches(pattern, path).unwrap_or(false)))
-		})
-		.map(|(origin, _)| normalize_source_file_path(&gopath::join(&[&package_dir, &gopath::from_slash(&origin)])))
-		.collect()
+
+	/// Every recorded origin.
+	pub(crate) fn paths(&self) -> HashSet<String> {
+		self.origins.iter().map(|(origin, _)| origin.clone()).collect()
+	}
+
+	/// The origins whose patterns match a `changed` source, whether added, changed or removed.
+	/// Compiling the file that calls `addPathsGlob` is enough: the plugin matches its globs again
+	/// on disk when it saves the build info.
+	pub(crate) fn matching(&self, changed: &BTreeSet<String>) -> HashSet<String> {
+		let changed: Vec<String> = changed
+			.iter()
+			.map(|path| relative_incremental_path(&self.package_dir, path))
+			.collect();
+		self.origins
+			.iter()
+			.filter(|(_, patterns)| {
+				patterns
+					.iter()
+					.any(|pattern| changed.iter().any(|path| glob_matches(pattern, path).unwrap_or(false)))
+			})
+			.map(|(origin, _)| origin.clone())
+			.collect()
+	}
 }
 
 /// What [`narrow_selection_by_declaration_signature`] decided: `None` when the selection stood

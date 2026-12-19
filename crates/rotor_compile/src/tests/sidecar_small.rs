@@ -1,6 +1,7 @@
 //! `sidecar_install_test.go`, `sidecar_env_test.go`, `sidecar_shards_test.go`,
 //! `sidecar_slot_test.go`, `sidecar_roots_test.go` and `transformer_host_test.go`.
 
+use std::collections::HashSet;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
@@ -14,6 +15,7 @@ use super::sidecar::{
 };
 use super::{Temp, write_project};
 use crate::flamework_config::LEGACY_FLAMEWORK_TRANSFORMER;
+use crate::incremental_manifest::normalize_source_file_path;
 use crate::project::ProjectOptions;
 use crate::sidecar::{
 	close_sidecar_sessions, set_test_env, sidecar_env, sidecar_node_options, sidecar_slot_count, sidecar_slot_for,
@@ -510,7 +512,7 @@ fn narrowed_sidecar_roots_keeps_every_declaration_file() {
 		"/proj/legacy.d.cts",
 	]);
 	assert_eq!(
-		narrowed_sidecar_roots(&project[..1], &project),
+		narrowed_sidecar_roots(&project[..1], &project, &HashSet::new()),
 		native(&[
 			"/proj/a.ts",
 			"/proj/globals.d.ts",
@@ -530,7 +532,7 @@ fn narrowed_sidecar_roots_keeps_global_scripts() {
 		parse_source_file("/proj/script.ts", "declare const AMBIENT: number;\n"),
 	];
 	assert_eq!(
-		narrowed_sidecar_roots(&project[..1], &project),
+		narrowed_sidecar_roots(&project[..1], &project, &HashSet::new()),
 		native(&["/proj/a.ts", "/proj/script.ts"]),
 		"narrowedSidecarRoots"
 	);
@@ -548,7 +550,7 @@ fn narrowed_sidecar_roots_keeps_global_augmentations() {
 		),
 	];
 	assert_eq!(
-		narrowed_sidecar_roots(&project[..1], &project),
+		narrowed_sidecar_roots(&project[..1], &project, &HashSet::new()),
 		native(&["/proj/a.ts", "/proj/augment.ts"]),
 		"narrowedSidecarRoots"
 	);
@@ -566,7 +568,7 @@ fn narrowed_sidecar_roots_drops_named_module_augmentations() {
 		),
 	];
 	assert_eq!(
-		narrowed_sidecar_roots(&project[..1], &project),
+		narrowed_sidecar_roots(&project[..1], &project, &HashSet::new()),
 		native(&["/proj/a.ts"]),
 		"narrowedSidecarRoots"
 	);
@@ -577,12 +579,29 @@ fn narrowed_sidecar_roots_drops_named_module_augmentations() {
 fn narrowed_sidecar_roots_skips_full_builds() {
 	let project = fake_source_files(&["/proj/a.ts", "/proj/b.ts"]);
 	assert!(
-		narrowed_sidecar_roots(&project, &project).is_empty(),
+		narrowed_sidecar_roots(&project, &project, &HashSet::new()).is_empty(),
 		"narrowedSidecarRoots(full build)"
 	);
 	assert!(
-		narrowed_sidecar_roots(&[], &project).is_empty(),
+		narrowed_sidecar_roots(&[], &project, &HashSet::new()).is_empty(),
 		"narrowedSidecarRoots(no selection)"
+	);
+}
+
+/// Catches a warm build that hands a transformer reading the files a Flamework glob matches only
+/// part of the program, when the build compiles the file that calls the glob API.
+#[test]
+fn narrowed_sidecar_roots_skips_requests_compiling_a_glob_origin() {
+	let project = fake_source_files(&["/proj/main.ts", "/proj/providers/a.ts", "/proj/providers/b.ts"]);
+	let origins = HashSet::from([normalize_source_file_path("/proj/main.ts")]);
+	assert!(
+		narrowed_sidecar_roots(&project[..2], &project, &origins).is_empty(),
+		"narrowedSidecarRoots(glob origin)"
+	);
+	assert_eq!(
+		narrowed_sidecar_roots(&project[1..2], &project, &origins),
+		native(&["/proj/providers/a.ts"]),
+		"narrowedSidecarRoots(no glob origin)"
 	);
 }
 
@@ -592,7 +611,7 @@ fn narrowed_sidecar_roots_names_every_compiled_file() {
 	let project = fake_source_files(&["/proj/a.ts", "/proj/b.ts", "/proj/c.ts"]);
 	let compile = fake_source_files(&["/proj/a.ts", "/proj/generated.ts"]);
 	assert_eq!(
-		narrowed_sidecar_roots(&compile, &project),
+		narrowed_sidecar_roots(&compile, &project, &HashSet::new()),
 		native(&["/proj/a.ts", "/proj/generated.ts"]),
 		"narrowedSidecarRoots"
 	);

@@ -14,7 +14,7 @@ use crate::incremental_manifest::{
 	IncrementalFileState, IncrementalManifest, normalize_source_file_path, select_incremental_source_files,
 };
 use crate::incremental_signature::{
-	DeclarationSignatureSelection, changed_source_paths, plugin_glob_origins, select_by_declaration_signature,
+	DeclarationSignatureSelection, PluginGlobOrigins, changed_source_paths, select_by_declaration_signature,
 };
 use crate::output::DeclarationEmitFile;
 use crate::outputwriter::OutputWriter;
@@ -332,9 +332,9 @@ fn plugin_glob_origins_selects_origins_whose_pattern_matches_a_change() {
 	write_flamework_glob(&temp, "src/features/*.ts", "src/main.ts");
 	let path = |rel: &str| normalize_source_file_path(&temp.join(rel).to_string_lossy());
 
-	let origins = plugin_glob_origins(&temp.dir(), &BTreeSet::from([path("src/features/removed.ts")]));
+	let origins = PluginGlobOrigins::load(&temp.dir()).matching(&BTreeSet::from([path("src/features/removed.ts")]));
 	assert_eq!(origins, HashSet::from([path("src/main.ts")]));
-	let origins = plugin_glob_origins(&temp.dir(), &BTreeSet::from([path("src/other.ts")]));
+	let origins = PluginGlobOrigins::load(&temp.dir()).matching(&BTreeSet::from([path("src/other.ts")]));
 	assert!(origins.is_empty(), "unmatched change selected {origins:?}");
 }
 

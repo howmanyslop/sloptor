@@ -254,6 +254,9 @@ pub struct ProjectOptions {
 	/// Drops overlay keys that name no file of the program instead of failing.
 	pub ignore_unmatched_overlays: bool,
 	pub(crate) declaration_prefetch: Option<Arc<DeclarationPrefetch>>,
+	/// The glob origins, the normalized paths of the files that call `addPathsGlob`: an
+	/// incremental round trip that compiles one gets the full program.
+	pub(crate) plugin_glob_origins: Arc<HashSet<String>>,
 	/// Skips `ProgramScope` teardown on exit in one-shot single-project CLI builds.
 	pub leak_program_on_exit: bool,
 	pub(crate) cached_package_info: Option<(String, bool)>,
