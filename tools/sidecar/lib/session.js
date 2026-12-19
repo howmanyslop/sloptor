@@ -188,6 +188,20 @@ class SidecarProjectSession {
     return actualPath;
   }
 
+  // dropDeletedOverrides drops the override of each file gone from disk that
+  // this request did not send, so the program no longer holds it.
+  dropDeletedOverrides(changedFiles) {
+    const sent = new Set(changedFiles.map((changedFile) => this.canonicalize(changedFile.fileName)));
+    for (const canonical of this.overrides.keys()) {
+      if (sent.has(canonical) || this.ts.sys.fileExists(this.actualPaths.get(canonical))) {
+        continue;
+      }
+      this.overrides.delete(canonical);
+      this.versions.set(canonical, (this.versions.get(canonical) ?? 0) + 1);
+      this.projectVersion += 1;
+    }
+  }
+
   getScriptFileNames() {
     const fileNames = [];
     for (const [canonical, actualPath] of this.actualPaths.entries()) {
@@ -526,6 +540,7 @@ class SidecarProjectSession {
           this.rebases.set(this.canonicalize(actualPath), changedFile.rebase);
         }
       }
+      this.dropDeletedOverrides(request.changedFiles);
 
       if (!this.programRequired && request.compileFileNames.length > 0) {
         const parsed = measurePhase(phases, "configMs", () => this.parseOptionsOnly());

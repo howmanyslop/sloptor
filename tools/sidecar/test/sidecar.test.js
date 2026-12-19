@@ -1146,3 +1146,94 @@ test("a rebased rewrite transforms and traces as the transformer it stands in fo
   assert.equal(single.transformed.length, 1);
   assert.deepEqual(rebased.transformed.map(({ text, traceMap }) => ({ text, traceMap })), single.transformed.map(({ text, traceMap }) => ({ text, traceMap })));
 });
+
+// The plugin reads the program only for a file holding "ITEMS", so a request
+// that compiles only a.ts stays programless. It writes each program file under
+// src/items as name=text.
+function writeItemsFixture(t) {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotor-sidecar-items-"));
+  const itemsDir = path.join(fixtureDir, "src", "items");
+  fs.mkdirSync(itemsDir, { recursive: true });
+  const index = path.join(fixtureDir, "src", "index.ts");
+  const a = path.join(itemsDir, "a.ts");
+  fs.writeFileSync(index, "export const items = \"ITEMS\";\n");
+  fs.writeFileSync(a, "export const a = 1;\n");
+  fs.writeFileSync(path.join(fixtureDir, "plugin.js"), `module.exports = (program, _config, { ts }) => (context) => (sourceFile) => {
+  if (!sourceFile.text.includes("ITEMS")) {
+    return sourceFile;
+  }
+  const items = program.getSourceFiles().filter((file) => file.fileName.includes("/src/items/"))
+    .map((file) => file.fileName.slice(file.fileName.lastIndexOf("/") + 1) + "=" + file.text.trim()).sort().join(" ");
+  const visit = (node) => ts.isStringLiteral(node) && node.text === "ITEMS"
+    ? ts.factory.createStringLiteral(items) : ts.visitEachChild(node, visit, context);
+  return ts.visitNode(sourceFile, visit);
+};\n`);
+  const configPath = path.join(fixtureDir, "tsconfig.json");
+  fs.writeFileSync(configPath, JSON.stringify({
+    compilerOptions: { module: "CommonJS", noLib: true, target: "ESNext", rootDir: "src", outDir: "out", plugins: [{ transform: "./plugin.js" }] },
+    include: ["src"],
+  }));
+  const cwd = process.cwd();
+  const session = new sidecar.SidecarProjectSession(ts, fixtureDir, configPath);
+  t.after(() => { process.chdir(cwd); session.dispose(); fs.rmSync(fixtureDir, { recursive: true, force: true, maxRetries: 5 }); });
+  const transform = (changedFiles, compileFileNames = [index]) => {
+    const response = session.handleRequest({ protocol: 1, operation: "transform", projectDir: fixtureDir, tsConfigPath: configPath, compileFileNames, changedFiles });
+    assert.deepEqual(response.diagnostics, []);
+    return response;
+  };
+  const items = (changedFiles) => /"(.*)"/.exec(transform(changedFiles).transformed[0].text)[1];
+  const programItems = () => programFileNames(session).filter((name) => name.includes("/src/items/")).map((name) => path.basename(name)).sort();
+  return { session, itemsDir, a, transform, items, programItems };
+}
+
+// Catches a file the worker was sent staying in the program after it is
+// deleted from disk, so a plugin that lists the program's files still names it.
+test("a changed file deleted from disk leaves the next program", (t) => {
+  const { itemsDir, transform, programItems } = writeItemsFixture(t);
+  const b = path.join(itemsDir, "b.ts");
+  fs.writeFileSync(b, "export const b = 2;\n");
+  transform([{ fileName: b, text: "export const b = 2;\n" }]);
+  assert.deepEqual(programItems(), ["a.ts", "b.ts"]);
+
+  fs.rmSync(b);
+  transform([]);
+  assert.deepEqual(programItems(), ["a.ts"]);
+});
+
+// Catches the worker dropping a file that exists only in the request, like a
+// caller source overlay, which ships on every round trip and is never on disk,
+// and the program not rebuilding once the request stops sending it.
+test("a file absent from disk stays while the request sends it", (t) => {
+  const { itemsDir, transform, programItems } = writeItemsFixture(t);
+  const overlay = { fileName: path.join(itemsDir, "overlay.ts"), text: "export const o = 1;\n" };
+  transform([overlay]);
+  transform([overlay]);
+  assert.deepEqual(programItems(), ["a.ts", "overlay.ts"]);
+
+  transform([]);
+  assert.deepEqual(programItems(), ["a.ts"]);
+});
+
+// Catches the worker dropping the override of a file still on disk when a
+// request does not resend it: rotor ships only what changed since last time.
+test("an override of a file on disk outlives the request that sent it", (t) => {
+  const { a, items } = writeItemsFixture(t);
+  assert.equal(items([{ fileName: a, text: "export const a = 2;\n" }]), "a.ts=export const a = 2;");
+  assert.equal(items([]), "a.ts=export const a = 2;");
+});
+
+// Catches a file put back on disk being served from the program's old parse of
+// its dropped override, and the drop being skipped by a programless request.
+test("a file deleted during a programless request is read from disk when it returns", (t) => {
+  const { session, itemsDir, a, transform, items } = writeItemsFixture(t);
+  const b = path.join(itemsDir, "b.ts");
+  fs.writeFileSync(b, "export const b = 2;\n");
+  transform([{ fileName: b, text: "export const b = 2;\n" }], []);
+
+  fs.rmSync(b);
+  transform([], [a]);
+  assert.equal(session.programRequired, false, "the request must stay programless");
+
+  fs.writeFileSync(b, "export const b = 3;\n");
+  assert.equal(items([]), "a.ts=export const a = 1; b.ts=export const b = 3;");
+});
