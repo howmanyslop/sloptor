@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 return function()
 	describe("should support basic math operators", function()
 		it("should add numbers", function()

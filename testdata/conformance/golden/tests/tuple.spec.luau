@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 return function()
 	it("should unpack function return tuples", function()
 		local function foo()

@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 -- for-of over Set: single binding `for x in exp do`
 for tag in tags do
 	print(tag)

@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 -- optional property access chains
 local _num = holder
 if _num ~= nil then

@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 return function()
 	it("should properly fetch types with parenthesis and nonNull assertions", function()
 		local function loop(array)

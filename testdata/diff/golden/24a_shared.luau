@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.2
+-- Compiled with sloptor v3.0.3
 local BASE = 10
 local function scale(n)
 	return n * BASE
