@@ -1182,7 +1182,7 @@ function writeItemsFixture(t) {
     return response;
   };
   const items = (changedFiles) => /"(.*)"/.exec(transform(changedFiles).transformed[0].text)[1];
-  const programItems = () => programFileNames(session).filter((name) => name.includes("/src/items/")).map((name) => path.basename(name));
+  const programItems = () => programFileNames(session).filter((name) => name.includes("/src/items/")).map((name) => path.basename(name)).sort();
   return { session, itemsDir, a, transform, items, programItems };
 }
 
