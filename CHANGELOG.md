@@ -1,5 +1,19 @@
 All notable changes to sloptor are documented here.
 
+## [v3.0.3] - 2026-12-19
+
+Warm builds with `rbxts-transformer-flamework` now give `addPathsGlob` files the full program, as `rbxtsc` does, and watch or API sessions stop passing deleted files to transformer plugins. Incremental projects compile in full once after upgrading.
+
+### 🐞 Fixed
+
+- **sloptor build**: With `rbxts-transformer-flamework` and `incremental`, a warm build that compiles a file calling `Flamework.addPathsGlob` now gives its transformers the full program, as `rbxtsc` does. Previously they saw only the compiled files and ambient declarations. - by @christopher-buss in [#259](https://github.com/howmanyslop/sloptor/pull/259)
+- **sloptor build**: In a watch or API session, a file deleted or renamed on disk leaves the transformer program at the next build. Previously a plugin that lists the program's files still named it. - by @christopher-buss in [#260](https://github.com/howmanyslop/sloptor/pull/260)
+
+### 🔧 Changed
+
+- **sloptor build**: A warm build that compiles a file calling `Flamework.addPathsGlob` now loads the full program, so it is slower. In a watch or API session this lasts for the rest of the session. Previously the worker loaded only the narrowed program. - by @christopher-buss in [#259](https://github.com/howmanyslop/sloptor/pull/259)
+- **sloptor build**: Incremental projects compile every file once after upgrading, because the incremental salt changed. Previously warm builds kept outputs written from a narrowed program. - by @christopher-buss in [#259](https://github.com/howmanyslop/sloptor/pull/259)
+
 ## [v3.0.2] - 2026-12-18
 
 Warm builds with `rbxts-transformer-flamework` keep their `addPathsGlob` globs, plugin diagnostics now show file, line, and column, and incremental builds that hang on linked packages finish. One change needs action: a build now fails when `flamework.build` is deleted in a project that sets `tsBuildInfoFile`.
@@ -484,6 +498,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.0.3]: https://github.com/howmanyslop/sloptor/compare/v3.0.2...v3.0.3
 [v3.0.2]: https://github.com/howmanyslop/sloptor/compare/v3.0.1...v3.0.2
 [v3.0.1]: https://github.com/howmanyslop/sloptor/compare/v3.0.0...v3.0.1
 [v3.0.0]: https://github.com/howmanyslop/sloptor/compare/v3.0.0-beta.8...v3.0.0
