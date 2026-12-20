@@ -19,6 +19,7 @@
 		"**/{reference,testdata}/**/src/tests/**",
 		"**/testdata/**",
 		"{reference,third_party}/**",
+		"packages/sloptor-types/types/**",
 		"rbxts-tsconfig.schema.json"
 	],
 	"insertFinalNewline": true,
