@@ -566,12 +566,16 @@ export = () => {
 
 	it("should skip an undefined for-of value", () => {
 		const log = new Array<string>();
-		const values: Array<Disposable | undefined> = [resource(log, "a"), undefined, resource(log, "c")];
+		function* values(): Generator<Disposable | undefined> {
+			yield resource(log, "a");
+			yield undefined;
+			yield resource(log, "c");
+		}
 		let count = 0;
-		for (using x of values) {
+		for (using x of values()) {
 			count++;
 		}
-		expect(count).to.equal(2);
+		expect(count).to.equal(3);
 		expect(log.join(",")).to.equal("dispose a,dispose c");
 	});
 

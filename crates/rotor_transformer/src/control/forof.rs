@@ -18,7 +18,7 @@ use crate::prelude::*;
 use crate::shared::{is_omitted_binding_element, transform_initializer};
 use crate::spreadhelpers::array_like_expression_contains_spread;
 use crate::statementlist::transform_statement_list;
-use crate::statements::get_statements;
+use crate::statements::{create_using_call, get_statements};
 use crate::types::{get_first_defined_symbol, is_definitely_type, is_shared_table_type};
 use crate::util::is_identifier;
 use crate::valuetoidstr::value_to_id_str;
@@ -693,15 +693,17 @@ fn transform_using_for_of_body(state: &mut State<'_>, node: P<Node>) -> Option<(
 	let for_of = node.as_for_in_or_of_statement();
 	let initializer = for_of.initializer;
 	let body = for_of.statement();
-	let name = first_declaration_name(initializer)?;
-	let symbol = state.ck().get_symbol_at_location(name)?;
+	let Some(name) = first_declaration_name(initializer) else {
+		state.ice("transformer: using for-of declaration list has no declaration");
+		return None;
+	};
+	let Some(symbol) = state.ck().get_symbol_at_location(name) else {
+		state.ice("transformer: using for-of declaration has no symbol");
+		return None;
+	};
 	let value = state.ast.temp_id(name.text());
-	let is_async = initializer.flags().contains(tsast::NodeFlags::AwaitUsing);
 	let statements = extras::transform_using_block(state, node, |state, stack| {
-		let using = state.runtime_lib(Some(name), "using");
-		let is_async = state.ast.bool(is_async);
-		let args = state.ast.list_from([stack, value, is_async]);
-		let call = state.ast.call(using, args);
+		let call = create_using_call(state, name, initializer, stack, value);
 		let id = transform_identifier_defined(state, name);
 		let declaration = state.ast.variable_declaration(id, Some(call.into()));
 		let statements = state.ast.list_from([declaration]);

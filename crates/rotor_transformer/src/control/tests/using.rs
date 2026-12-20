@@ -209,6 +209,24 @@ f()
 }
 
 #[test]
+fn using_for_of_over_optimized_varargs() {
+	assert_eq!(
+		render_file("using", "src/forofvarargs.ts"),
+		"local function f(...)
+	for _i = 1, select(\"#\", ...) do
+		local _x = (select(_i, ...))
+		TS.usingBlock(function(_stack)
+			local x = TS.using(_stack, _x, false)
+			print(x)
+		end)
+	end
+end
+f(r, r)
+"
+	);
+}
+
+#[test]
 fn using_for_of_routes_break_continue_and_return() {
 	assert_eq!(
 		render_file("using", "src/forofflow.ts"),

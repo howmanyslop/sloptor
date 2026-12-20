@@ -295,22 +295,19 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>, using_
 			}
 
 			// each declaration's prereqs land before its statements (L145-157)
-			let declarations = match using_stack {
-				Some(stack) => {
-					let declarations = transform_using_declarations(state, initializer, stack);
-					state.ast.list_push_list(result, declarations);
-					&[][..]
-				}
-				None => initializer.as_variable_declaration_list().declarations.nodes(),
-			};
-			for &declaration in declarations {
-				let mut declaration_statements = None;
-				let declaration_prereqs = state.capture_statements(|state| {
-					declaration_statements = Some(transform_variable_declaration(state, declaration));
-				});
-				state.ast.list_push_list(result, declaration_prereqs);
-				if let Some(declaration_statements) = declaration_statements {
-					state.ast.list_push_list(result, declaration_statements);
+			if let Some(stack) = using_stack {
+				let declarations = transform_using_declarations(state, initializer, stack);
+				state.ast.list_push_list(result, declarations);
+			} else {
+				for &declaration in initializer.as_variable_declaration_list().declarations.nodes() {
+					let mut declaration_statements = None;
+					let declaration_prereqs = state.capture_statements(|state| {
+						declaration_statements = Some(transform_variable_declaration(state, declaration));
+					});
+					state.ast.list_push_list(result, declaration_prereqs);
+					if let Some(declaration_statements) = declaration_statements {
+						state.ast.list_push_list(result, declaration_statements);
+					}
 				}
 			}
 

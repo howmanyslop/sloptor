@@ -210,8 +210,22 @@ pub fn transform_using_statement(state: &mut State<'_>, node: P<Node>, stack: No
 
 /// The declarators of a `using` or `await using` list, in a statement or a `for` head, registered
 /// on `stack` (rotor extension).
-pub fn transform_using_declarations(state: &mut State<'_>, declaration_list: P<Node>, stack: NodeId) -> Statements {
+/// Builds `TS.using(stack, value, isAsync)`, async when `declaration_list` is `await using`.
+pub fn create_using_call(
+	state: &mut State<'_>,
+	node: P<Node>,
+	declaration_list: P<Node>,
+	stack: NodeId,
+	value: NodeId,
+) -> NodeId {
 	let is_async = declaration_list.flags().contains(NodeFlags::AwaitUsing);
+	let using = state.runtime_lib(Some(node), "using");
+	let is_async = state.ast.bool(is_async);
+	let args = state.ast.list_from([stack, value, is_async]);
+	state.ast.call(using, args)
+}
+
+pub fn transform_using_declarations(state: &mut State<'_>, declaration_list: P<Node>, stack: NodeId) -> Statements {
 	let statements = state.ast.new_list();
 	for &declaration in declaration_list.as_variable_declaration_list().declarations.nodes() {
 		let prereqs = state.capture_statements(|state| {
@@ -219,10 +233,7 @@ pub fn transform_using_declarations(state: &mut State<'_>, declaration_list: P<N
 				Some(initializer) => transform_expression(state, initializer),
 				None => state.ast.nil(),
 			};
-			let using = state.runtime_lib(Some(declaration), "using");
-			let is_async = state.ast.bool(is_async);
-			let args = state.ast.list_from([stack, value, is_async]);
-			let call = state.ast.call(using, args);
+			let call = create_using_call(state, declaration, declaration_list, stack, value);
 			transform_variable(state, declaration.as_variable_declaration().name, Some(call));
 		});
 		state.ast.list_push_list(statements, prereqs);
