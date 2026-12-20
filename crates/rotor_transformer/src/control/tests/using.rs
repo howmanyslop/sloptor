@@ -230,6 +230,40 @@ print(N.x)
 }
 
 #[test]
+fn global_symbol_dispose_maps_to_runtime() {
+	assert_eq!(
+		render_file("using", "src/symbol.ts"),
+		"local C
+do
+	C = setmetatable({}, {
+		__tostring = function()
+			return \"C\"
+		end,
+	})
+	C.__index = C
+	function C.new(...)
+		local self = setmetatable({}, C)
+		return self:constructor(...) or self
+	end
+	function C:constructor()
+	end
+	C[TS.Symbol_dispose] = function(self) end
+end
+local o = {
+	[TS.Symbol_asyncDispose] = TS.async(function() end),
+}
+local function g(Symbol)
+	return Symbol.dispose
+end
+print(C.new(), o, g({
+	dispose = 1,
+}))
+r[TS.Symbol_dispose](r)
+"
+	);
+}
+
+#[test]
 fn nested_using_block_returns_through_the_outer_block() {
 	assert_eq!(
 		render_file("using", "src/nested.ts"),
