@@ -17,12 +17,6 @@ interface SuppressedError {
 	message: string;
 }
 
-interface SuppressedErrorConstructor {
-	new (error: unknown, suppressed: unknown, message?: string): SuppressedError;
-	readonly prototype: SuppressedError;
-}
-declare const SuppressedError: SuppressedErrorConstructor;
-
 interface Instance {
 	/** Destroys the instance. */
 	[Symbol.dispose](): void;

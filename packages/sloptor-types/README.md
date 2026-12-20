@@ -11,7 +11,7 @@ A replacement for `@rbxts/compiler-types` for projects that compile with
 It adds to the upstream declarations:
 
 - The declarations that `using` and `await using` need: `Symbol.dispose`,
-  `Symbol.asyncDispose`, `Disposable`, `AsyncDisposable` and `SuppressedError`.
+  `Symbol.asyncDispose`, `Disposable`, `AsyncDisposable` and the `SuppressedError` type.
   `Instance` and `RBXScriptConnection` are disposable, so
   `using part = new Instance("Part")` destroys the part at the end of the block.
 - The TypeScript 6 iteration arity: `Iterable`, `AsyncIterable`,
