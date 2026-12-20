@@ -155,6 +155,26 @@ test("one dispose error propagates as is", function()
 	eq(err, disposeError, "error")
 end)
 
+test("a string body error propagates unchanged", function()
+	local ok, err = pcall(TS.usingBlock, function()
+		error("boom", 0)
+	end)
+	eq(ok, false)
+	eq(err, "boom", "error")
+end)
+
+test("a string dispose error propagates unchanged", function()
+	local ok, err = pcall(TS.usingBlock, function(stack)
+		TS.using(stack, {
+			[TS.Symbol_dispose] = function()
+				error("boom", 0)
+			end,
+		}, false)
+	end)
+	eq(ok, false)
+	eq(err, "boom", "error")
+end)
+
 test("disposal continues after a throwing dispose", function()
 	local log = {}
 	local disposeError = { "dispose" }
@@ -257,6 +277,30 @@ test("a non-disposable value throws at registration; earlier entries dispose", f
 	end)
 	eq(ok, false)
 	eqList(log, { "1" })
+end)
+
+test("a non-callable dispose method throws at registration", function()
+	local log = {}
+	local ok, err = pcall(TS.usingBlock, function(stack)
+		TS.using(stack, { [TS.Symbol_dispose] = 5 }, false)
+		table.insert(log, "body")
+	end)
+	eq(ok, false)
+	eq(string.find(err, "Object is not disposable", 1, true) ~= nil, true, "message")
+	eqList(log, {})
+end)
+
+test("a callable table is a dispose method", function()
+	local log = {}
+	local method = setmetatable({}, {
+		__call = function()
+			table.insert(log, "called")
+		end,
+	})
+	TS.usingBlock(function(stack)
+		TS.using(stack, { [TS.Symbol_dispose] = method }, false)
+	end)
+	eqList(log, { "called" })
 end)
 
 test("nil is skipped", function()

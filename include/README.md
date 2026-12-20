@@ -2,7 +2,8 @@
 
 `RuntimeLib.lua` and `Promise.lua` are copied byte-for-byte from
 `reference/roblox-ts/include/`. This fork carries the runtime behavior from
-`@isentinel/roblox-ts` 4.0.11, including same-runtime module reload support.
+`@isentinel/roblox-ts` 4.0.11, including same-runtime module reload support,
+and adds the `using` dispose protocol (`TS.using`, `TS.usingBlock`).
 Update all three vendored copies together.
 
 These are the files `rotor build` writes into a project's include folder

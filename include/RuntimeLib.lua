@@ -303,7 +303,8 @@ function TS.using(stack, value, isAsync)
 		method = value[TS.Symbol_dispose]
 	end
 
-	if method == nil then
+	local metatable = if type(method) == "table" then getmetatable(method) else nil
+	if type(method) ~= "function" and not (type(metatable) == "table" and metatable.__call ~= nil) then
 		error("Object is not disposable", 2)
 	end
 
@@ -332,7 +333,7 @@ function TS.usingBlock(body)
 	end
 
 	if hasError then
-		error(err, 2)
+		error(err, 0)
 	end
 
 	return exitTypeOrBodyError, returns
