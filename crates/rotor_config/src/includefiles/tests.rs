@@ -119,6 +119,80 @@ fn zip_entry(zip: &[u8], name: &str) -> Option<Vec<u8>> {
 	None
 }
 
+const EXTENSION_BEGIN: &[u8] = b"-- SLOPTOR EXTENSION BEGIN";
+const EXTENSION_END: &[u8] = b"-- SLOPTOR EXTENSION END";
+
+/// `source` without its Sloptor-only blocks: every line from a
+/// `-- SLOPTOR EXTENSION BEGIN` marker through the next
+/// `-- SLOPTOR EXTENSION END` marker. Other bytes, line endings included, are
+/// kept as they are.
+fn strip_sloptor_extensions(source: &[u8]) -> Result<Vec<u8>, String> {
+	let mut kept = Vec::with_capacity(source.len());
+	let mut open_at = None;
+	for (index, line) in source.split_inclusive(|&byte| byte == b'\n').enumerate() {
+		let line_number = index + 1;
+		let marker = line.trim_ascii();
+		if marker.starts_with(EXTENSION_BEGIN) {
+			if let Some(open) = open_at {
+				return Err(format!(
+					"line {line_number}: BEGIN marker nested in the block opened on line {open}"
+				));
+			}
+			open_at = Some(line_number);
+		} else if marker == EXTENSION_END {
+			if open_at.take().is_none() {
+				return Err(format!("line {line_number}: END marker without a BEGIN marker"));
+			}
+		} else if open_at.is_none() {
+			kept.extend_from_slice(line);
+		}
+	}
+	open_at.map_or(Ok(kept), |open| {
+		Err(format!("line {open}: BEGIN marker without an END marker"))
+	})
+}
+
+#[test]
+fn strip_removes_one_block_and_its_markers() {
+	let source = b"a\r\n-- SLOPTOR EXTENSION BEGIN: why\r\nx\r\n-- SLOPTOR EXTENSION END\r\nb\r\n";
+	assert_eq!(strip_sloptor_extensions(source).as_deref(), Ok(&b"a\r\nb\r\n"[..]));
+}
+
+#[test]
+fn strip_removes_every_block() {
+	let source = b"a\n-- SLOPTOR EXTENSION BEGIN: one\nx\n-- SLOPTOR EXTENSION END\nb\n\t-- SLOPTOR EXTENSION BEGIN: two\ny\n\t-- SLOPTOR EXTENSION END\nc";
+	assert_eq!(strip_sloptor_extensions(source).as_deref(), Ok(&b"a\nb\nc"[..]));
+}
+
+#[test]
+fn strip_rejects_begin_without_end() {
+	let source = b"a\n-- SLOPTOR EXTENSION BEGIN: why\nx\n";
+	assert_eq!(
+		strip_sloptor_extensions(source),
+		Err("line 2: BEGIN marker without an END marker".to_owned())
+	);
+}
+
+#[test]
+fn strip_rejects_end_without_begin() {
+	let source = b"a\n-- SLOPTOR EXTENSION END\n";
+	assert_eq!(
+		strip_sloptor_extensions(source),
+		Err("line 2: END marker without a BEGIN marker".to_owned())
+	);
+}
+
+#[test]
+fn strip_rejects_nested_blocks() {
+	let source = b"-- SLOPTOR EXTENSION BEGIN: outer\n-- SLOPTOR EXTENSION BEGIN: inner\n-- SLOPTOR EXTENSION END\n-- SLOPTOR EXTENSION END\n";
+	assert_eq!(
+		strip_sloptor_extensions(source),
+		Err("line 2: BEGIN marker nested in the block opened on line 1".to_owned())
+	);
+}
+
+/// Every embedded file equals the fork's copy once its Sloptor-only blocks are
+/// removed.
 #[test]
 fn include_files_match_fork() {
 	let archive = fs::read(gopath::join(&[&repo_root(), "roblox-ts.zip"])).expect("roblox-ts.zip");
@@ -127,7 +201,11 @@ fn include_files_match_fork() {
 		let fork_bytes = zip_entry(&archive, &format!("roblox-ts/include/{name}"))
 			.unwrap_or_else(|| panic!("fork archive is missing {name}"));
 		let embedded = read(name).expect("embedded");
-		assert!(embedded == fork_bytes, "{name} differs from the fork archive");
+		let stripped = strip_sloptor_extensions(embedded).unwrap_or_else(|err| panic!("{name}: {err}"));
+		assert!(
+			stripped == fork_bytes,
+			"{name} differs from the fork archive outside its SLOPTOR EXTENSION blocks"
+		);
 	}
 }
 

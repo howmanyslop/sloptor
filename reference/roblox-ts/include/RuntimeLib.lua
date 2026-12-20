@@ -255,6 +255,7 @@ function TS.try(try, catch, finally)
 	return exitType, returns
 end
 
+-- SLOPTOR EXTENSION BEGIN: using dispose protocol, absent from roblox-ts
 local function createSymbol(name)
 	return setmetatable({}, {
 		__tostring = function()
@@ -339,6 +340,7 @@ function TS.usingBlock(body)
 	return exitTypeOrBodyError, returns
 end
 
+-- SLOPTOR EXTENSION END
 function TS.generator(callback)
 	local co = coroutine.create(callback)
 	return {
