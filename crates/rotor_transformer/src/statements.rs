@@ -559,23 +559,32 @@ pub fn transform_return_statement(state: &mut State<'_>, node: P<Node>) -> State
 // Break / continue (statements/transformBreakStatement.ts, transformContinueStatement.ts)
 // -------------------------------------------------------------------------------------------------
 
+/// Reports a labeled `break` or `continue` at `node` that crosses a try or a `using` scope, and
+/// returns whether it did.
+fn reject_blocked_label(state: &mut State<'_>, node: P<Node>, label: P<Node>, blocker: Option<FlowBlocker>) -> bool {
+	let blocker = blocker.or_else(|| label_crosses_using(node, label.text()).then_some(FlowBlocker::Using));
+	let Some(blocker) = blocker else {
+		return false;
+	};
+	let diagnostic = match blocker {
+		FlowBlocker::Try => diagnostics::no_labeled_statements_within_try_catch(label),
+		FlowBlocker::Using => diagnostics::rotor_no_labeled_statements_within_using(label),
+	};
+	state.diags.add(diagnostic);
+	true
+}
+
 /// `transformBreakStatement` (L8-25). A break blocked by a try statement becomes
 /// `return TS.TRY_BREAK`.
 ///
 /// ROTOR EXTENSION: `break <label>` on the innermost boundary is a plain `break`; further out it
-/// sets the label's flag first. A label crossing a try is rejected.
+/// sets the label's flag first. A label crossing a try or a `using` scope is rejected.
 pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statements {
-	let blocker = break_blocker(node);
-	let blocked_by_try = blocker.is_some();
+	let flow_blocker = break_blocker(node);
+	let blocked = flow_blocker.is_some();
 
 	if let Some(label) = node.as_break_statement().label() {
-		let blocker = blocker.or_else(|| label_crosses_using(node, label.text()).then_some(FlowBlocker::Using));
-		if let Some(blocker) = blocker {
-			let diagnostic = match blocker {
-				FlowBlocker::Try => diagnostics::no_labeled_statements_within_try_catch(label),
-				FlowBlocker::Using => diagnostics::rotor_no_labeled_statements_within_using(label),
-			};
-			state.diags.add(diagnostic);
+		if reject_blocked_label(state, node, label, flow_blocker) {
 			return state.ast.new_list();
 		}
 		let Some(entry) = state.find_label(label.text()) else {
@@ -593,7 +602,7 @@ pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statem
 		return state.ast.list_from([statement]);
 	}
 
-	if blocked_by_try {
+	if blocked {
 		state.mark_try_uses_break();
 		let try_break = state.runtime_lib(Some(node), "TRY_BREAK");
 		let statement = state.ast.return_statement(try_break);
@@ -607,19 +616,14 @@ pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statem
 /// `return TS.TRY_CONTINUE`.
 ///
 /// ROTOR EXTENSION: `continue <label>` on the innermost loop is a plain `continue`; otherwise the
-/// flag is set and a plain `break` leaves the innermost boundary.
+/// flag is set and a plain `break` leaves the innermost boundary. A label crossing a try or a
+/// `using` scope is rejected.
 pub fn transform_continue_statement(state: &mut State<'_>, node: P<Node>) -> Statements {
-	let blocker = break_blocker(node);
-	let blocked_by_try = blocker.is_some();
+	let flow_blocker = break_blocker(node);
+	let blocked = flow_blocker.is_some();
 
 	if let Some(label) = node.as_continue_statement().label() {
-		let blocker = blocker.or_else(|| label_crosses_using(node, label.text()).then_some(FlowBlocker::Using));
-		if let Some(blocker) = blocker {
-			let diagnostic = match blocker {
-				FlowBlocker::Try => diagnostics::no_labeled_statements_within_try_catch(label),
-				FlowBlocker::Using => diagnostics::rotor_no_labeled_statements_within_using(label),
-			};
-			state.diags.add(diagnostic);
+		if reject_blocked_label(state, node, label, flow_blocker) {
 			return state.ast.new_list();
 		}
 		let Some(entry) = state.find_label(label.text()) else {
@@ -639,7 +643,7 @@ pub fn transform_continue_statement(state: &mut State<'_>, node: P<Node>) -> Sta
 		return state.ast.list_from([statement]);
 	}
 
-	if blocked_by_try {
+	if blocked {
 		state.mark_try_uses_continue();
 		let try_continue = state.runtime_lib(Some(node), "TRY_CONTINUE");
 		let statement = state.ast.return_statement(try_continue);

@@ -102,7 +102,7 @@ fn top_level_using_is_rejected() {
 		codes_and_messages("src/toplevel.ts"),
 		[(
 			"rotorNoTopLevelUsing",
-			"`using` declarations are not supported at the top level of a file!\nSuggestion: Move the declaration into a function or block.".to_owned()
+			"rotor: `using` declarations are not supported at the top level of a file\nSuggestion: Move the declaration into a function or block.".to_owned()
 		)]
 	);
 }

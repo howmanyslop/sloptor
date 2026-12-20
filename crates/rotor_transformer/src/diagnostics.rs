@@ -354,31 +354,6 @@ pub fn rotor_unreachable_hoisted_function(node: P<Node>) -> Diagnostic {
 	)
 }
 
-/// `rotorNoTopLevelUsing`: a `using` at the top level of a file would dispose its resource
-/// when the module finishes loading.
-#[must_use]
-pub fn rotor_no_top_level_using(node: P<Node>) -> Diagnostic {
-	error_diag(
-		"rotorNoTopLevelUsing",
-		node,
-		&[
-			"`using` declarations are not supported at the top level of a file!",
-			&suggestion("Move the declaration into a function or block."),
-		],
-	)
-}
-
-/// `rotorNoLabeledStatementsWithinUsing`: a labeled `break` or `continue` cannot leave a
-/// `using` scope.
-#[must_use]
-pub fn rotor_no_labeled_statements_within_using(node: P<Node>) -> Diagnostic {
-	error_diag(
-		"rotorNoLabeledStatementsWithinUsing",
-		node,
-		&["labels are not supported across `using` declarations!"],
-	)
-}
-
 /// `rotorUnknownLabel`: only reachable when TypeScript's own error was suppressed.
 #[must_use]
 pub fn rotor_unknown_label(node: P<Node>) -> Diagnostic {
@@ -390,6 +365,18 @@ pub fn rotor_unknown_label(node: P<Node>) -> Diagnostic {
 }
 
 simple_errors! {
+	/// `rotorNoTopLevelUsing`: a `using` at the top level of a file would dispose its resource
+	/// when the module finishes loading.
+	rotor_no_top_level_using => "rotorNoTopLevelUsing": [
+		"rotor: `using` declarations are not supported at the top level of a file",
+		suggestion("Move the declaration into a function or block."),
+	];
+	/// `rotorNoLabeledStatementsWithinUsing`: a labeled `break` or `continue` cannot leave a
+	/// `using` scope.
+	rotor_no_labeled_statements_within_using => "rotorNoLabeledStatementsWithinUsing": [
+		"rotor: labels are not supported across `using` declarations",
+		suggestion("Move the `using` declaration outside the labeled statement."),
+	];
 	/// `rotorLabeledStatementFlowControl`
 	rotor_labeled_statement_flow_control => "rotorLabeledStatementFlowControl": [
 		"rotor: a label on a non-loop statement cannot contain an unlabeled `break`/`continue` that targets an enclosing loop or switch",

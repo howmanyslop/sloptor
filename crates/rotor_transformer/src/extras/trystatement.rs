@@ -80,18 +80,26 @@ fn transform_into_try_call(
 
 	let try_uses = state.pop_try_uses_stack();
 
-	if !try_uses.uses_return && !try_uses.uses_break && !try_uses.uses_continue {
-		let try_ = state.runtime_lib(Some(node), "try");
-		let call = state.ast.call(try_, try_call_args);
-		return (state.ast.call_statement(call), try_uses);
-	}
+	let try_ = state.runtime_lib(Some(node), "try");
+	let call = state.ast.call(try_, try_call_args);
+	(bind_exit(state, call, exit_type_id, returns_id, try_uses), try_uses)
+}
 
+/// `local exitType, returns = <call>` when flow control escapes, else `<call>` as a statement.
+fn bind_exit(
+	state: &mut State<'_>,
+	call: NodeId,
+	exit_type_id: NodeId,
+	returns_id: NodeId,
+	try_uses: TryUses,
+) -> NodeId {
+	if !try_uses.any() {
+		return state.ast.call_statement(call);
+	}
 	let ids = state
 		.ast
 		.list_from::<element::AnyIdentifier>([exit_type_id, returns_id]);
-	let try_ = state.runtime_lib(Some(node), "try");
-	let call = state.ast.call(try_, try_call_args);
-	(state.ast.variable_declaration(ids, Some(call.into())), try_uses)
+	state.ast.variable_declaration(ids, Some(call.into()))
 }
 
 /// `createFlowControlCondition` (L78-85): `exitTypeId == TS.TRY_RETURN|TRY_BREAK|TRY_CONTINUE`.
@@ -208,7 +216,7 @@ fn transform_flow_control(
 ) -> Statements {
 	let mut flow_control_cases = Vec::new();
 
-	if !try_uses.uses_return && !try_uses.uses_break && !try_uses.uses_continue {
+	if !try_uses.any() {
 		return state.ast.new_list();
 	}
 
@@ -336,14 +344,7 @@ pub fn transform_using_block(
 	let using_block = state.runtime_lib(Some(node), "usingBlock");
 	let args = state.ast.list_from([callback]);
 	let call = state.ast.call(using_block, args);
-	let block_call = if try_uses.uses_return || try_uses.uses_break || try_uses.uses_continue {
-		let ids = state
-			.ast
-			.list_from::<element::AnyIdentifier>([exit_type_id, returns_id]);
-		state.ast.variable_declaration(ids, Some(call.into()))
-	} else {
-		state.ast.call_statement(call)
-	};
+	let block_call = bind_exit(state, call, exit_type_id, returns_id, try_uses);
 	state.ast.list_push(statements, block_call);
 
 	let return_blocked = is_return_blocked_by_try_statement(node);

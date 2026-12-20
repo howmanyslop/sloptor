@@ -55,7 +55,7 @@ fn transform_statement_list_worker(
 	transform_statements_from(state, parent, statements, 0, export_info, &array_append_plans, None)
 }
 
-/// The statements of the list from `start` on. The first `using` statement outside a using
+/// ROTOR EXTENSION (`using`): the statements of the list from `start` on. The first `using` statement outside a using
 /// block puts itself and the rest of the list into a `TS.usingBlock` callback, whose stack
 /// `using_stack` names.
 fn transform_statements_from(
