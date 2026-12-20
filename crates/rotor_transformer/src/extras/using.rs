@@ -1,5 +1,7 @@
 //! Rotor extension: a `using` statement runs the rest of its statement list inside a
 //! `TS.usingBlock` callback, so it blocks `return`, `break` and `continue` like a try statement.
+//! A `for` loop with a `using` head runs inside one callback, and a `for-of` loop with a `using`
+//! head runs each iteration body inside one.
 
 use rotor_tsrs::ast as tsast;
 
@@ -10,7 +12,8 @@ use crate::prelude::*;
 pub enum FlowBlocker {
 	/// A try statement.
 	Try,
-	/// A `using` statement earlier in an enclosing statement list (rotor extension).
+	/// A `using` statement earlier in an enclosing statement list, or a loop with a `using` head
+	/// (rotor extension).
 	Using,
 }
 
@@ -48,7 +51,8 @@ pub fn label_crosses_using(node: P<Node>, label: &str) -> bool {
 }
 
 /// Walks from `node` itself up: a try statement blocks, `stop` ends the walk unblocked, and a
-/// statement list that holds a `using` statement before the child walked from blocks.
+/// `using` scope around the child walked from blocks. A `for-of` body's scope blocks before `stop`
+/// sees the loop, as a `break` targeting that loop must leave the iteration's callback too.
 fn flow_blocker(node: P<Node>, stop: impl Fn(P<Node>) -> bool) -> Option<FlowBlocker> {
 	let mut child = None;
 	let mut current = Some(node);
@@ -56,11 +60,14 @@ fn flow_blocker(node: P<Node>, stop: impl Fn(P<Node>) -> bool) -> Option<FlowBlo
 		if tsast::is_try_statement(ancestor) {
 			return Some(FlowBlocker::Try);
 		}
+		if child.is_some_and(|child| is_using_for_of_body(ancestor, child)) {
+			return Some(FlowBlocker::Using);
+		}
 		if stop(ancestor) {
 			return None;
 		}
 		if let Some(child) = child
-			&& has_using_before(ancestor, child, false)
+			&& (has_using_before(ancestor, child, false) || is_using_for(ancestor))
 		{
 			return Some(FlowBlocker::Using);
 		}
@@ -73,12 +80,36 @@ fn flow_blocker(node: P<Node>, stop: impl Fn(P<Node>) -> bool) -> Option<FlowBlo
 /// Whether `statement` is a `using` or `await using` variable statement.
 #[must_use]
 pub fn is_using_statement(statement: P<Node>) -> bool {
-	tsast::is_variable_statement(statement)
-		&& statement
-			.as_variable_statement()
-			.declaration_list
-			.flags()
-			.contains(tsast::NodeFlags::Using)
+	tsast::is_variable_statement(statement) && is_using_list(statement.as_variable_statement().declaration_list)
+}
+
+/// Whether `initializer`, a loop head or a variable statement's list, is a `using` or
+/// `await using` declaration list.
+#[must_use]
+pub fn is_using_list(initializer: P<Node>) -> bool {
+	tsast::is_variable_declaration_list(initializer) && initializer.flags().contains(tsast::NodeFlags::Using)
+}
+
+/// Whether `node` is a `for` statement with a `using` head: the whole loop runs in the callback.
+#[must_use]
+pub fn is_using_for(node: P<Node>) -> bool {
+	tsast::is_for_statement(node) && node.as_for_statement().initializer.is_some_and(is_using_list)
+}
+
+/// Whether `child` is the body of `node`, a `for-of` statement with a `using` head: each
+/// iteration body runs in a callback.
+fn is_using_for_of_body(node: P<Node>, child: P<Node>) -> bool {
+	tsast::is_for_of_statement(node) && {
+		let for_of = node.as_for_in_or_of_statement();
+		for_of.statement() == child && is_using_list(for_of.initializer)
+	}
+}
+
+/// Whether code at `child`, a direct child of `node`, runs inside a `TS.usingBlock` callback that
+/// `node` opens.
+#[must_use]
+pub fn opens_using_scope(node: P<Node>, child: P<Node>) -> bool {
+	has_using_before(node, child, true) || is_using_for(node) || is_using_for_of_body(node, child)
 }
 
 /// Whether the statement list `list` holds a `using` statement before `child` (or at `child`,

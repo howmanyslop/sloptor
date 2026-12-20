@@ -6,7 +6,6 @@ use rotor_luau::{DoStatement, IfStatement};
 use rotor_tsrs::ast::{self as tsast, NodeFlags};
 
 use crate::access::offset_expr;
-use crate::diagnostics;
 use crate::dispatch::transform_expression;
 use crate::identifier::transform_identifier_defined;
 use crate::loops_numeric::{
@@ -16,11 +15,12 @@ use crate::prelude::*;
 use crate::refwalker::{for_each_symbol_reference, is_symbol_referenced};
 use crate::statementlist::transform_statement_list;
 use crate::statements::{
-	check_using_declaration, get_statements, is_var_declaration, transform_expression_statement_inner,
+	get_statements, is_var_declaration, transform_expression_statement_inner, transform_using_declarations,
 	transform_variable_declaration,
 };
 use crate::truthiness::create_truthiness_checks;
 use crate::util::is_ancestor_of;
+use crate::{diagnostics, extras};
 
 fn break_list(ast: &mut Ast) -> Statements {
 	let statement = ast.break_statement();
@@ -229,11 +229,14 @@ fn add_finalizers(state: &mut State<'_>, list: Statements, mut link: rotor_luau:
 /// per-iteration `let` copies. A loop variable written in the body or captured by a closure gets
 /// a loop-carried slot (`local _i = 0`), a copy at the body head (`local i = _i`) and `_i = i`
 /// finalizers at the body tail and before every `continue`.
+///
+/// ROTOR EXTENSION (`using`): with `using_stack`, the head declarators register on that stack and
+/// take no per-iteration copy, so the loop disposes them once, when the callback ends.
 #[expect(
 	clippy::too_many_lines,
 	reason = "one block per upstream section, kept in upstream order"
 )]
-fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Statements {
+fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>, using_stack: Option<NodeId>) -> Statements {
 	let for_statement = node.as_for_statement();
 	let (initializer, condition, incrementor) = (
 		for_statement.initializer,
@@ -253,6 +256,7 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Sta
 
 	if let Some(initializer) = initializer
 		&& tsast::is_variable_declaration_list(initializer)
+		&& using_stack.is_none()
 	{
 		variables = get_declared_variables(initializer);
 		for &id in &variables {
@@ -273,8 +277,6 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Sta
 			if is_var_declaration(initializer) {
 				state.diags.add(diagnostics::no_var(node));
 			}
-			check_using_declaration(state, initializer);
-
 			// Pre-bind the symbols that need copies to temps (L132-143), so the declaration
 			// emits `local _i = 0` or `local _iCopy = 0`.
 			for &id in &variables {
@@ -293,7 +295,15 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Sta
 			}
 
 			// each declaration's prereqs land before its statements (L145-157)
-			for &declaration in initializer.as_variable_declaration_list().declarations.nodes() {
+			let declarations = match using_stack {
+				Some(stack) => {
+					let declarations = transform_using_declarations(state, initializer, stack);
+					state.ast.list_push_list(result, declarations);
+					&[][..]
+				}
+				None => initializer.as_variable_declaration_list().declarations.nodes(),
+			};
+			for &declaration in declarations {
 				let mut declaration_statements = None;
 				let declaration_prereqs = state.capture_statements(|state| {
 					declaration_statements = Some(transform_variable_declaration(state, declaration));
@@ -431,7 +441,7 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Sta
 	state.ast.list_push(result, loop_statement);
 
 	// Several statements wrap in `do ... end` to scope the loop variables (L286-296).
-	if state.ast.list_head(result) == state.ast.list_tail(result) {
+	if using_stack.is_some() || state.ast.list_head(result) == state.ast.list_tail(result) {
 		return result;
 	}
 	let block = state.ast.do_statement(result);
@@ -550,7 +560,15 @@ pub fn transform_for_statement(state: &mut State<'_>, node: P<Node>) -> Statemen
 	} else {
 		None
 	};
-	let result = optimized.unwrap_or_else(|| transform_for_statement_fallback(state, node));
+	let result = optimized.unwrap_or_else(|| {
+		if extras::is_using_for(node) {
+			extras::transform_using_block(state, node, |state, stack| {
+				transform_for_statement_fallback(state, node, Some(stack))
+			})
+		} else {
+			transform_for_statement_fallback(state, node, None)
+		}
+	});
 	let checks = state.label_checks();
 	state.ast.list_push_list(result, checks);
 	state.exit_break_scope();

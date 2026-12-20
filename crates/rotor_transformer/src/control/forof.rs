@@ -8,21 +8,21 @@ use rotor_tsrs::types::TypeCheck;
 use crate::access::get_literal_number_value;
 use crate::assignment::transform_writable_expression;
 use crate::call::convert_to_indexable_expression;
-use crate::diagnostics;
 use crate::dispatch::transform_expression;
 use crate::ensureorder::ensure_transform_order;
 use crate::expressions::{
 	transform_array_assignment_pattern, transform_binding_name, transform_object_assignment_pattern,
 };
-use crate::identifier::validate_identifier;
+use crate::identifier::{transform_identifier_defined, validate_identifier};
 use crate::prelude::*;
 use crate::shared::{is_omitted_binding_element, transform_initializer};
 use crate::spreadhelpers::array_like_expression_contains_spread;
 use crate::statementlist::transform_statement_list;
-use crate::statements::{check_using_declaration, get_statements};
+use crate::statements::get_statements;
 use crate::types::{get_first_defined_symbol, is_definitely_type, is_shared_table_type};
 use crate::util::is_identifier;
 use crate::valuetoidstr::value_to_id_str;
+use crate::{diagnostics, extras};
 
 /// `loopBuilder` (`type LoopBuilder`, L34-39): `statements` is the already-transformed body; the
 /// builder wraps it in the loop shape. Go's closures are the variants.
@@ -654,7 +654,7 @@ fn transform_optimizable_var_args_for_of(state: &mut State<'_>, node: P<Node>, r
 
 	let value_id = if tsast::is_variable_declaration_list(for_of.initializer) {
 		match first_declaration_name(for_of.initializer) {
-			Some(name) if is_identifier(name) => state.ast.id(name.text()),
+			Some(name) if is_identifier(name) => transform_identifier_defined(state, name),
 			_ => state.ast.temp_id("v"),
 		}
 	} else {
@@ -686,6 +686,32 @@ fn transform_optimizable_var_args_for_of(state: &mut State<'_>, node: P<Node>, r
 	output
 }
 
+/// ROTOR EXTENSION (`using`): the body of `for (using x of ...)` as one `TS.usingBlock` per
+/// iteration that registers the loop value first, so each value is disposed before the next is
+/// fetched. Returns the body and the binding's symbol with the temp the loop binds instead.
+fn transform_using_for_of_body(state: &mut State<'_>, node: P<Node>) -> Option<(Statements, P<Symbol>, NodeId)> {
+	let for_of = node.as_for_in_or_of_statement();
+	let initializer = for_of.initializer;
+	let body = for_of.statement();
+	let name = first_declaration_name(initializer)?;
+	let symbol = state.ck().get_symbol_at_location(name)?;
+	let value = state.ast.temp_id(name.text());
+	let is_async = initializer.flags().contains(tsast::NodeFlags::AwaitUsing);
+	let statements = extras::transform_using_block(state, node, |state, stack| {
+		let using = state.runtime_lib(Some(name), "using");
+		let is_async = state.ast.bool(is_async);
+		let args = state.ast.list_from([stack, value, is_async]);
+		let call = state.ast.call(using, args);
+		let id = transform_identifier_defined(state, name);
+		let declaration = state.ast.variable_declaration(id, Some(call.into()));
+		let statements = state.ast.list_from([declaration]);
+		let body_statements = transform_statement_list(state, Some(body), &get_statements(body), None);
+		state.ast.list_push_list(statements, body_statements);
+		statements
+	});
+	Some((statements, symbol, value))
+}
+
 /// `transformForOfStatement` (L479-508). The body is transformed before the loop shape is built;
 /// builders prepend initializer statements.
 pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> Statements {
@@ -695,13 +721,11 @@ pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> State
 		state.diags.add(diagnostics::no_await_for_of(node));
 	}
 
-	if tsast::is_variable_declaration_list(for_of.initializer) {
-		check_using_declaration(state, for_of.initializer);
-		if let Some(name) = first_declaration_name(for_of.initializer)
-			&& is_identifier(name)
-		{
-			validate_identifier(state, name);
-		}
+	if tsast::is_variable_declaration_list(for_of.initializer)
+		&& let Some(name) = first_declaration_name(for_of.initializer)
+		&& is_identifier(name)
+	{
+		validate_identifier(state, name);
 	}
 
 	// One break scope covers the range-macro numeric for and every builder shape (rotor
@@ -719,12 +743,26 @@ pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> State
 
 		let exp_type = state.get_type(for_of.expression);
 		let body = for_of.statement();
-		let statements = transform_statement_list(state, Some(body), &get_statements(body), None);
+		let using_body = if extras::is_using_list(for_of.initializer) {
+			transform_using_for_of_body(state, node)
+		} else {
+			None
+		};
+		let (statements, using_value) = match using_body {
+			Some((statements, symbol, value)) => (statements, Some((symbol, value))),
+			None => (
+				transform_statement_list(state, Some(body), &get_statements(body), None),
+				None,
+			),
+		};
 		// Unshift into the body list here: it is still writable, and every builder either
 		// unshifts its own initializers above these or splices the list into a larger body.
 		let resets = state.label_resets();
 		state.ast.list_unshift_list(statements, resets);
 
+		if let Some((symbol, value)) = using_value {
+			state.symbol_to_id.insert(symbol, value);
+		}
 		let loop_builder = get_loop_builder(state, for_of.expression, exp_type);
 		let loop_statements = loop_builder.build(state, statements, for_of.initializer, exp);
 		state.ast.list_push_list(result, loop_statements);
@@ -732,6 +770,9 @@ pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> State
 		// ORDER-CRITICAL: the varargs pass rebuilds the result list and re-appends the loop last,
 		// so the checks must go on afterwards.
 		result = transform_optimizable_var_args_for_of(state, node, result);
+		if let Some((symbol, _)) = using_value {
+			state.symbol_to_id.remove(&symbol);
+		}
 	}
 
 	let checks = state.label_checks();

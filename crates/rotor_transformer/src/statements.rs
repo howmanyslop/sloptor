@@ -201,27 +201,16 @@ pub fn is_var_declaration(declaration_list: P<Node>) -> bool {
 		.intersects(NodeFlags::Const | NodeFlags::Let | NodeFlags::Using)
 }
 
-/// Reports a `using` or `await using` declaration list as not yet supported (rotor extension).
-pub fn check_using_declaration(state: &mut State<'_>, declaration_list: P<Node>) {
-	let flags = declaration_list.flags();
-	if !flags.contains(NodeFlags::Using) {
-		return;
-	}
-	let what = if flags.contains(NodeFlags::AwaitUsing) {
-		"`await using` declarations"
-	} else {
-		"`using` declarations"
-	};
-	state
-		.diags
-		.add(diagnostics::rotor_not_yet_supported(declaration_list, what));
-}
-
 /// A `using` or `await using` statement inside a `TS.usingBlock` callback (rotor extension):
 /// each declarator in order is `local x = TS.using(stack, <initializer>, isAsync)`, so a later
 /// initializer failure still disposes the earlier resources.
 pub fn transform_using_statement(state: &mut State<'_>, node: P<Node>, stack: NodeId) -> Statements {
-	let declaration_list = node.as_variable_statement().declaration_list;
+	transform_using_declarations(state, node.as_variable_statement().declaration_list, stack)
+}
+
+/// The declarators of a `using` or `await using` list, in a statement or a `for` head, registered
+/// on `stack` (rotor extension).
+pub fn transform_using_declarations(state: &mut State<'_>, declaration_list: P<Node>, stack: NodeId) -> Statements {
 	let is_async = declaration_list.flags().contains(NodeFlags::AwaitUsing);
 	let statements = state.ast.new_list();
 	for &declaration in declaration_list.as_variable_declaration_list().declarations.nodes() {
@@ -246,7 +235,6 @@ pub fn transform_variable_declaration_list(state: &mut State<'_>, declaration_li
 	if is_var_declaration(declaration_list) {
 		state.diags.add(diagnostics::no_var(declaration_list));
 	}
-	check_using_declaration(state, declaration_list);
 
 	let statements = state.ast.new_list();
 	for &declaration in declaration_list.as_variable_declaration_list().declarations.nodes() {
