@@ -421,6 +421,15 @@ fn dispose_call_on_roblox_types_calls_destroy_or_disconnect() {
 }
 
 #[test]
+fn other_dispose_uses_on_roblox_types_are_not_yet_supported() {
+	let codes = codes_and_messages("src/robloxdisposemixed.ts")
+		.into_iter()
+		.map(|(code, _)| code)
+		.collect::<Vec<_>>();
+	assert_eq!(codes, ["rotorNotYetSupported"; 5]);
+}
+
+#[test]
 fn nested_using_block_returns_through_the_outer_block() {
 	assert_eq!(
 		render_file("using", "src/nested.ts"),

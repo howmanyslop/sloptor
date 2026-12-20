@@ -293,6 +293,14 @@ pub fn transform_element_access_expression_inner(
 	// b in a[b]
 	validate_not_any_type(state, element_access.argument_expression);
 
+	if !matches!(
+		crate::call::roblox_dispose(state, element_access.expression, argument_expression),
+		crate::call::RobloxDispose::None
+	) {
+		state.diags.add(crate::call::roblox_dispose_not_supported(node));
+		return state.ast.none();
+	}
+
 	let object_type = state.get_type(element_access.expression);
 	let expression_type = state.ck().get_non_optional_type(object_type);
 	add_index_diagnostics(state, node, expression_type);

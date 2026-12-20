@@ -520,12 +520,17 @@ pub fn transform_element_call_expression_inner(
 	if let Some(optimized) = try_transform_optimizable_var_args_size_call(state, node) {
 		return optimized;
 	}
-	if node_arguments.is_empty()
-		&& let Some(method) = roblox_dispose_method(state, element_access.expression, argument_expression)
-	{
-		let base = convert_to_indexable_expression(&mut state.ast, base_expression);
-		let args = state.ast.list_from(Vec::new());
-		return state.ast.method_call(method, base, args);
+	match roblox_dispose(state, element_access.expression, argument_expression) {
+		RobloxDispose::None => {}
+		RobloxDispose::Method(method) if node_arguments.is_empty() => {
+			let base = convert_to_indexable_expression(&mut state.ast, base_expression);
+			let args = state.ast.list_from(Vec::new());
+			return state.ast.method_call(method, base, args);
+		}
+		RobloxDispose::Method(_) | RobloxDispose::Mixed => {
+			state.diags.add(roblox_dispose_not_supported(node));
+			return state.ast.none();
+		}
 	}
 
 	let callee_type = state.get_type(call.expression);
@@ -573,11 +578,23 @@ pub fn transform_element_call_expression_inner(
 	wrap_return_if_lua_tuple(state, node, call_expression)
 }
 
-/// Rotor extension: the Roblox method that `object[Symbol.dispose]()` or
-/// `object[Symbol.asyncDispose]()` calls, as the dispose keys do not exist on an `Instance` or an
-/// `RBXScriptConnection` at runtime.
-fn roblox_dispose_method(state: &mut State<'_>, object: P<Node>, key: P<Node>) -> Option<&'static str> {
-	crate::access::global_dispose_symbol_name(state, key)?;
+/// What `object[Symbol.dispose]` reaches on a Roblox type, where the dispose key does not exist
+/// at runtime.
+pub enum RobloxDispose {
+	/// The key is not `Symbol.dispose`, or no member of the object type is a Roblox type.
+	None,
+	/// Every member of the object type disposes through this method.
+	Method(&'static str),
+	/// Some members are Roblox types and the others need another method or the key.
+	Mixed,
+}
+
+/// Rotor extension: how `object[Symbol.dispose]` disposes `object`. `x[Symbol.dispose]()` on an
+/// `Instance` or an `RBXScriptConnection` compiles to `x:Destroy()` or `x:Disconnect()`.
+pub fn roblox_dispose(state: &mut State<'_>, object: P<Node>, key: P<Node>) -> RobloxDispose {
+	if crate::access::global_dispose_symbol_name(state, key) != Some("Symbol_dispose") {
+		return RobloxDispose::None;
+	}
 	let object_type = state.get_type(object);
 	let object_type = state.ck().get_non_nullable_type(object_type);
 	let mut methods = Vec::new();
@@ -591,8 +608,20 @@ fn roblox_dispose_method(state: &mut State<'_>, object: P<Node>, key: P<Node>) -
 		};
 		methods.push(method);
 	});
-	let (&first, rest) = methods.split_first()?;
-	rest.iter().all(|&method| method == first).then_some(first)?
+	match methods.split_first() {
+		Some((&Some(first), rest)) if rest.iter().all(|&method| method == Some(first)) => RobloxDispose::Method(first),
+		_ if methods.iter().any(Option::is_some) => RobloxDispose::Mixed,
+		_ => RobloxDispose::None,
+	}
+}
+
+/// The diagnostic for a `Symbol.dispose` use on a Roblox type that is not a direct call with no
+/// arguments on one kind of Roblox value.
+pub fn roblox_dispose_not_supported(node: P<Node>) -> Diagnostic {
+	diagnostics::rotor_not_yet_supported(
+		node,
+		"`Symbol.dispose` on an Instance or RBXScriptConnection other than a direct call with no arguments on one kind of value is",
+	)
 }
 
 /// Whether `t` is the ambient `name` or a class or interface that extends it.
