@@ -256,6 +256,16 @@ pub fn transform_property_access_expression(state: &mut State<'_>, node: P<Node>
 /// Rotor extension: `Symbol.dispose` and `Symbol.asyncDispose` on the global `Symbol` are the
 /// runtime's `TS.Symbol_dispose` and `TS.Symbol_asyncDispose`.
 fn global_dispose_symbol(state: &mut State<'_>, node: P<Node>) -> Option<NodeId> {
+	let runtime_name = global_dispose_symbol_name(state, node)?;
+	Some(state.runtime_lib(Some(node), runtime_name))
+}
+
+/// The runtime name of `node` when it is `Symbol.dispose` or `Symbol.asyncDispose` on the global
+/// `Symbol`.
+pub fn global_dispose_symbol_name(state: &mut State<'_>, node: P<Node>) -> Option<&'static str> {
+	if !tsast::is_property_access_expression(node) {
+		return None;
+	}
 	let access = node.as_property_access_expression();
 	let runtime_name = match access.name().text() {
 		"dispose" => "Symbol_dispose",
@@ -267,7 +277,7 @@ fn global_dispose_symbol(state: &mut State<'_>, node: P<Node>) -> Option<NodeId>
 	}
 	let symbol = state.ck().get_symbol_at_location(access.expression)?;
 	let global = state.ck().resolve_name("Symbol", None, SymbolFlags::Value, false)?;
-	(symbol == global).then(|| state.runtime_lib(Some(node), runtime_name))
+	(symbol == global).then_some(runtime_name)
 }
 
 /// `transformElementAccessExpressionInner` (L15-69).
