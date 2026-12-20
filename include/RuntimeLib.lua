@@ -255,6 +255,89 @@ function TS.try(try, catch, finally)
 	return exitType, returns
 end
 
+local function createSymbol(name)
+	return setmetatable({}, {
+		__tostring = function()
+			return "Symbol(" .. name .. ")"
+		end,
+	})
+end
+
+TS.Symbol_dispose = createSymbol("Symbol.dispose")
+TS.Symbol_asyncDispose = createSymbol("Symbol.asyncDispose")
+
+local SuppressedError = {}
+SuppressedError.__index = SuppressedError
+SuppressedError.message = "An error was suppressed during disposal."
+
+function SuppressedError.new(err, suppressed)
+	return setmetatable({ error = err, suppressed = suppressed }, SuppressedError)
+end
+
+function SuppressedError.__tostring(self)
+	return "SuppressedError: " .. self.message .. " " .. tostring(self.error)
+end
+
+TS.SuppressedError = SuppressedError
+
+function TS.using(stack, value, isAsync)
+	if value == nil then
+		return value
+	end
+
+	local valueType = typeof(value)
+	local method
+	local awaitResult = false
+	if valueType == "Instance" then
+		method = value.Destroy
+	elseif valueType == "RBXScriptConnection" then
+		method = value.Disconnect
+	elseif isAsync then
+		method = value[TS.Symbol_asyncDispose]
+		if method ~= nil then
+			awaitResult = true
+		else
+			method = value[TS.Symbol_dispose]
+		end
+	else
+		method = value[TS.Symbol_dispose]
+	end
+
+	if method == nil then
+		error("Object is not disposable", 2)
+	end
+
+	table.insert(stack, { value = value, method = method, awaitResult = awaitResult })
+	return value
+end
+
+function TS.usingBlock(body)
+	local stack = {}
+	local bodySuccess, exitTypeOrBodyError, returns = pcall(body, stack)
+	local hasError = not bodySuccess
+	local err = if bodySuccess then nil else exitTypeOrBodyError
+
+	for i = #stack, 1, -1 do
+		local entry = stack[i]
+		local disposeSuccess, disposeError = pcall(function()
+			local result = entry.method(entry.value)
+			if entry.awaitResult then
+				TS.await(result)
+			end
+		end)
+		if not disposeSuccess then
+			err = if hasError then SuppressedError.new(disposeError, err) else disposeError
+			hasError = true
+		end
+	end
+
+	if hasError then
+		error(err, 2)
+	end
+
+	return exitTypeOrBodyError, returns
+end
+
 function TS.generator(callback)
 	local co = coroutine.create(callback)
 	return {
