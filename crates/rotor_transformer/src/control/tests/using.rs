@@ -331,3 +331,89 @@ f()
 "
 	);
 }
+
+#[test]
+fn return_in_a_try_after_using_leaves_the_using_block() {
+	assert_eq!(
+		render_file("using", "src/tryreturn.ts"),
+		"local function f()
+	local _exitType, _returns = TS.usingBlock(function(_stack)
+		local a = TS.using(_stack, r, false)
+		local _exitType_1, _returns_1 = TS.try(function()
+			return TS.TRY_RETURN, { 1 }
+		end, nil, function()
+			print(\"f\")
+		end)
+		return _exitType_1, _returns_1
+	end)
+	if _exitType then
+		return unpack(_returns)
+	end
+end
+f()
+"
+	);
+}
+
+#[test]
+fn conditional_return_in_a_try_after_using_leaves_the_using_block() {
+	assert_eq!(
+		render_file("using", "src/tryreturnafter.ts"),
+		"local function g(c)
+	local _exitType, _returns = TS.usingBlock(function(_stack)
+		local a = TS.using(_stack, r, false)
+		local _exitType_1, _returns_1 = TS.try(function()
+			if c then
+				return TS.TRY_RETURN, { 1 }
+			end
+		end, nil, function() end)
+		if _exitType_1 then
+			return _exitType_1, _returns_1
+		end
+		print(\"after\")
+		return TS.TRY_RETURN, { 2 }
+	end)
+	if _exitType then
+		return unpack(_returns)
+	end
+end
+g(true)
+"
+	);
+}
+
+#[test]
+fn break_and_continue_in_a_try_after_using_leave_the_using_block() {
+	assert_eq!(
+		render_file("using", "src/trybreakafter.ts"),
+		"for _, i in { 1, 2 } do
+	local _exitType, _returns = TS.usingBlock(function(_stack)
+		local a = TS.using(_stack, r, false)
+		local _exitType_1, _returns_1 = TS.try(function()
+			return TS.TRY_BREAK
+		end, nil, function()
+			print(i)
+		end)
+		return _exitType_1
+	end)
+	if _exitType then
+		break
+	end
+end
+for _, i in { 1, 2 } do
+	local _exitType, _returns = TS.usingBlock(function(_stack)
+		local a = TS.using(_stack, r, false)
+		local _exitType_1, _returns_1 = TS.try(function()
+			return TS.TRY_CONTINUE
+		end, nil, function()
+			print(i)
+		end)
+		return _exitType_1
+	end)
+	if _exitType then
+		continue
+	end
+end
+"
+	);
+}

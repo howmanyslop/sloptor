@@ -166,6 +166,60 @@ export = () => {
 		expect(log.join(",")).to.equal("body 1,dispose a1,dispose a2,body 3,dispose a3");
 	});
 
+	it("should return from a try after a using in the same list", () => {
+		const log = new Array<string>();
+		function f() {
+			using a = resource(log, "a");
+			try {
+				return 1;
+			} finally {
+				log.push("finally");
+			}
+		}
+		expect(f()).to.equal(1);
+		expect(log.join(",")).to.equal("finally,dispose a");
+	});
+
+	it("should return conditionally from a try after a using in the same list", () => {
+		const log = new Array<string>();
+		function g(c: boolean) {
+			using a = resource(log, "a");
+			try {
+				if (c) return 1;
+			} finally {
+				log.push("finally");
+			}
+			log.push("after");
+			return 2;
+		}
+		expect(g(true)).to.equal(1);
+		expect(g(false)).to.equal(2);
+		expect(log.join(",")).to.equal("finally,dispose a,finally,after,dispose a");
+	});
+
+	it("should break and continue from a try after a using in the same list", () => {
+		const log = new Array<string>();
+		for (const i of [1, 2]) {
+			using a = resource(log, `a${i}`);
+			try {
+				break;
+			} finally {
+				log.push(`finally ${i}`);
+			}
+		}
+		for (const i of [1, 2]) {
+			using b = resource(log, `b${i}`);
+			try {
+				continue;
+			} finally {
+				log.push(`finally ${i}`);
+			}
+		}
+		expect(log.join(",")).to.equal(
+			"finally 1,dispose a1,finally 1,dispose b1,finally 2,dispose b2",
+		);
+	});
+
 	it("should dispose when the block throws and rethrow the same error", () => {
 		const log = new Array<string>();
 		const thrown = { code: 1 };

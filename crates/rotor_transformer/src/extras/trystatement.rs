@@ -8,7 +8,7 @@
 
 use rotor_tsrs::ast::{self as tsast};
 
-use super::{is_break_blocked_by_try_statement, is_return_blocked_by_try_statement};
+use super::{has_using_before, is_break_blocked_by_try_statement, is_return_blocked_by_try_statement};
 use crate::expressions::transform_binding_name;
 use crate::prelude::*;
 use crate::state::TryUses;
@@ -194,13 +194,13 @@ fn try_always_exits(node: P<Node>) -> bool {
 	statements.last() == Some(&node)
 }
 
-/// `transformFlowControl` (L109-186): the post-try dispatch on `_exitType`. The blocked checks
-/// start at `walk_from`: the try's parent, or a `using` statement itself. The propagation marks
-/// land on the enclosing try's uses, because the caller popped this try's entry first.
+/// `transformFlowControl` (L109-186): the post-try dispatch on `_exitType`. The caller computes
+/// whether a return or a break is blocked. The propagation marks land on the enclosing try's
+/// uses, because the caller popped this try's entry first.
 fn transform_flow_control(
 	state: &mut State<'_>,
 	node: P<Node>,
-	walk_from: Option<P<Node>>,
+	(return_blocked, break_blocked): (bool, bool),
 	always_exits: bool,
 	exit_type_id: NodeId,
 	returns_id: NodeId,
@@ -211,9 +211,6 @@ fn transform_flow_control(
 	if !try_uses.uses_return && !try_uses.uses_break && !try_uses.uses_continue {
 		return state.ast.new_list();
 	}
-
-	let return_blocked = walk_from.is_some_and(is_return_blocked_by_try_statement);
-	let break_blocked = walk_from.is_some_and(is_break_blocked_by_try_statement);
 
 	if try_uses.uses_return && return_blocked {
 		state.mark_try_uses_return();
@@ -295,11 +292,17 @@ pub fn transform_try_statement(state: &mut State<'_>, node: P<Node>) -> Statemen
 		state.without_labels(|state| transform_into_try_call(state, node, exit_type_id, returns_id));
 	state.ast.list_push(statements, try_call);
 
+	// The blocked checks start at the try's parent. Rotor extension: an earlier `using` statement
+	// in the try's own statement list blocks too.
+	let parent = node.parent();
+	let after_using = parent.is_some_and(|parent| has_using_before(parent, node, false));
+	let return_blocked = after_using || parent.is_some_and(is_return_blocked_by_try_statement);
+	let break_blocked = after_using || parent.is_some_and(is_break_blocked_by_try_statement);
 	let always_exits = try_always_exits(node);
 	let flow_control = transform_flow_control(
 		state,
 		node,
-		node.parent(),
+		(return_blocked, break_blocked),
 		always_exits,
 		exit_type_id,
 		returns_id,
@@ -343,7 +346,17 @@ pub fn transform_using_block(
 	};
 	state.ast.list_push(statements, block_call);
 
-	let flow_control = transform_flow_control(state, node, Some(node), false, exit_type_id, returns_id, try_uses);
+	let return_blocked = is_return_blocked_by_try_statement(node);
+	let break_blocked = is_break_blocked_by_try_statement(node);
+	let flow_control = transform_flow_control(
+		state,
+		node,
+		(return_blocked, break_blocked),
+		false,
+		exit_type_id,
+		returns_id,
+		try_uses,
+	);
 	state.ast.list_push_list(statements, flow_control);
 	statements
 }
