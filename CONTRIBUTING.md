@@ -70,11 +70,13 @@ node --run docs:dev
 rotor's version is defined in code: [`crates/rotor_support/src/version.rs`](https://github.com/howmanyslop/sloptor/blob/main/crates/rotor_support/src/version.rs), the single source of the release version. Maintainer flow:
 
 1. From a clean working tree, run `pnpm release` ([bumpp](https://github.com/antfu-collective/bumpp), configured in [`bump.config.ts`](https://github.com/howmanyslop/sloptor/blob/main/bump.config.ts)). It lists the commits since the last tag and prompts for the next version.
-2. bumpp bumps the `VERSION` constant, main package, exact optional dependencies, all six platform manifests, and the emitted header comments in lockstep. It then commits, creates the `vX.Y.Z` tag, and pushes both.
+2. bumpp bumps the `VERSION` constant, main package, exact optional dependencies, all six platform manifests, the `@rbxts/sloptor-types` manifest, and the emitted header comments in lockstep. It then commits, creates the `vX.Y.Z` tag, and pushes both.
 
 Pass a version or release type to skip the prompt (`pnpm release patch`, `pnpm release 2.8.0`), or use `--no-push` to keep everything local. `pnpm release --help` lists every flag.
 
-The tag triggers the `release` GitHub Actions workflow, which verifies the tag, product version, client protocol, main package, and all platform manifests before publishing. It builds the six executables with cargo, each on a native runner, stages seven npm tarballs, and smoke-tests both the API and CLI on matching macOS, Linux, and Windows x64/ARM64 runners. It then publishes the archives and checksums as a GitHub Release; nothing is published to npm.
+The tag triggers the `release` GitHub Actions workflow, which verifies the tag, product version, client protocol, main package, and all platform manifests before publishing. It builds the six executables with cargo, each on a native runner, stages seven npm tarballs, and smoke-tests both the API and CLI on matching macOS, Linux, and Windows x64/ARM64 runners. It then publishes the archives and checksums as a GitHub Release, and publishes `packages/sloptor-types` to npm as `@rbxts/sloptor-types` with trusted publishing; no other package goes to npm.
+
+Trusted publishing needs a one-time setup: on npmjs.com, add this repository and the `release.yaml` workflow as the trusted publisher of `@rbxts/sloptor-types`. The workflow holds no npm token.
 
 ## Project docs
 

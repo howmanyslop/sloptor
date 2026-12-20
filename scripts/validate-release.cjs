@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const TYPES_PACKAGE = { directory: "sloptor-types", name: "@rbxts/sloptor-types" };
 const CLIENT_PROTOCOL_PATTERN = /^const PROTOCOL_VERSION = (?<protocolVersion>[0-9]+);$/mu;
 const RUST_VERSION_PATTERN = /^pub const VERSION: &str = "(?<version>[^"]+)";$/mu;
 const RUST_SERVER_PROTOCOL_PATTERN = /^pub const PROTOCOL_VERSION: i64 = (?<protocolVersion>[0-9]+);$/mu;
@@ -93,6 +94,14 @@ function validateRelease({ root = path.resolve(__dirname, ".."), tag } = {}) {
 		}
 	}
 
+	const typesManifest = readJson(path.join(root, "packages", TYPES_PACKAGE.directory, "package.json"));
+	if (typesManifest.name !== TYPES_PACKAGE.name) {
+		throw new Error(`types manifest name drift: expected ${TYPES_PACKAGE.name}, found ${typesManifest.name}`);
+	}
+	if (typesManifest.version !== codeVersion) {
+		throw new Error(`${TYPES_PACKAGE.name} version drift: expected ${codeVersion}, found ${typesManifest.version}`);
+	}
+
 	return { protocolVersion: clientProtocol, targets, version: codeVersion };
 }
 
@@ -118,4 +127,4 @@ if (require.main === module) {
 	}
 }
 
-module.exports = { validateRelease };
+module.exports = { TYPES_PACKAGE, validateRelease };

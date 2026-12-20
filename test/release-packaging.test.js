@@ -66,6 +66,21 @@ test("release validation rejects platform-package version drift", () => {
 	}
 });
 
+test("release validation rejects sloptor-types version drift", () => {
+	const root = stageReleaseMetadata();
+	try {
+		const manifestPath = path.join(root, "packages", "sloptor-types", "package.json");
+		const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+		manifest.version = "2.5.0";
+		fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
+		const result = validate(root);
+		assert.notEqual(result.status, 0);
+		assert.match(result.stderr, /@rbxts\/sloptor-types version drift/);
+	} finally {
+		fs.rmSync(root, { force: true, recursive: true });
+	}
+});
+
 test("release validation rejects client/server protocol drift and a mismatched tag", () => {
 	const root = stageReleaseMetadata();
 	try {
