@@ -193,7 +193,7 @@ pub fn transform_variable_declaration(state: &mut State<'_>, declaration: P<Node
 	statements
 }
 
-/// `isVarDeclaration` (L169-171): neither `const` nor `let`.
+/// `isVarDeclaration` (L169-171): neither `const` nor `let`, nor `using` (rotor extension).
 #[must_use]
 pub fn is_var_declaration(declaration_list: P<Node>) -> bool {
 	!declaration_list

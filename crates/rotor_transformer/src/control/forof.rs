@@ -697,13 +697,11 @@ pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> State
 
 	if tsast::is_variable_declaration_list(for_of.initializer) {
 		check_using_declaration(state, for_of.initializer);
-	}
-
-	if tsast::is_variable_declaration_list(for_of.initializer)
-		&& let Some(name) = first_declaration_name(for_of.initializer)
-		&& is_identifier(name)
-	{
-		validate_identifier(state, name);
+		if let Some(name) = first_declaration_name(for_of.initializer)
+			&& is_identifier(name)
+		{
+			validate_identifier(state, name);
+		}
 	}
 
 	// One break scope covers the range-macro numeric for and every builder shape (rotor

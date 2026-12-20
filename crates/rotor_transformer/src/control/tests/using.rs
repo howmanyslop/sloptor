@@ -3,7 +3,7 @@
 
 use super::transform_expecting_diagnostics;
 
-fn codes(rel_path: &str) -> Vec<(&'static str, String)> {
+fn codes_and_messages(rel_path: &str) -> Vec<(&'static str, String)> {
 	transform_expecting_diagnostics("using", rel_path)
 		.into_iter()
 		.map(|diagnostic| (diagnostic.code, diagnostic.message))
@@ -12,7 +12,7 @@ fn codes(rel_path: &str) -> Vec<(&'static str, String)> {
 
 fn assert_not_yet_supported(rel_path: &str, what: &str) {
 	assert_eq!(
-		codes(rel_path),
+		codes_and_messages(rel_path),
 		[("rotorNotYetSupported", format!("rotor: {what} not yet supported"))],
 		"{rel_path}"
 	);
@@ -34,6 +34,11 @@ fn using_for_initializer_is_not_yet_supported() {
 }
 
 #[test]
+fn await_using_for_initializer_is_not_yet_supported() {
+	assert_not_yet_supported("src/awaitforinit.ts", "`await using` declarations");
+}
+
+#[test]
 fn using_for_of_is_not_yet_supported() {
 	assert_not_yet_supported("src/forof.ts", "`using` declarations");
 }
@@ -45,6 +50,9 @@ fn await_using_for_of_is_not_yet_supported() {
 
 #[test]
 fn var_still_reports_no_var() {
-	let codes: Vec<_> = codes("src/var.ts").into_iter().map(|(code, _)| code).collect();
+	let codes: Vec<_> = codes_and_messages("src/var.ts")
+		.into_iter()
+		.map(|(code, _)| code)
+		.collect();
 	assert_eq!(codes, ["noVar"]);
 }
