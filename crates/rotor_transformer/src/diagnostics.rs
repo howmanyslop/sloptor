@@ -354,6 +354,31 @@ pub fn rotor_unreachable_hoisted_function(node: P<Node>) -> Diagnostic {
 	)
 }
 
+/// `rotorNoTopLevelUsing`: a `using` at the top level of a file would dispose its resource
+/// when the module finishes loading.
+#[must_use]
+pub fn rotor_no_top_level_using(node: P<Node>) -> Diagnostic {
+	error_diag(
+		"rotorNoTopLevelUsing",
+		node,
+		&[
+			"`using` declarations are not supported at the top level of a file!",
+			&suggestion("Move the declaration into a function or block."),
+		],
+	)
+}
+
+/// `rotorNoLabeledStatementsWithinUsing`: a labeled `break` or `continue` cannot leave a
+/// `using` scope.
+#[must_use]
+pub fn rotor_no_labeled_statements_within_using(node: P<Node>) -> Diagnostic {
+	error_diag(
+		"rotorNoLabeledStatementsWithinUsing",
+		node,
+		&["labels are not supported across `using` declarations!"],
+	)
+}
+
 /// `rotorUnknownLabel`: only reachable when TypeScript's own error was suppressed.
 #[must_use]
 pub fn rotor_unknown_label(node: P<Node>) -> Diagnostic {

@@ -195,25 +195,25 @@ fn try_always_exits(node: P<Node>) -> bool {
 }
 
 /// `transformFlowControl` (L109-186): the post-try dispatch on `_exitType`. The blocked checks
-/// start at the try's parent. The propagation marks land on the enclosing try's uses, because
-/// the caller popped this try's entry first.
+/// start at `walk_from`: the try's parent, or a `using` statement itself. The propagation marks
+/// land on the enclosing try's uses, because the caller popped this try's entry first.
 fn transform_flow_control(
 	state: &mut State<'_>,
 	node: P<Node>,
+	walk_from: Option<P<Node>>,
+	always_exits: bool,
 	exit_type_id: NodeId,
 	returns_id: NodeId,
 	try_uses: TryUses,
 ) -> Statements {
 	let mut flow_control_cases = Vec::new();
-	let always_exits = try_always_exits(node);
 
 	if !try_uses.uses_return && !try_uses.uses_break && !try_uses.uses_continue {
 		return state.ast.new_list();
 	}
 
-	let parent = node.parent();
-	let return_blocked = parent.is_some_and(is_return_blocked_by_try_statement);
-	let break_blocked = parent.is_some_and(is_break_blocked_by_try_statement);
+	let return_blocked = walk_from.is_some_and(is_return_blocked_by_try_statement);
+	let break_blocked = walk_from.is_some_and(is_break_blocked_by_try_statement);
 
 	if try_uses.uses_return && return_blocked {
 		state.mark_try_uses_return();
@@ -295,8 +295,55 @@ pub fn transform_try_statement(state: &mut State<'_>, node: P<Node>) -> Statemen
 		state.without_labels(|state| transform_into_try_call(state, node, exit_type_id, returns_id));
 	state.ast.list_push(statements, try_call);
 
-	let flow_control = transform_flow_control(state, node, exit_type_id, returns_id, try_uses);
+	let always_exits = try_always_exits(node);
+	let flow_control = transform_flow_control(
+		state,
+		node,
+		node.parent(),
+		always_exits,
+		exit_type_id,
+		returns_id,
+		try_uses,
+	);
 	state.ast.list_push_list(statements, flow_control);
 
+	statements
+}
+
+/// Rotor extension: the first `using` statement `node` of a statement list, with the rest of
+/// the list, as `TS.usingBlock(function(_stack) ... end)`. `transform_body` transforms the
+/// statements from `node` on inside the callback. The result takes the try flow-control dispatch.
+pub fn transform_using_block(
+	state: &mut State<'_>,
+	node: P<Node>,
+	transform_body: impl FnOnce(&mut State<'_>, NodeId) -> Statements,
+) -> Statements {
+	let statements = state.ast.new_list();
+	let exit_type_id = state.ast.temp_id("exitType");
+	let returns_id = state.ast.temp_id("returns");
+	let stack_id = state.ast.temp_id("stack");
+
+	state.push_try_uses_stack();
+	let body = state.without_labels(|state| transform_body(state, stack_id));
+	let try_uses = state.pop_try_uses_stack();
+
+	let params = state.ast.list_from::<element::AnyIdentifier>([stack_id]);
+	let callback = state.ast.function_expression(params, false, body);
+	state.set_node_source_position(callback, node);
+	let using_block = state.runtime_lib(Some(node), "usingBlock");
+	let args = state.ast.list_from([callback]);
+	let call = state.ast.call(using_block, args);
+	let block_call = if try_uses.uses_return || try_uses.uses_break || try_uses.uses_continue {
+		let ids = state
+			.ast
+			.list_from::<element::AnyIdentifier>([exit_type_id, returns_id]);
+		state.ast.variable_declaration(ids, Some(call.into()))
+	} else {
+		state.ast.call_statement(call)
+	};
+	state.ast.list_push(statements, block_call);
+
+	let flow_control = transform_flow_control(state, node, Some(node), false, exit_type_id, returns_id, try_uses);
+	state.ast.list_push_list(statements, flow_control);
 	statements
 }
