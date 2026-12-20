@@ -16,7 +16,8 @@ use crate::prelude::*;
 use crate::refwalker::{for_each_symbol_reference, is_symbol_referenced};
 use crate::statementlist::transform_statement_list;
 use crate::statements::{
-	get_statements, is_var_declaration, transform_expression_statement_inner, transform_variable_declaration,
+	check_using_declaration, get_statements, is_var_declaration, transform_expression_statement_inner,
+	transform_variable_declaration,
 };
 use crate::truthiness::create_truthiness_checks;
 use crate::util::is_ancestor_of;
@@ -272,6 +273,7 @@ fn transform_for_statement_fallback(state: &mut State<'_>, node: P<Node>) -> Sta
 			if is_var_declaration(initializer) {
 				state.diags.add(diagnostics::no_var(node));
 			}
+			check_using_declaration(state, initializer);
 
 			// Pre-bind the symbols that need copies to temps (L132-143), so the declaration
 			// emits `local _i = 0` or `local _iCopy = 0`.

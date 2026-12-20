@@ -18,6 +18,7 @@ mod loops;
 mod namedfunction;
 mod sharedtable;
 mod switch;
+mod using;
 mod varargsoptimization;
 
 /// Go's per-directory `render<Dir>File`: the file's statement list, rendered, with no
