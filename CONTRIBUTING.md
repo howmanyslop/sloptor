@@ -49,9 +49,10 @@ such a target whose value is used also reads it once and yields the value read o
 assigned; `testdata/diff/golden/39_mixed3c.luau` includes this. Identifier targets
 and statement-position `??=` retain their existing output.
 
-The `using` support in issue #265 is also an intentional byte-parity exception:
-rbxtsc rejects `using` and compiles `await using` without disposal, while Rotor
-compiles both to `TS.usingBlock` and `TS.using`. `Symbol.dispose` and
+The `using` support in issues #265 and #266 is also an intentional byte-parity
+exception: rbxtsc rejects `using` and compiles `await using` without disposal,
+while Rotor compiles both, in blocks and in `for` and `for-of` heads, to
+`TS.usingBlock` and `TS.using`. `Symbol.dispose` and
 `Symbol.asyncDispose` compile to `TS.Symbol_dispose` and `TS.Symbol_asyncDispose`.
 
 ## Working on the documentation
