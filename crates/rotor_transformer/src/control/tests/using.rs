@@ -1,5 +1,5 @@
-//! `using` and `await using` declarations: statements in blocks compile to `TS.usingBlock`;
-//! `for` heads, the top level and labels across a `using` scope are rejected.
+//! `using` and `await using` declarations compile to `TS.usingBlock`; the top level and labels
+//! across a `using` scope are rejected.
 
 use super::{render_file, transform_expecting_diagnostics};
 
@@ -8,14 +8,6 @@ fn codes_and_messages(rel_path: &str) -> Vec<(&'static str, String)> {
 		.into_iter()
 		.map(|diagnostic| (diagnostic.code, diagnostic.message))
 		.collect()
-}
-
-fn assert_not_yet_supported(rel_path: &str, what: &str) {
-	assert_eq!(
-		codes_and_messages(rel_path),
-		[("rotorNotYetSupported", format!("rotor: {what} not yet supported"))],
-		"{rel_path}"
-	);
 }
 
 #[test]
@@ -117,23 +109,166 @@ fn labeled_break_across_using_is_rejected() {
 }
 
 #[test]
-fn using_for_initializer_is_not_yet_supported() {
-	assert_not_yet_supported("src/forinit.ts", "`using` declarations");
+fn using_for_head_wraps_the_whole_loop() {
+	assert_eq!(
+		render_file("using", "src/forinit.ts"),
+		"TS.usingBlock(function(_stack)
+	local x = TS.using(_stack, r, false)
+	while true do
+		print(x)
+		break
+	end
+end)
+"
+	);
 }
 
 #[test]
-fn await_using_for_initializer_is_not_yet_supported() {
-	assert_not_yet_supported("src/awaitforinit.ts", "`await using` declarations");
+fn await_using_for_head_passes_is_async() {
+	assert_eq!(
+		render_file("using", "src/awaitforinit.ts"),
+		"local f = TS.async(function()
+	TS.usingBlock(function(_stack)
+		local x = TS.using(_stack, r, true)
+		while true do
+			print(x)
+			break
+		end
+	end)
+end)
+f()
+"
+	);
 }
 
 #[test]
-fn using_for_of_is_not_yet_supported() {
-	assert_not_yet_supported("src/forof.ts", "`using` declarations");
+fn using_for_head_declarators_skip_the_iteration_copy() {
+	assert_eq!(
+		render_file("using", "src/forhead.ts"),
+		"local function f()
+	local i = 0
+	local _exitType, _returns = TS.usingBlock(function(_stack)
+		local a = TS.using(_stack, r, false)
+		local b = TS.using(_stack, r, false)
+		local _shouldIncrement = false
+		while true do
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < 3) then
+				break
+			end
+			if i == 1 then
+				return TS.TRY_RETURN, { function()
+					return a
+				end }
+			end
+			print(b)
+		end
+	end)
+	if _exitType then
+		return unpack(_returns)
+	end
+end
+f()
+"
+	);
 }
 
 #[test]
-fn await_using_for_of_is_not_yet_supported() {
-	assert_not_yet_supported("src/awaitforof.ts", "`await using` declarations");
+fn using_for_of_wraps_each_iteration() {
+	assert_eq!(
+		render_file("using", "src/forof.ts"),
+		"for _, _x in rs do
+	TS.usingBlock(function(_stack)
+		local x = TS.using(_stack, _x, false)
+		print(x)
+	end)
+end
+"
+	);
+}
+
+#[test]
+fn await_using_for_of_passes_is_async() {
+	assert_eq!(
+		render_file("using", "src/awaitforof.ts"),
+		"local f = TS.async(function()
+	for _, _x in ars do
+		TS.usingBlock(function(_stack)
+			local x = TS.using(_stack, _x, true)
+			print(x)
+		end)
+	end
+end)
+f()
+"
+	);
+}
+
+#[test]
+fn using_for_of_over_optimized_varargs() {
+	assert_eq!(
+		render_file("using", "src/forofvarargs.ts"),
+		"local function f(...)
+	for _i = 1, select(\"#\", ...) do
+		local _x = (select(_i, ...))
+		TS.usingBlock(function(_stack)
+			local x = TS.using(_stack, _x, false)
+			print(x)
+		end)
+	end
+end
+f(r, r)
+"
+	);
+}
+
+#[test]
+fn using_for_of_routes_break_continue_and_return() {
+	assert_eq!(
+		render_file("using", "src/forofflow.ts"),
+		"local function f()
+	for _, _x in rs do
+		local _exitType, _returns = TS.usingBlock(function(_stack)
+			local x = TS.using(_stack, _x, false)
+			if x then
+				return TS.TRY_CONTINUE
+			end
+			return TS.TRY_BREAK
+		end)
+		if _exitType == TS.TRY_BREAK then
+			break
+		elseif _exitType then
+			continue
+		end
+	end
+	for _, _x in rs do
+		local _exitType, _returns = TS.usingBlock(function(_stack)
+			local x = TS.using(_stack, _x, false)
+			return TS.TRY_RETURN, { function()
+				return x
+			end }
+		end)
+		if _exitType then
+			return unpack(_returns)
+		end
+	end
+end
+f()
+"
+	);
+}
+
+#[test]
+fn labels_across_using_loop_heads_are_rejected() {
+	let codes: Vec<_> = codes_and_messages("src/labeledfor.ts")
+		.into_iter()
+		.map(|(code, _)| code)
+		.collect();
+	assert_eq!(codes, ["rotorNoLabeledStatementsWithinUsing"; 2]);
 }
 
 #[test]

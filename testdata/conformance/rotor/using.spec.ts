@@ -370,4 +370,272 @@ export = () => {
 		expect(success).to.equal(true);
 		expect(log.join(",")).to.equal("step,body,dispose a");
 	});
+
+	it("should dispose a for head once after the loop ends", () => {
+		const log = new Array<string>();
+		for (using a = resource(log, "a"); log.size() < 2; ) {
+			log.push("body");
+		}
+		log.push("after");
+		expect(log.join(",")).to.equal("body,body,dispose a,after");
+	});
+
+	it("should dispose a for head once when the loop continues", () => {
+		const log = new Array<string>();
+		let i = 0;
+		for (using a = resource(log, "a"); i < 3; i++) {
+			if (i === 1) {
+				continue;
+			}
+			log.push(`body ${i}`);
+		}
+		expect(log.join(",")).to.equal("body 0,body 2,dispose a");
+	});
+
+	it("should dispose a for head on break and return", () => {
+		const log = new Array<string>();
+		for (using a = resource(log, "a"); ; ) {
+			log.push("body");
+			break;
+		}
+		function f() {
+			for (using b = resource(log, "b"); ; ) {
+				return "returned";
+			}
+		}
+		log.push(f());
+		expect(log.join(",")).to.equal("body,dispose a,dispose b,returned");
+	});
+
+	it("should dispose a for head when the body throws", () => {
+		const log = new Array<string>();
+		const thrown = { code: 5 };
+		const caught = catchError(() => {
+			for (using a = resource(log, "a"); ; ) {
+				throw thrown;
+			}
+		});
+		expect(caught).to.equal(thrown);
+		expect(log.join(",")).to.equal("dispose a");
+	});
+
+	it("should report a for head dispose error and suppress the body error", () => {
+		const log = new Array<string>();
+		const disposeError = { code: 6 };
+		const bodyError = { code: 7 };
+		const alone = catchError(() => {
+			for (using a = failingResource(log, "a", disposeError); ; ) {
+				break;
+			}
+		});
+		expect(alone).to.equal(disposeError);
+		const both = catchError(() => {
+			for (using b = failingResource(log, "b", disposeError); ; ) {
+				throw bodyError;
+			}
+		}) as { error: unknown; suppressed: unknown };
+		expect(both.error).to.equal(disposeError);
+		expect(both.suppressed).to.equal(bodyError);
+		expect(log.join(",")).to.equal("dispose a,dispose b");
+	});
+
+	it("should dispose several for head declarators in reverse order", () => {
+		const log = new Array<string>();
+		for (using a = resource(log, "a"), b = undefined as Disposable | undefined, c = resource(log, "c"); ; ) {
+			log.push(b === undefined ? "undefined" : "defined");
+			break;
+		}
+		expect(log.join(",")).to.equal("undefined,dispose c,dispose a");
+	});
+
+	it("should dispose earlier for head declarators when an initializer throws", () => {
+		const log = new Array<string>();
+		const thrown = { code: 8 };
+		function fail(): Disposable {
+			throw thrown;
+		}
+		const caught = catchError(() => {
+			for (using a = resource(log, "a"), b = fail(); ; ) {
+				log.push("unreached");
+				break;
+			}
+		});
+		expect(caught).to.equal(thrown);
+		expect(log.join(",")).to.equal("dispose a");
+	});
+
+	it("should let a closure keep a for head resource", () => {
+		const log = new Array<string>();
+		const readers = new Array<() => string>();
+		let i = 0;
+		for (using a = resource(log, "a"); i < 2; i++) {
+			readers.push(() => `${a.name}${i}`);
+		}
+		expect(readers.map((reader) => reader()).join(",")).to.equal("a2,a2");
+		expect(log.join(",")).to.equal("dispose a");
+	});
+
+	it("should await an async for head after the loop", () => {
+		const log = new Array<string>();
+		const asyncA: AsyncDisposable = {
+			async [Symbol.asyncDispose]() {
+				log.push("async dispose a");
+			},
+		};
+		async function f() {
+			for (await using a = asyncA, b = resource(log, "b"), c = undefined as Disposable | undefined; ; ) {
+				log.push("body");
+				break;
+			}
+			log.push("after");
+		}
+		const [success] = f().await();
+		expect(success).to.equal(true);
+		expect(log.join(",")).to.equal("body,dispose b,async dispose a,after");
+	});
+
+	it("should dispose each for-of value before fetching the next", () => {
+		const log = new Array<string>();
+		function* g() {
+			log.push("fetch a");
+			yield resource(log, "a");
+			log.push("fetch b");
+			yield resource(log, "b");
+		}
+		for (using x of g()) {
+			log.push(`body ${x.name}`);
+		}
+		log.push("after");
+		expect(log.join(",")).to.equal("fetch a,body a,dispose a,fetch b,body b,dispose b,after");
+	});
+
+	it("should dispose the for-of value on break, continue and return", () => {
+		const log = new Array<string>();
+		const names = ["a", "b", "c"];
+		for (using x of names.map((name) => resource(log, name))) {
+			if (x.name === "a") {
+				continue;
+			}
+			log.push(`body ${x.name}`);
+			if (x.name === "b") {
+				break;
+			}
+		}
+		function f() {
+			for (using y of [resource(log, "d"), resource(log, "e")]) {
+				return y.name;
+			}
+			return "none";
+		}
+		log.push(f());
+		expect(log.join(",")).to.equal("dispose a,body b,dispose b,dispose d,d");
+	});
+
+	it("should dispose the for-of value when the body throws", () => {
+		const log = new Array<string>();
+		const thrown = { code: 9 };
+		const caught = catchError(() => {
+			for (using x of [resource(log, "a"), resource(log, "b")]) {
+				log.push(`body ${x.name}`);
+				throw thrown;
+			}
+		});
+		expect(caught).to.equal(thrown);
+		expect(log.join(",")).to.equal("body a,dispose a");
+	});
+
+	it("should stop a for-of loop when disposal throws", () => {
+		const log = new Array<string>();
+		const disposeError = { code: 10 };
+		const bodyError = { code: 11 };
+		const alone = catchError(() => {
+			for (using x of [failingResource(log, "a", disposeError), resource(log, "b")]) {
+				log.push("body");
+			}
+		});
+		expect(alone).to.equal(disposeError);
+		const both = catchError(() => {
+			for (using x of [failingResource(log, "c", disposeError)]) {
+				throw bodyError;
+			}
+		}) as { error: unknown; suppressed: unknown };
+		expect(both.error).to.equal(disposeError);
+		expect(both.suppressed).to.equal(bodyError);
+		expect(log.join(",")).to.equal("body,dispose a,dispose c");
+	});
+
+	it("should skip an undefined for-of value", () => {
+		const log = new Array<string>();
+		function* values(): Generator<Disposable | undefined> {
+			yield resource(log, "a");
+			yield undefined;
+			yield resource(log, "c");
+		}
+		let count = 0;
+		for (using x of values()) {
+			count++;
+		}
+		expect(count).to.equal(3);
+		expect(log.join(",")).to.equal("dispose a,dispose c");
+	});
+
+	it("should give each for-of iteration a fresh binding", () => {
+		const log = new Array<string>();
+		const readers = new Array<() => string>();
+		for (using x of [resource(log, "a"), resource(log, "b")]) {
+			readers.push(() => x.name);
+		}
+		expect(readers.map((reader) => reader()).join(",")).to.equal("a,b");
+	});
+
+	it("should dispose for-of values of a rest parameter", () => {
+		const log = new Array<string>();
+		function f(...resources: Array<Resource>) {
+			for (using x of resources) {
+				log.push(`body ${x.name}`);
+			}
+		}
+		f(resource(log, "a"), resource(log, "b"));
+		expect(log.join(",")).to.equal("body a,dispose a,body b,dispose b");
+	});
+
+	it("should leave a try inside a for-of body", () => {
+		const log = new Array<string>();
+		for (using x of [resource(log, "a"), resource(log, "b")]) {
+			try {
+				if (x.name === "a") {
+					continue;
+				}
+				break;
+			} finally {
+				log.push(`finally ${x.name}`);
+			}
+		}
+		expect(log.join(",")).to.equal("finally a,dispose a,finally b,dispose b");
+	});
+
+	it("should await each for-of value before fetching the next", () => {
+		const log = new Array<string>();
+		function asyncResource(name: string): AsyncDisposable {
+			return {
+				async [Symbol.asyncDispose]() {
+					log.push(`async dispose ${name}`);
+				},
+			};
+		}
+		function* g() {
+			log.push("fetch a");
+			yield asyncResource("a");
+			log.push("fetch b");
+			yield asyncResource("b");
+		}
+		async function f() {
+			for (await using x of g()) {
+				log.push("body");
+			}
+		}
+		const [success] = f().await();
+		expect(success).to.equal(true);
+		expect(log.join(",")).to.equal("fetch a,body,async dispose a,fetch b,body,async dispose b");
+	});
 };

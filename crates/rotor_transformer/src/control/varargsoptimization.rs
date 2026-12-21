@@ -7,7 +7,7 @@
 use rotor_tsrs::ast::{self as tsast, FunctionFlags, skip_upwards};
 
 use super::VarArgsData;
-use crate::extras::has_using_before;
+use crate::extras::opens_using_scope;
 use crate::prelude::*;
 use crate::refwalker::for_each_symbol_reference;
 use crate::util::is_identifier;
@@ -131,15 +131,15 @@ fn is_var_args_reference_inside_nested_function(node: P<Node>, function_node: P<
 	false
 }
 
-/// `isVarArgsReferenceInsideTry`. Rotor extension: code from a `using` statement on runs inside
-/// the `TS.usingBlock` callback, so it counts as inside a try.
+/// `isVarArgsReferenceInsideTry`. Rotor extension: code inside a `TS.usingBlock` callback counts
+/// as inside a try.
 fn is_var_args_reference_inside_try(node: P<Node>, function_node: P<Node>) -> bool {
 	let mut child = skip_upwards(node);
 	let mut current = child.parent();
 	while let Some(candidate) = current
 		&& candidate != function_node
 	{
-		if tsast::is_try_statement(candidate) || has_using_before(candidate, child, true) {
+		if tsast::is_try_statement(candidate) || opens_using_scope(candidate, child) {
 			return true;
 		}
 		child = skip_upwards(candidate);

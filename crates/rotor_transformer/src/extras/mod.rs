@@ -18,7 +18,10 @@ mod trystatement;
 mod using;
 
 pub use trystatement::transform_using_block;
-pub use using::{FlowBlocker, break_blocker, has_using_before, is_using_statement, label_crosses_using};
+pub use using::{
+	FlowBlocker, break_blocker, has_using_before, is_using_for, is_using_list, is_using_statement, label_crosses_using,
+	opens_using_scope,
+};
 
 #[cfg(test)]
 mod tests;
