@@ -975,6 +975,24 @@ fn behavioral_suite() {
 	}
 }
 
+/// Runs `testdata/runtime/using.luau`, the Lune spec of `RuntimeLib`'s dispose protocol, against
+/// `include/`. Needs only Lune.
+#[test]
+#[ignore = "runs RuntimeLib in Lune; mise run rust:forkparity"]
+fn runtime_lib_using() {
+	let Some(lune) = detect_tools().lune else {
+		eprintln!("SKIPPED runtime_lib_using: set ROTOR_LUNE_PATH to a lune executable or add lune to PATH");
+		return;
+	};
+	let root = repo_root();
+	let output = run(Command::new(lune)
+		.arg("run")
+		.arg(root.join("testdata/runtime/using.luau"))
+		.arg(root.join("include"))
+		.current_dir(&root));
+	expect_success(&output, "the RuntimeLib using spec in Lune");
+}
+
 fn pinned_compatibility(test: &str, fixture: &str) {
 	if let Some(tools) = tools_or_skip(test) {
 		run_pinned_compatibility_fixture(&tools, &pinned_compiler(), fixture);
