@@ -193,10 +193,28 @@ pub fn transform_variable_declaration(state: &mut State<'_>, declaration: P<Node
 	statements
 }
 
-/// `isVarDeclaration` (L169-171): neither `const` nor `let`.
+/// `isVarDeclaration` (L169-171): neither `const` nor `let`, nor `using` (rotor extension).
 #[must_use]
 pub fn is_var_declaration(declaration_list: P<Node>) -> bool {
-	!declaration_list.flags().intersects(NodeFlags::Const | NodeFlags::Let)
+	!declaration_list
+		.flags()
+		.intersects(NodeFlags::Const | NodeFlags::Let | NodeFlags::Using)
+}
+
+/// Reports a `using` or `await using` declaration list as not yet supported (rotor extension).
+pub fn check_using_declaration(state: &mut State<'_>, declaration_list: P<Node>) {
+	let flags = declaration_list.flags();
+	if !flags.contains(NodeFlags::Using) {
+		return;
+	}
+	let what = if flags.contains(NodeFlags::AwaitUsing) {
+		"`await using` declarations"
+	} else {
+		"`using` declarations"
+	};
+	state
+		.diags
+		.add(diagnostics::rotor_not_yet_supported(declaration_list, what));
 }
 
 /// `transformVariableDeclarationList` (L173-189).
@@ -204,6 +222,7 @@ pub fn transform_variable_declaration_list(state: &mut State<'_>, declaration_li
 	if is_var_declaration(declaration_list) {
 		state.diags.add(diagnostics::no_var(declaration_list));
 	}
+	check_using_declaration(state, declaration_list);
 
 	let statements = state.ast.new_list();
 	for &declaration in declaration_list.as_variable_declaration_list().declarations.nodes() {

@@ -19,7 +19,7 @@ use crate::prelude::*;
 use crate::shared::{is_omitted_binding_element, transform_initializer};
 use crate::spreadhelpers::array_like_expression_contains_spread;
 use crate::statementlist::transform_statement_list;
-use crate::statements::get_statements;
+use crate::statements::{check_using_declaration, get_statements};
 use crate::types::{get_first_defined_symbol, is_definitely_type, is_shared_table_type};
 use crate::util::is_identifier;
 use crate::valuetoidstr::value_to_id_str;
@@ -695,11 +695,13 @@ pub fn transform_for_of_statement(state: &mut State<'_>, node: P<Node>) -> State
 		state.diags.add(diagnostics::no_await_for_of(node));
 	}
 
-	if tsast::is_variable_declaration_list(for_of.initializer)
-		&& let Some(name) = first_declaration_name(for_of.initializer)
-		&& is_identifier(name)
-	{
-		validate_identifier(state, name);
+	if tsast::is_variable_declaration_list(for_of.initializer) {
+		check_using_declaration(state, for_of.initializer);
+		if let Some(name) = first_declaration_name(for_of.initializer)
+			&& is_identifier(name)
+		{
+			validate_identifier(state, name);
+		}
 	}
 
 	// One break scope covers the range-macro numeric for and every builder shape (rotor
