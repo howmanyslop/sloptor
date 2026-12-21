@@ -59,6 +59,12 @@ You can also set options under the top-level `"rbxts"` key of `tsconfig.json`. T
 
 Like `rbxtsc`, sloptor can't compile a standalone `.ts` file. It needs the rbxts project around it: `package.json` with `@rbxts/compiler-types` and `@rbxts/types` installed, `tsconfig.json`, and `default.project.json`.
 
+For `using` support, install `@rbxts/sloptor-types` as `@rbxts/compiler-types`. It adds the `using` declarations and the TypeScript 6 iteration arity:
+
+```json
+"@rbxts/compiler-types": "npm:@rbxts/sloptor-types@^3.0.3"
+```
+
 ## Compatibility boundary
 
 The verified `@isentinel/roblox-ts@4.0.11` fork archive in `roblox-ts.zip` is the reference for behavior the fork changed: varargs optimization, object-rest direct access, the `rbxts` option cascade, `.luau.map` source maps, the copy-files gate, the Rojo resolver cache, solution builds, and solution watch. sloptor matches upstream for everything else.

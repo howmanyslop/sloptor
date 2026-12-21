@@ -4,6 +4,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const { TYPES_PACKAGE } = require("./validate-release.cjs");
+
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:[.-][0-9A-Za-z.-]+)?$/u;
 
 function writeJson(file, value) {
@@ -41,8 +43,8 @@ function syncPackageVersions(version, root = path.resolve(__dirname, "..")) {
 	writeJson(mainPath, main);
 	syncLockfile(root, packageNames, version);
 
-	for (const target of Object.values(PLATFORM_TARGETS)) {
-		const directory = target.packageName.slice("@rotor-rbx/".length);
+	const directories = Object.values(PLATFORM_TARGETS).map((target) => target.packageName.slice("@rotor-rbx/".length));
+	for (const directory of [...directories, TYPES_PACKAGE.directory]) {
 		const manifestPath = path.join(root, "packages", directory, "package.json");
 		const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 		manifest.version = version;

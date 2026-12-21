@@ -19,7 +19,9 @@ use crate::ismethod::{is_method, is_method_from_type};
 use crate::prelude::*;
 use crate::spreadhelpers::array_like_expression_contains_spread;
 use crate::statements::check_variable_hoist;
-use crate::types::{check, get_first_defined_symbol, is_possibly_type};
+use crate::types::{
+	check, get_first_defined_symbol, get_recursive_base_types, is_possibly_type, symbol_is_ambient, walk_types,
+};
 use crate::util::{is_identifier, nodes};
 use crate::{diagnostics, extras};
 
@@ -518,6 +520,18 @@ pub fn transform_element_call_expression_inner(
 	if let Some(optimized) = try_transform_optimizable_var_args_size_call(state, node) {
 		return optimized;
 	}
+	match roblox_dispose(state, element_access.expression, argument_expression) {
+		RobloxDispose::None => {}
+		RobloxDispose::Method(method) if node_arguments.is_empty() => {
+			let base = convert_to_indexable_expression(&mut state.ast, base_expression);
+			let args = state.ast.list_from(Vec::new());
+			return state.ast.method_call(method, base, args);
+		}
+		RobloxDispose::Method(_) | RobloxDispose::Mixed => {
+			state.diags.add(roblox_dispose_not_supported(node));
+			return state.ast.none();
+		}
+	}
 
 	let callee_type = state.get_type(call.expression);
 	let expression_type = state.ck().get_non_optional_type(callee_type);
@@ -562,6 +576,60 @@ pub fn transform_element_call_expression_inner(
 	let call_expression = state.ast.call(callee, args);
 
 	wrap_return_if_lua_tuple(state, node, call_expression)
+}
+
+/// What `object[Symbol.dispose]` reaches on a Roblox type, where the dispose key does not exist
+/// at runtime.
+pub enum RobloxDispose {
+	/// The key is not `Symbol.dispose`, or no member of the object type is a Roblox type.
+	None,
+	/// Every member of the object type disposes through this method.
+	Method(&'static str),
+	/// Some members are Roblox types and the others need another method or the key.
+	Mixed,
+}
+
+/// Rotor extension: how `object[Symbol.dispose]` disposes `object`. `x[Symbol.dispose]()` on an
+/// `Instance` or an `RBXScriptConnection` compiles to `x:Destroy()` or `x:Disconnect()`.
+pub fn roblox_dispose(state: &mut State<'_>, object: P<Node>, key: P<Node>) -> RobloxDispose {
+	if crate::access::global_dispose_symbol_name(state, key) != Some("Symbol_dispose") {
+		return RobloxDispose::None;
+	}
+	let object_type = state.get_type(object);
+	let object_type = state.ck().get_non_nullable_type(object_type);
+	let mut methods = Vec::new();
+	walk_types(state, object_type, &mut |state, t| {
+		let method = if is_ambient_or_extends(state, t, "Instance") {
+			Some("Destroy")
+		} else if symbol_is_ambient(state, t, &["RBXScriptConnection"]) {
+			Some("Disconnect")
+		} else {
+			None
+		};
+		methods.push(method);
+	});
+	match methods.split_first() {
+		Some((&Some(first), rest)) if rest.iter().all(|&method| method == Some(first)) => RobloxDispose::Method(first),
+		_ if methods.iter().any(Option::is_some) => RobloxDispose::Mixed,
+		_ => RobloxDispose::None,
+	}
+}
+
+/// The diagnostic for a `Symbol.dispose` use on a Roblox type that is not a direct call with no
+/// arguments on one kind of Roblox value.
+pub fn roblox_dispose_not_supported(node: P<Node>) -> Diagnostic {
+	diagnostics::rotor_not_yet_supported(
+		node,
+		"`Symbol.dispose` on an Instance or RBXScriptConnection other than a direct call with no arguments on one kind of value is",
+	)
+}
+
+/// Whether `t` is the ambient `name` or a class or interface that extends it.
+fn is_ambient_or_extends(state: &mut State<'_>, t: P<Type>, name: &str) -> bool {
+	symbol_is_ambient(state, t, &[name])
+		|| get_recursive_base_types(state, t)
+			.into_iter()
+			.any(|base| symbol_is_ambient(state, base, &[name]))
 }
 
 /// `transformCallExpression` (L282-284): every call routes through the optional chain walker.

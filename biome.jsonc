@@ -37,6 +37,7 @@
 			"!.mise",
 			"!**/testdata",
 			"!reference",
+			"!packages/sloptor-types/types",
 			"!rbxts-tsconfig.schema.json",
 			"!rotor.schema.json",
 			"!benchmarks/compare",

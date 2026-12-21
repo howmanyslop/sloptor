@@ -70,6 +70,7 @@ mod sidecar_parallel_process;
 mod sidecar_positions;
 mod sidecar_small;
 mod sidecar_transformer;
+mod sloptor_types;
 mod solution;
 mod solution_cache;
 mod solution_cancel;

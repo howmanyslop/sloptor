@@ -399,6 +399,37 @@ r[TS.Symbol_dispose](r)
 }
 
 #[test]
+fn dispose_call_on_roblox_types_calls_destroy_or_disconnect() {
+	let rendered = render_file("using", "src/robloxdispose.ts");
+	let calls = rendered
+		.lines()
+		.skip_while(|line| !line.starts_with("local c "))
+		.collect::<Vec<_>>();
+	assert_eq!(
+		calls,
+		[
+			"local c = C.new()",
+			"part:Destroy()",
+			"connection:Disconnect()",
+			"local _result = maybe",
+			"if _result ~= nil then",
+			"\t_result:Destroy()",
+			"end",
+			"c[TS.Symbol_dispose](c)",
+		]
+	);
+}
+
+#[test]
+fn other_dispose_uses_on_roblox_types_are_not_yet_supported() {
+	let codes = codes_and_messages("src/robloxdisposemixed.ts")
+		.into_iter()
+		.map(|(code, _)| code)
+		.collect::<Vec<_>>();
+	assert_eq!(codes, ["rotorNotYetSupported"; 5]);
+}
+
+#[test]
 fn nested_using_block_returns_through_the_outer_block() {
 	assert_eq!(
 		render_file("using", "src/nested.ts"),

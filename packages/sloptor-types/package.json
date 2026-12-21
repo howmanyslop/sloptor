@@ -1,0 +1,32 @@
+{
+	"name": "@rbxts/sloptor-types",
+	"version": "3.0.3",
+	"description": "@rbxts/compiler-types with the `using` declarations and the TypeScript 6 iteration arity, for Sloptor",
+	"keywords": [
+		"rbxts",
+		"roblox-ts",
+		"sloptor",
+		"types"
+	],
+	"homepage": "https://docs.howmanysmall.com/sloptor/",
+	"bugs": {
+		"url": "https://github.com/howmanyslop/sloptor/issues"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/howmanyslop/sloptor.git",
+		"directory": "packages/sloptor-types"
+	},
+	"license": "MIT",
+	"author": "roblox-ts",
+	"type": "commonjs",
+	"main": "types/core.d.ts",
+	"types": "types/core.d.ts",
+	"files": [
+		"types/*.d.ts"
+	],
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

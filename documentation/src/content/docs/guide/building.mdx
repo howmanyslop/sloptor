@@ -15,6 +15,12 @@ sloptor build testdata/diff/project
 
 Like `rbxtsc`, sloptor can't compile a standalone `.ts` file. It needs the rbxts project around it: `package.json` with `@rbxts/compiler-types` and `@rbxts/types` installed, `tsconfig.json`, and `default.project.json`. The fixture project is a minimal working example of that setup.
 
+For `using` support, install `@rbxts/sloptor-types` as `@rbxts/compiler-types`. It adds the `using` declarations and the TypeScript 6 iteration arity:
+
+```json
+"@rbxts/compiler-types": "npm:@rbxts/sloptor-types@^3.0.3"
+```
+
 `sloptor build` accepts the rbxtsc-compatible flags. Booleans accept `--flag`, `--flag=false`, and `--no-flag`.
 
 - `-p/--project`, `-b/--build [path]`, `--builders <n>`, `--checkers <n>`
