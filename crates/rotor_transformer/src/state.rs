@@ -157,6 +157,14 @@ pub struct TryUses {
 	pub uses_continue: bool,
 }
 
+impl TryUses {
+	/// Whether any flow-control kind escapes.
+	#[must_use]
+	pub const fn any(self) -> bool {
+		self.uses_return || self.uses_break || self.uses_continue
+	}
+}
+
 /// The label flag values: the `LoopLabel` enum of roblox-ts PR #2928.
 pub const LABEL_NONE: &str = "none";
 pub const LABEL_BREAK: &str = "break";

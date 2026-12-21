@@ -3,7 +3,8 @@
 //!
 //! The functions here keep the signatures that core code and the other slices call and delegate
 //! to one submodule per Go file. The two `trystatement.go` predicates core statements need live
-//! here. `sourcemap.go`'s `RenderWithSourceMap` is [`State::render_with_source_map`].
+//! here. `sourcemap.go`'s `RenderWithSourceMap` is [`State::render_with_source_map`]. The rotor
+//! extension module `using.rs` holds the `using` flow helpers.
 
 mod async_;
 mod decorators;
@@ -14,34 +15,30 @@ mod jsxtext;
 mod labeledstatement;
 mod sourcemap;
 mod trystatement;
+mod using;
+
+pub use trystatement::transform_using_block;
+pub use using::{FlowBlocker, break_blocker, has_using_before, is_using_statement, label_crosses_using};
 
 #[cfg(test)]
 mod tests;
 
-use rotor_tsrs::ast as tsast;
-
 use crate::prelude::*;
 
 /// `isReturnBlockedByTryStatement` (`trystatement.go`; `util/isBlockedByTryStatement.ts`): a
-/// try statement is reached before any function-like.
+/// try statement is reached before any function-like. Rotor extension: an earlier `using`
+/// statement in an enclosing statement list blocks too.
 #[must_use]
 pub fn is_return_blocked_by_try_statement(node: P<Node>) -> bool {
-	tsast::find_ancestor(node, |ancestor| {
-		tsast::is_try_statement(ancestor) || tsast::is_function_like_declaration(ancestor)
-	})
-	.is_some_and(tsast::is_try_statement)
+	using::return_blocker(node).is_some()
 }
 
 /// `isBreakBlockedByTryStatement` (`trystatement.go`): a try statement is reached before any
-/// loop or switch.
+/// loop or switch. Rotor extension: an earlier `using` statement in an enclosing statement list
+/// blocks too.
 #[must_use]
 pub fn is_break_blocked_by_try_statement(node: P<Node>) -> bool {
-	tsast::find_ancestor(node, |ancestor| {
-		tsast::is_try_statement(ancestor)
-			|| tsast::is_iteration_statement(ancestor, false)
-			|| tsast::is_switch_statement(ancestor)
-	})
-	.is_some_and(tsast::is_try_statement)
+	break_blocker(node).is_some()
 }
 
 /// `transformImportExpression` (`importexpr.go`): `import("...")`.

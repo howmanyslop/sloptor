@@ -55,6 +55,8 @@ Sloptor **compiles multi-file TypeScript projects with upstream or fork-authorit
 
 It also **natively typechecks and watches real rbxts projects**.
 
+`using` and `await using` compile in blocks, function bodies, and `case` blocks as a sloptor extension. They aren't supported at the top level of a file or in a `for` head. A cancelled `async` function doesn't dispose its resources, as a cancelled Promise also skips `finally` blocks.
+
 Native Flamework is an opt-in compiler pipeline. It follows the v1.3.2 transformer reference through native parity tests and runs in the native pipeline.
 
 One intended divergence affects standalone `Flamework.addPaths(path)` or `Flamework.addPathsGlob(glob)` calls. Each call becomes one immediate `TS.import` per matching module, sorted by path, at the call site. This includes calls inside functions and blocks. Bundlers can follow these imports but not the runtime requires of Instances that Flamework makes. Sloptor skips these files:

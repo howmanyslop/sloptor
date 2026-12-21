@@ -13,7 +13,7 @@ use crate::call::array_binding_pattern_contains_hoists;
 use crate::dispatch::transform_expression;
 use crate::ensureorder::ensure_transform_order;
 use crate::exports::is_symbol_mutable;
-use crate::extras::{is_break_blocked_by_try_statement, is_return_blocked_by_try_statement};
+use crate::extras::{FlowBlocker, break_blocker, is_return_blocked_by_try_statement, label_crosses_using};
 use crate::identifier::{transform_identifier_defined_with_symbol, validate_identifier};
 use crate::prelude::*;
 use crate::refwalker::for_each_symbol_reference;
@@ -215,6 +215,30 @@ pub fn check_using_declaration(state: &mut State<'_>, declaration_list: P<Node>)
 	state
 		.diags
 		.add(diagnostics::rotor_not_yet_supported(declaration_list, what));
+}
+
+/// A `using` or `await using` statement inside a `TS.usingBlock` callback (rotor extension):
+/// each declarator in order is `local x = TS.using(stack, <initializer>, isAsync)`, so a later
+/// initializer failure still disposes the earlier resources.
+pub fn transform_using_statement(state: &mut State<'_>, node: P<Node>, stack: NodeId) -> Statements {
+	let declaration_list = node.as_variable_statement().declaration_list;
+	let is_async = declaration_list.flags().contains(NodeFlags::AwaitUsing);
+	let statements = state.ast.new_list();
+	for &declaration in declaration_list.as_variable_declaration_list().declarations.nodes() {
+		let prereqs = state.capture_statements(|state| {
+			let value = match declaration.initializer() {
+				Some(initializer) => transform_expression(state, initializer),
+				None => state.ast.nil(),
+			};
+			let using = state.runtime_lib(Some(declaration), "using");
+			let is_async = state.ast.bool(is_async);
+			let args = state.ast.list_from([stack, value, is_async]);
+			let call = state.ast.call(using, args);
+			transform_variable(state, declaration.as_variable_declaration().name, Some(call));
+		});
+		state.ast.list_push_list(statements, prereqs);
+	}
+	statements
 }
 
 /// `transformVariableDeclarationList` (L173-189).
@@ -535,19 +559,32 @@ pub fn transform_return_statement(state: &mut State<'_>, node: P<Node>) -> State
 // Break / continue (statements/transformBreakStatement.ts, transformContinueStatement.ts)
 // -------------------------------------------------------------------------------------------------
 
+/// Reports a labeled `break` or `continue` at `node` that crosses a try or a `using` scope, and
+/// returns whether it did.
+fn reject_blocked_label(state: &mut State<'_>, node: P<Node>, label: P<Node>, blocker: Option<FlowBlocker>) -> bool {
+	let blocker = blocker.or_else(|| label_crosses_using(node, label.text()).then_some(FlowBlocker::Using));
+	let Some(blocker) = blocker else {
+		return false;
+	};
+	let diagnostic = match blocker {
+		FlowBlocker::Try => diagnostics::no_labeled_statements_within_try_catch(label),
+		FlowBlocker::Using => diagnostics::rotor_no_labeled_statements_within_using(label),
+	};
+	state.diags.add(diagnostic);
+	true
+}
+
 /// `transformBreakStatement` (L8-25). A break blocked by a try statement becomes
 /// `return TS.TRY_BREAK`.
 ///
 /// ROTOR EXTENSION: `break <label>` on the innermost boundary is a plain `break`; further out it
-/// sets the label's flag first. A label crossing a try is rejected.
+/// sets the label's flag first. A label crossing a try or a `using` scope is rejected.
 pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statements {
-	let blocked_by_try = is_break_blocked_by_try_statement(node);
+	let flow_blocker = break_blocker(node);
+	let blocked = flow_blocker.is_some();
 
 	if let Some(label) = node.as_break_statement().label() {
-		if blocked_by_try {
-			state
-				.diags
-				.add(diagnostics::no_labeled_statements_within_try_catch(label));
+		if reject_blocked_label(state, node, label, flow_blocker) {
 			return state.ast.new_list();
 		}
 		let Some(entry) = state.find_label(label.text()) else {
@@ -565,7 +602,7 @@ pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statem
 		return state.ast.list_from([statement]);
 	}
 
-	if blocked_by_try {
+	if blocked {
 		state.mark_try_uses_break();
 		let try_break = state.runtime_lib(Some(node), "TRY_BREAK");
 		let statement = state.ast.return_statement(try_break);
@@ -579,15 +616,14 @@ pub fn transform_break_statement(state: &mut State<'_>, node: P<Node>) -> Statem
 /// `return TS.TRY_CONTINUE`.
 ///
 /// ROTOR EXTENSION: `continue <label>` on the innermost loop is a plain `continue`; otherwise the
-/// flag is set and a plain `break` leaves the innermost boundary.
+/// flag is set and a plain `break` leaves the innermost boundary. A label crossing a try or a
+/// `using` scope is rejected.
 pub fn transform_continue_statement(state: &mut State<'_>, node: P<Node>) -> Statements {
-	let blocked_by_try = is_break_blocked_by_try_statement(node);
+	let flow_blocker = break_blocker(node);
+	let blocked = flow_blocker.is_some();
 
 	if let Some(label) = node.as_continue_statement().label() {
-		if blocked_by_try {
-			state
-				.diags
-				.add(diagnostics::no_labeled_statements_within_try_catch(label));
+		if reject_blocked_label(state, node, label, flow_blocker) {
 			return state.ast.new_list();
 		}
 		let Some(entry) = state.find_label(label.text()) else {
@@ -607,7 +643,7 @@ pub fn transform_continue_statement(state: &mut State<'_>, node: P<Node>) -> Sta
 		return state.ast.list_from([statement]);
 	}
 
-	if blocked_by_try {
+	if blocked {
 		state.mark_try_uses_continue();
 		let try_continue = state.runtime_lib(Some(node), "TRY_CONTINUE");
 		let statement = state.ast.return_statement(try_continue);

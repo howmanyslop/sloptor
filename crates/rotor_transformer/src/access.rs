@@ -4,7 +4,7 @@
 //! `isValidMethodIndexWithoutCall`, `validateNotAny`).
 
 use rotor_luau::{BinaryExpression, NumberLiteral, UnaryExpression, js_number_parse};
-use rotor_tsrs::ast as tsast;
+use rotor_tsrs::ast::{self as tsast, SymbolFlags};
 use rotor_tsrs::checker::{LiteralValue, TypeFlags};
 use rotor_tsrs::types::TypeCheck;
 
@@ -247,7 +247,27 @@ pub fn transform_property_access_expression(state: &mut State<'_>, node: P<Node>
 	if let Some(constant) = get_constant_value_literal(state, node) {
 		return constant;
 	}
+	if let Some(symbol) = global_dispose_symbol(state, node) {
+		return symbol;
+	}
 	crate::optionalchain::transform_optional_chain(state, node)
+}
+
+/// Rotor extension: `Symbol.dispose` and `Symbol.asyncDispose` on the global `Symbol` are the
+/// runtime's `TS.Symbol_dispose` and `TS.Symbol_asyncDispose`.
+fn global_dispose_symbol(state: &mut State<'_>, node: P<Node>) -> Option<NodeId> {
+	let access = node.as_property_access_expression();
+	let runtime_name = match access.name().text() {
+		"dispose" => "Symbol_dispose",
+		"asyncDispose" => "Symbol_asyncDispose",
+		_ => return None,
+	};
+	if !tsast::is_identifier(access.expression) || access.expression.text() != "Symbol" {
+		return None;
+	}
+	let symbol = state.ck().get_symbol_at_location(access.expression)?;
+	let global = state.ck().resolve_name("Symbol", None, SymbolFlags::Value, false)?;
+	(symbol == global).then(|| state.runtime_lib(Some(node), runtime_name))
 }
 
 /// `transformElementAccessExpressionInner` (L15-69).

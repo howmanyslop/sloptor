@@ -9,8 +9,9 @@ use rotor_tsrs::scanner;
 use crate::dispatch::transform_statement;
 use crate::identifier::{transform_identifier_defined, validate_identifier};
 use crate::prelude::*;
+use crate::statements::transform_using_statement;
 use crate::util::{is_ancestor_of, node_end, node_pos};
-use crate::{control, diagnostics, luau_types};
+use crate::{control, diagnostics, extras, luau_types};
 
 /// `ExportInfo`: the namespace export assignments appended after the statements that declare
 /// exported names (`containerId.<name> = <name>`).
@@ -50,10 +51,47 @@ fn transform_statement_list_worker(
 	statements: &[P<Node>],
 	export_info: Option<&ExportInfo>,
 ) -> Statements {
-	let result = state.ast.new_list();
 	let array_append_plans = control::analyze_array_append_statements(state, statements);
+	transform_statements_from(state, parent, statements, 0, export_info, &array_append_plans, None)
+}
 
-	for (index, &statement) in statements.iter().enumerate() {
+/// ROTOR EXTENSION (`using`): the statements of the list from `start` on. The first `using` statement outside a using
+/// block puts itself and the rest of the list into a `TS.usingBlock` callback, whose stack
+/// `using_stack` names.
+fn transform_statements_from(
+	state: &mut State<'_>,
+	parent: Option<P<Node>>,
+	statements: &[P<Node>],
+	start: usize,
+	export_info: Option<&ExportInfo>,
+	array_append_plans: &HashMap<P<Node>, crate::state::ArrayAppendPlan>,
+	using_stack: Option<NodeId>,
+) -> Statements {
+	let result = state.ast.new_list();
+
+	for (index, &statement) in statements.iter().enumerate().skip(start) {
+		if extras::is_using_statement(statement) {
+			if parent.is_some_and(tsast::is_source_file) {
+				state.diags.add(diagnostics::rotor_no_top_level_using(statement));
+				continue;
+			}
+			if using_stack.is_none() {
+				let lowered = extras::transform_using_block(state, statement, |state, stack| {
+					transform_statements_from(
+						state,
+						parent,
+						statements,
+						index,
+						export_info,
+						array_append_plans,
+						Some(stack),
+					)
+				});
+				state.ast.list_push_list(result, lowered);
+				return result;
+			}
+		}
+
 		// Hoists registered while transforming statement N (a use before its declaration inside
 		// N) are picked up for N itself: the transform runs before createHoistDeclaration.
 		let mut transformed = None;
@@ -65,6 +103,10 @@ fn transform_statement_list_worker(
 				state.array_append_plans.push(plan.clone());
 				transformed = Some(transform_statement(state, statement));
 				state.array_append_plans.pop();
+			} else if let Some(stack) = using_stack
+				&& extras::is_using_statement(statement)
+			{
+				transformed = Some(transform_using_statement(state, statement, stack));
 			} else {
 				transformed = Some(transform_statement(state, statement));
 			}

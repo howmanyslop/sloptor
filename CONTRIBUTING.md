@@ -49,6 +49,11 @@ such a target whose value is used also reads it once and yields the value read o
 assigned; `testdata/diff/golden/39_mixed3c.luau` includes this. Identifier targets
 and statement-position `??=` retain their existing output.
 
+The `using` support in issue #265 is also an intentional byte-parity exception:
+rbxtsc rejects `using` and compiles `await using` without disposal, while Rotor
+compiles both to `TS.usingBlock` and `TS.using`. `Symbol.dispose` and
+`Symbol.asyncDispose` compile to `TS.Symbol_dispose` and `TS.Symbol_asyncDispose`.
+
 ## Working on the documentation
 
 The site is an Astro Starlight package in [`documentation/`](https://github.com/howmanyslop/sloptor/blob/main/documentation/). The command reference is generated from the CLI by `sloptor gen-docs`, which the docs `dev`, `check`, and `build` scripts run first:
@@ -80,6 +85,6 @@ The tag triggers the `release` GitHub Actions workflow, which verifies the tag, 
 
 ## Ground rules
 
-- **Byte-parity is law**: except for the documented try-exit, switch, and logical assignment corrections above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
+- **Byte-parity is law**: except for the documented try-exit, switch, logical assignment, and `using` corrections above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
 - `third_party/tsrs` is a generated mirror — never edit it by hand; re-vendor with `mise run tsrs:mirror`.
 - `mise run rust:check` must be clean before commits.
