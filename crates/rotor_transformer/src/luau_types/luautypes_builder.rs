@@ -662,9 +662,7 @@ impl Builder<'_, '_> {
 		if let Some(&entry) = self.b().anonymous.get(&t) {
 			return entry;
 		}
-		self.b().anonymous_count += 1;
-		let count = self.b().anonymous_count;
-		let name = self.unique_name(&format!("Anonymous_{count}"));
+		let name = self.unique_anonymous_name();
 		let symbol = self.b().synthetic_symbol();
 		let statement = self.ast().type_alias(name.clone(), Vec::new(), None);
 		let mut entry = TypeAliasEntry::new(symbol, name);
@@ -677,6 +675,13 @@ impl Builder<'_, '_> {
 		self.b().aliases.insert(symbol, Some(entry));
 		self.b().alias_order.push(entry);
 		entry
+	}
+
+	/// The next free `Anonymous_N` name.
+	pub fn unique_anonymous_name(&mut self) -> String {
+		self.b().anonymous_count += 1;
+		let count = self.b().anonymous_count;
+		self.unique_name(&format!("Anonymous_{count}"))
 	}
 
 	/// `anonymousReference`: a reference to a synthesized alias.

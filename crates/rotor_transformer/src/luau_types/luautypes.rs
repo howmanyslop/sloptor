@@ -304,6 +304,9 @@ pub struct TypeBuilder {
 	pub(crate) constraint_losses: HashSet<P<Symbol>>,
 	/// A TS helper name (`Partial`) to its prelude type function.
 	pub(crate) preludes: HashMap<String, EntryId>,
+	/// The signature annotations of a `//!native` file that `luauTypes` types too
+	/// (`declare_native_aliases`).
+	pub(crate) signature_annotations: Vec<NodeId>,
 }
 
 impl TypeBuilder {

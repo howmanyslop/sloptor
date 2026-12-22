@@ -26,6 +26,7 @@ mod class;
 mod emit;
 mod golden;
 mod native;
+mod native_luau;
 mod policy;
 mod typefunction;
 
