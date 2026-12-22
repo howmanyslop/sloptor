@@ -1,8 +1,8 @@
 diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/checkerpool.rs
-index 8c2da4c..519b43d 100644
+index e1266df3..e98a01e2 100644
 --- a/crates/tsrs_compiler/src/checkerpool.rs
 +++ b/crates/tsrs_compiler/src/checkerpool.rs
-@@ -224,6 +224,40 @@ static IDLE_CHECKER_THREADS: Mutex<Vec<IdleCheckerThread>> = Mutex::new(Vec::new
+@@ -227,6 +227,40 @@ static IDLE_CHECKER_THREADS: Mutex<Vec<IdleCheckerThread>> = Mutex::new(Vec::new
  /// region slabs.
  const CHECKER_THREAD_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
  
@@ -43,7 +43,7 @@ index 8c2da4c..519b43d 100644
  /// Runs `job` on an idle checker thread, or on a new one when none is idle, so that every job of a group has a
  /// thread of its own, as with a thread per job.
  fn run_checker_job(mut job: CheckerJob) -> std::io::Result<()> {
-@@ -273,6 +307,13 @@ fn checker_thread(
+@@ -276,6 +310,13 @@ fn checker_thread(
          if !reusable {
              return;
          }
@@ -58,10 +58,10 @@ index 8c2da4c..519b43d 100644
              job = next;
              continue;
 diff --git a/crates/tsrs_compiler/src/fileloader.rs b/crates/tsrs_compiler/src/fileloader.rs
-index d08bcf6..88fffbc 100644
+index 5e37d069..dd08aa14 100644
 --- a/crates/tsrs_compiler/src/fileloader.rs
 +++ b/crates/tsrs_compiler/src/fileloader.rs
-@@ -357,7 +357,12 @@ pub(crate) fn process_all_program_files(
+@@ -394,7 +394,12 @@ pub(crate) fn process_all_program_files(
      // freed on a helper thread while the program is set up, not on this thread (vscode: 3-4 ms of frees).
      if !single_threaded {
          let FileLoader { tasks, files_parser, resolver, .. } = loader;
@@ -73,5 +73,5 @@ index d08bcf6..88fffbc 100644
 +            std::thread::spawn(move || drop((tasks, files_parser, resolver)));
 +        }
      }
-     (processed, resolution_data, module_resolution_error)
+     Ok((processed, resolution_data, module_resolution_error))
  }

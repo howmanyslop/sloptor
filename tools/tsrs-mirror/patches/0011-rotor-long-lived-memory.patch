@@ -1,8 +1,8 @@
 diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
-index 017e209..e718809 100644
+index 218a4a64..5aaf6e9d 100644
 --- a/crates/tsrs_compiler/src/program.rs
 +++ b/crates/tsrs_compiler/src/program.rs
-@@ -685,6 +685,15 @@ pub struct SharedProgramData {
+@@ -773,6 +773,15 @@ pub struct SharedProgramData {
      mapper: usize,
  }
  
@@ -19,10 +19,10 @@ index 017e209..e718809 100644
  pub fn shared_program_data(program: &'static Program) -> SharedProgramData {
      SharedProgramData {
 diff --git a/crates/tsrs_core/src/arena.rs b/crates/tsrs_core/src/arena.rs
-index 65ee69b..0ce2059 100644
+index 01710d72..b361264a 100644
 --- a/crates/tsrs_core/src/arena.rs
 +++ b/crates/tsrs_core/src/arena.rs
-@@ -539,6 +539,36 @@ impl Drop for CurrentSlab {
+@@ -623,6 +623,41 @@ impl Drop for CurrentSlab {
      }
  }
  
@@ -51,7 +51,12 @@ index 65ee69b..0ce2059 100644
 +        for addr in cached {
 +            // SAFETY: a cached slab is a whole `SLAB_SIZE` chunk from `os_chunk` that every chunk carved from it
 +            // released (`slab_release_ex`), and nothing else refers to it once it is out of the cache.
-+            unsafe { crate::reserve::release_chunk(std::ptr::with_exposed_provenance_mut::<u8>(addr), SLAB_SIZE) };
++            unsafe {
++                crate::reserve::release_chunk(
++                    std::ptr::with_exposed_provenance_mut::<u8>(addr),
++                    SLAB_SIZE,
++                )
++            };
 +        }
 +    }
 +}

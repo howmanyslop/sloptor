@@ -373,8 +373,8 @@ catalogs:
       specifier: 1.9.1
       version: 1.9.1
     tsrs:
-      specifier: 7.1.0-beta.tsrs7
-      version: 7.1.0-beta.tsrs7
+      specifier: 7.1.0
+      version: 7.1.0
     typescript:
       specifier: ^6
       version: 6.0.2
@@ -425,7 +425,7 @@ importers:
         version: 21.3.0
       '@isentinel/eslint-config':
         specifier: catalog:lint
-        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(dea54493793d3acf0edf0344f1564b38)
+        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(e66e162cc8ee5bacc55c15657b34150b)
       '@mdx-js/language-server':
         specifier: catalog:tooling
         version: 0.6.3(@volar/language-service@2.4.30(typescript@6.0.2))(supports-color@10.2.2)(typescript@6.0.2)
@@ -512,7 +512,7 @@ importers:
         version: 1.4.0
       tsrs:
         specifier: catalog:tooling
-        version: 7.1.0-beta.tsrs7
+        version: 7.1.0
       typescript:
         specifier: catalog:tooling
         version: 6.0.2
@@ -669,7 +669,7 @@ importers:
     dependencies:
       '@isentinel/eslint-config':
         specifier: catalog:lint
-        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(7171fd73e5ff9d71bf29c87e6db88b36)
+        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(c9343d59fe220395b56d4c9a4ff4000d)
       '@rotor-rbx/linter-utilities':
         specifier: workspace:*
         version: link:../linter-utilities
@@ -691,13 +691,13 @@ importers:
         version: 1.96.0(oxlint-tsgolint@7.0.2009)
       tsrs:
         specifier: catalog:tooling
-        version: 7.1.0-beta.tsrs7
+        version: 7.1.0
 
   tools/linter-utilities:
     dependencies:
       '@isentinel/eslint-config':
         specifier: catalog:lint
-        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(7171fd73e5ff9d71bf29c87e6db88b36)
+        version: 8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(c9343d59fe220395b56d4c9a4ff4000d)
       arktype:
         specifier: catalog:scripts
         version: 2.2.10
@@ -716,7 +716,7 @@ importers:
         version: 26.6.11
       tsrs:
         specifier: catalog:tooling
-        version: 7.1.0-beta.tsrs7
+        version: 7.1.0
 
   tools/sidecar:
     dependencies:
@@ -4268,54 +4268,54 @@ packages:
   '@total-typescript/ts-reset@0.6.1':
     resolution: {integrity: sha512-cka47fVSo6lfQDIATYqb/vO1nvFfbPw7uWLayIXIhGETj0wcOOlrlkobOMDNQOFr9QOafegUPq13V2+6vtD7yg==}
 
-  '@tsrs/darwin-arm64@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-ReFWTefHpdpfeTr788cd8eQNZiwOingJhhFWRzdy2564NUz100F0hGUUFrJZr0dpGJ6ASML+YbGE6pU0KxyDrw==}
+  '@tsrs/darwin-arm64@7.1.0':
+    resolution: {integrity: sha512-n+Wyajwi6dKXjlyUS7Qh3LVUbJTgUEi1y6C+/s0hMt+zzq/E5F0gtqC8WhUHbxhJeYFR7XFD3TzZVO/hC6n3Qg==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [darwin]
 
-  '@tsrs/darwin-x64@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-GX/eu5Y9a2AeVrs6IiDKm1pe/LrR1qhCqWUqFcau9DxWvCHVzAnwMIEU/HvU4jVe2LvbtKrtl91CJI0ASWh/ZQ==}
+  '@tsrs/darwin-x64@7.1.0':
+    resolution: {integrity: sha512-wN2Rc18yxrbfIg6GEultdmr7pGNlQYFUElk/5vpqJ0lhfjgb0oUhKHlucjLkDlhP85KoNuU6ZhSBTAyi5qQB4g==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [darwin]
 
-  '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-Ot4+5Qh2QIKjzwYpM42E2r+b2I6y7e8Ltl6+c9RNO53QArhe+vDlJCwNQLocAvbrSvOrVQ5h7gPCi5W18CAZWQ==}
+  '@tsrs/linux-arm64-gnu@7.1.0':
+    resolution: {integrity: sha512-/Ej76GLto1RIHJsQIKnkCqis0aIVi6BK0Y5WE+ZOAXCTlHiOOZFoQJP4BelIF5hM3wcO430xw/SkemjiuILPJw==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-fmTaUsOKS05EdQZcKyyBRyQ/fzbhIA1DHm0iK2po1d7wO6FhaeexlZumCS/eosIUmG8URNjdvrGCcVh4rGSI3Q==}
+  '@tsrs/linux-arm64-musl@7.1.0':
+    resolution: {integrity: sha512-ZK48+7ARSUJUQyEXZIPZb0lEYJa8sBkKOMzQybIxZg64yjFTvGomKb66n8dOJ+lywCm74J7SpJ3YxeZ5JTdqxA==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-tPjGe8rVlGlTGKx8i95/BMnKXiFJswKZ/e+1YbQuhK8HcWiyYdr8J6YnrO1jjdOATuFmI21WZ/xGI7m3tGPCwQ==}
+  '@tsrs/linux-x64-gnu@7.1.0':
+    resolution: {integrity: sha512-V7kG7ZCcySzxBL5pGMbUhJjCkKvWqWLsnLijMHaaXMxTRl233RS2uezDWQEQPfn+fBtPSXDMCDmifLVh9G0Tvg==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@tsrs/linux-x64-musl@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-Kl+p6jSFCjarIzTwBFhjq6mEd18crtL5vGTShDuJsftRemtLXQrMfns4E34wvA5+foAfvRJhF5ZUCeHnSkYL/g==}
+  '@tsrs/linux-x64-musl@7.1.0':
+    resolution: {integrity: sha512-dWMDccdQ+/IRiwZ11dveCcTPSxAD+p97y8cYwa8gzolhITRUonSZeiHSZV5mTaCZ80yimL3BWWPjnAyMctFTrA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@tsrs/win32-arm64@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-ywUQPt7eauuy+x6yCs2jm2L3er+p7+zO0tuLfmXjhtcnLdt3iZTGAhsceOQHd8lOnckRcdq2nhDLJ4SsM8bemg==}
+  '@tsrs/win32-arm64@7.1.0':
+    resolution: {integrity: sha512-FNWE/8OiAMT/319tn12G2hPGETL9oVcJcK7E6KZg2JcQIntRaqrlhWgcSB3TRlYNN2WVqcTZPzKT3LCF/qfYPg==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [win32]
 
-  '@tsrs/win32-x64@7.1.0-beta.tsrs7':
-    resolution: {integrity: sha512-HbZGdTvMD1M9YXNCfPgbMHqRa2FBxKuW3JM1DYEm+8FvfD8HUBH7QUBp0/2ZZngtywqFwdwmNxpc7IxPQ4bmUw==}
+  '@tsrs/win32-x64@7.1.0':
+    resolution: {integrity: sha512-t8CVwCVu05ytGwcYdUv488VlPK/bOIiyO/6M/HCXVrW6vB/g8Yu2V82tpiqDzrOwb3C3BcCkEHTcIUFJfvgnKQ==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
@@ -7490,8 +7490,8 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
-  tsrs@7.1.0-beta.tsrs7:
-    resolution: {integrity: sha512-4icnd4E6UlDHfvKo/TgbdrIHl9ey3n0HlcIGKpy0WGLiud2/erKJs+QCJjZrEwNkeEPWPeR3Pu8oBo9yP71qoQ==}
+  tsrs@7.1.0:
+    resolution: {integrity: sha512-6jCusprYTL125HEU/mbIkbNgGSz7WUCS5Hc6hWdRMffyNhJLOp/C0g83wl6To6woL+zIc7PKpHbMWSkQU+1DFA==}
     engines: {node: '>=16.20.0'}
     hasBin: true
 
@@ -9794,7 +9794,7 @@ snapshots:
 
   '@isentinel/dict-roblox@1.0.24': {}
 
-  '@isentinel/eslint-config@8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(7171fd73e5ff9d71bf29c87e6db88b36)':
+  '@isentinel/eslint-config@8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(c9343d59fe220395b56d4c9a4ff4000d)':
     dependencies:
       '@antfu/install-pkg': 2.1.0
       '@clack/prompts': 1.9.0
@@ -9858,7 +9858,7 @@ snapshots:
       eslint-plugin-react-x: 5.30.7(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
       oxlint: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint: 7.0.2009
-      tsrs: 7.1.0-beta.tsrs7
+      tsrs: 7.1.0
     transitivePeerDependencies:
       - '@astrojs/compiler-rs'
       - '@eslint/json'
@@ -9870,7 +9870,7 @@ snapshots:
       - typescript
       - vite-plus
 
-  '@isentinel/eslint-config@8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(dea54493793d3acf0edf0344f1564b38)':
+  '@isentinel/eslint-config@8.0.0(patch_hash=61ccfc9af166a82bd8e9015708c19e378cdb663767f9bee0f396079fe106f852)(e66e162cc8ee5bacc55c15657b34150b)':
     dependencies:
       '@antfu/install-pkg': 2.1.0
       '@clack/prompts': 1.9.0
@@ -9934,7 +9934,7 @@ snapshots:
       eslint-plugin-react-x: 5.30.7(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.2)
       oxlint: 1.96.0(oxlint-tsgolint@7.0.2009)
       oxlint-tsgolint: 7.0.2009
-      tsrs: 7.1.0-beta.tsrs7
+      tsrs: 7.1.0
     transitivePeerDependencies:
       - '@astrojs/compiler-rs'
       - '@eslint/json'
@@ -11106,28 +11106,28 @@ snapshots:
 
   '@total-typescript/ts-reset@0.6.1': {}
 
-  '@tsrs/darwin-arm64@7.1.0-beta.tsrs7':
+  '@tsrs/darwin-arm64@7.1.0':
     optional: true
 
-  '@tsrs/darwin-x64@7.1.0-beta.tsrs7':
+  '@tsrs/darwin-x64@7.1.0':
     optional: true
 
-  '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs7':
+  '@tsrs/linux-arm64-gnu@7.1.0':
     optional: true
 
-  '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs7':
+  '@tsrs/linux-arm64-musl@7.1.0':
     optional: true
 
-  '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs7':
+  '@tsrs/linux-x64-gnu@7.1.0':
     optional: true
 
-  '@tsrs/linux-x64-musl@7.1.0-beta.tsrs7':
+  '@tsrs/linux-x64-musl@7.1.0':
     optional: true
 
-  '@tsrs/win32-arm64@7.1.0-beta.tsrs7':
+  '@tsrs/win32-arm64@7.1.0':
     optional: true
 
-  '@tsrs/win32-x64@7.1.0-beta.tsrs7':
+  '@tsrs/win32-x64@7.1.0':
     optional: true
 
   '@tybys/wasm-util@0.10.5':
@@ -15589,16 +15589,16 @@ snapshots:
 
   tslib@2.9.1: {}
 
-  tsrs@7.1.0-beta.tsrs7:
+  tsrs@7.1.0:
     optionalDependencies:
-      '@tsrs/darwin-arm64': 7.1.0-beta.tsrs7
-      '@tsrs/darwin-x64': 7.1.0-beta.tsrs7
-      '@tsrs/linux-arm64-gnu': 7.1.0-beta.tsrs7
-      '@tsrs/linux-arm64-musl': 7.1.0-beta.tsrs7
-      '@tsrs/linux-x64-gnu': 7.1.0-beta.tsrs7
-      '@tsrs/linux-x64-musl': 7.1.0-beta.tsrs7
-      '@tsrs/win32-arm64': 7.1.0-beta.tsrs7
-      '@tsrs/win32-x64': 7.1.0-beta.tsrs7
+      '@tsrs/darwin-arm64': 7.1.0
+      '@tsrs/darwin-x64': 7.1.0
+      '@tsrs/linux-arm64-gnu': 7.1.0
+      '@tsrs/linux-arm64-musl': 7.1.0
+      '@tsrs/linux-x64-gnu': 7.1.0
+      '@tsrs/linux-x64-musl': 7.1.0
+      '@tsrs/win32-arm64': 7.1.0
+      '@tsrs/win32-x64': 7.1.0
       '@typescript/typescript-win32-arm64': 7.1.0-dev.20260930.4
       '@typescript/typescript-win32-x64': 7.1.0-dev.20260930.4
 
@@ -16227,7 +16227,7 @@ time:
   shiki@4.6.0: '2026-11-02T04:36:18.499Z'
   skills@1.9.1: '2026-11-27T05:08:25.529Z'
   tinyexec@1.4.0: '2026-11-24T22:18:21.506Z'
-  tsrs@7.1.0-beta.tsrs7: '2026-12-01T05:39:50.255Z'
+  tsrs@7.1.0: '2026-12-18T18:41:33.857Z'
   type-fest@5.8.0: '2026-07-04T22:51:13.318Z'
   typescript@6.0.2: '2026-03-23T16:14:45.521Z'
   typescript@6.0.3: '2026-04-16T23:38:27.905Z'

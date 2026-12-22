@@ -54,9 +54,12 @@ Both sides make the same choices so the lines can be compared:
 |---|---|---|
 | Go lines | 29,679 | 1,038,934 |
 | Rust lines | 29,691 | 1,038,966 |
-| Identical lines | 29,628 | 1,021,530 |
-| Lines with documented deviations | 63 | 17,810 |
+| Identical lines | 29,333 | 1,021,530 |
+| Lines with documented deviations | 358 | 17,810 |
 | Unexplained mismatches | **0** | **0** |
+
+The conformance column is for tsrs 7.1.0 (TypeScript 7.1.2). The benchmark column is from the
+7.1.0-beta tsrs port and was not measured again.
 
 A line can need two deviations. The counts below can then add up to more than the line count: 55
 benchmark lines need both `TypeToStringTruncation` and `ObjectMemberOrder`.
@@ -73,8 +76,9 @@ benchmark lines need both `TypeToStringTruncation` and `ObjectMemberOrder`.
 | `UnionPropertyDeclarations` | 6 | 127 |
 | `InstantiationExpressionDeclarations` | 4 | 3 |
 | `SyntheticDefaultDeclarations` | 0 | 159 |
-| `ThislessMemberInstantiation` | 0 | 210 |
-| `DeclaredConditionalConstraint` | 2 | 0 |
+| `ThislessMemberInstantiation` | 36 | 210 |
+| `DeclaredConditionalConstraint` | 0 | 0 |
+| `TypeReferenceNameType` | 261 | — |
 
 No difference turned out to be a port bug.
 
@@ -84,7 +88,9 @@ Each deviation comes from a change between the two TypeScript versions:
 
 - **Pin:** rotor's typescript-go pin, `microsoft/typescript-go@1f955e97`, mirrored in `tsgo/`.
 - **TypeScript 7.1:** the 7.1.0-beta tsrs ports, `microsoft/TypeScript@3e9236361fa9`, with its Go
-  sources under `tsc/internal/`.
+  sources under `tsc/internal/`. tsrs 7.1.0 ports TypeScript 7.1.2
+  (`microsoft/TypeScript@715a8bf8d11b`); `TypeReferenceNameType` and the conformance counts of
+  `ThislessMemberInstantiation` and `DeclaredConditionalConstraint` come from that update.
 
 We checked each one in two ways:
 
@@ -217,13 +223,26 @@ The constraint functions themselves (`computeBaseConstraint`, `getConstraintFrom
 and its helpers) differ only by a recursion guard of depth 100. So the cause lies elsewhere in 7.1.
 
 The conformance lines are the alias declaration and its name. Expressions get instantiations of the
-alias, and those match.
+alias, and those match. With TypeScript 7.1.2 the two conformance lines match the pin again, so the
+conformance count is 0.
 
 The rule applies only to `TypeAliasDeclaration` nodes and their `Identifier`, with the `Conditional`
 type flag. The Rust fields must be what a conditional type without a constraint gives: no apparent
 properties, one `WalkTypes` leaf, no `IsSharedTableType`, and the same `IsDefinitelyType` and
 `IsPossiblyType` masks, either empty or the array check alone. The rule excuses differences in `ap`,
 `d`, `p`, `x` and `w` only.
+
+### `TypeReferenceNameType`
+
+`getTypeAtLocation` on the name inside a type reference (`Foo` in `x: Foo`, `T` in `v: T`, `Array`
+in `Array<string>`) returns the declared type of the named symbol in TypeScript 7.1.2. The pin
+returns the error type, which prints as `any`. tsrs 7.1.0 ports the upstream change in
+`get_type_from_type_node_worker`, which now accepts `Identifier`, `QualifiedName` and
+`PropertyAccessExpression` (typescript-go `11648117`). A name that does not resolve, such as `const`
+in `as const`, keeps the error type and now prints as `/*unresolved*/ any`.
+
+The rule applies only to `Identifier`, `QualifiedName` and `PropertyAccessExpression` nodes. The Go
+line must hold the error type and nothing derived from it, and both lines must name the same symbol.
 
 ## Notes for later stages
 
@@ -243,3 +262,8 @@ These differences come from the TypeScript version, but they still reach rotor's
   list has an order to keep.
 - **Truncated type text.** `typeToString` output past the budget differs. Code that compares or
   emits such text, such as diagnostics, doesn't match Go byte for byte.
+- **Inherited member order.** TypeScript 7.1.2 gives each class one member layout that all its
+  instantiations share. For a class without members of its own that extends another class, the
+  properties of the class it extends now come before the members that class inherits. The Luau type
+  table of such a class lists its fields in that order
+  (`testdata/transformer-unit/luautypes/golden/classes.luau`, `Puppy`).

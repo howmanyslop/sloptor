@@ -46,8 +46,8 @@ wins. `--flag value` never consumes the value: `value` is the positional. Other 
 The booleans that layer over tsconfig's `rbxts` key (`--watch`, `--use-polling`, `--verbose`,
 `--no-include`, `--luau`, `--luau-types`, `--optimized-loops`, `--optimized-array-appends`,
 `--allow-comment-directives`, `--log-truthy-changes`, `--write-only-changed`,
-`--write-transformed-files`) and `--single-threaded` need a third state, "not given", so the
-config's value stands. usage's native negation only fits a plain `bool`, so each of these is an
+`--write-transformed-files`), `--single-threaded` and `--fast` need a third state, "not given", so the
+config's value (for `--fast`, `TSRS_FAST`) stands. usage's native negation only fits a plain `bool`, so each of these is an
 `Option<bool>` (`--flag[=BOOL]` in help) with a hidden `--no-flag` partner, the two overriding
 each other; `build::collect` folds the pair back into one `Option<bool>`. `--no-include` has no
 partner. Every other boolean is a plain `bool`. Those worth turning off (`--json`, `--bell`, `--clear`,

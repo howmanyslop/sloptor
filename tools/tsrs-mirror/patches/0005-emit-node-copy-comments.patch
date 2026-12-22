@@ -1,7 +1,8 @@
 diff --git a/crates/tsrs_printer/src/emitcontext.rs b/crates/tsrs_printer/src/emitcontext.rs
+index 5826cf6a..b42ccafb 100644
 --- a/crates/tsrs_printer/src/emitcontext.rs
 +++ b/crates/tsrs_printer/src/emitcontext.rs
-@@ -1326,16 +1326,23 @@ impl EmitNode {
+@@ -1366,16 +1366,23 @@ impl EmitNode {
          let helpers = src.map_or_else(Vec::new, |r| r.helpers.clone());
          let external_helpers_module_name = src.and_then(|r| r.external_helpers_module_name);
          let snippet_element = src.and_then(|r| r.snippet_element);

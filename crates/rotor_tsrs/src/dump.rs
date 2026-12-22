@@ -306,6 +306,9 @@ pub enum Deviation {
 	ThislessMemberInstantiation,
 	/// A type alias's own conditional type nested four or more levels deep has no base constraint.
 	DeclaredConditionalConstraint,
+	/// `getTypeAtLocation` on the name inside a type reference gives the declared type of the
+	/// named symbol, not the error type.
+	TypeReferenceNameType,
 }
 
 /// A line the two dumps disagree on that no [`Deviation`] explains.
@@ -623,6 +626,32 @@ fn unconstrained_conditional(rust: &[(&str, &str)]) -> bool {
 		&& mask("d").is_some_and(|definitely| definitely & !ARRAY_BIT == 0 && mask("p") == Some(definitely))
 }
 
+/// The answers the pin gives for the name inside a type reference: the error type and nothing
+/// derived from it.
+const ERROR_TYPE_ANSWERS: [(&str, &str); 12] = [
+	("t", "1"),
+	("o", "0"),
+	("s", "any"),
+	("tsym", "-"),
+	("ap", "0"),
+	("cs", "0"),
+	("ks", "0"),
+	("d", "0"),
+	("p", "1fffff"),
+	("x", "0"),
+	("w", "1"),
+	("fds", "-"),
+];
+
+/// Whether `go` is the pin's error type for a type reference name whose symbol `rust` agrees on.
+/// An unresolved name (`const` in `as const`) keeps the error type, now printed as unresolved.
+fn type_reference_name(kind: &str, go: &[(&str, &str)], rust: &[(&str, &str)]) -> bool {
+	matches!(kind, "Identifier" | "QualifiedName" | "PropertyAccessExpression")
+		&& ERROR_TYPE_ANSWERS.iter().all(|&(name, value)| field(go, name) == value)
+		&& field(go, "sym") != "-"
+		&& field(go, "sym") == field(rust, "sym")
+}
+
 /// The deviations that explain every field two lines differ in, or `None` if one field is
 /// unexplained.
 fn classify_pair(kind: &str, go: &str, rust: &str) -> Option<Vec<Deviation>> {
@@ -630,6 +659,9 @@ fn classify_pair(kind: &str, go: &str, rust: &str) -> Option<Vec<Deviation>> {
 	let rust_fields = fields(rust);
 	if go_fields.len() != rust_fields.len() {
 		return None;
+	}
+	if type_reference_name(kind, &go_fields, &rust_fields) {
+		return Some(vec![Deviation::TypeReferenceNameType]);
 	}
 	let mut found = Vec::new();
 	let mut add = |deviation| {
@@ -823,6 +855,23 @@ mod tests {
 		assert_eq!(classify("100000", go, rust), Some(vec![Deviation::ObjectMemberOrder]));
 		assert_eq!(classify("4", go, rust), None);
 		assert_eq!(classify("100000", "{ a: 1; b: 2; }", "{ b: 2; a: 1; }"), None);
+	}
+
+	#[test]
+	fn type_reference_names_need_the_pins_error_type_and_the_same_symbol() {
+		let go = "t=1\to=0\ts=any\tsym=Foo,100,1\ttsym=-\tap=0\tcs=0\tks=0\td=0\tp=1fffff\tx=0\tw=1\tfds=-\tfcs=-";
+		let rust = "t=8008000\to=8000\ts=Foo\tsym=Foo,100,1\ttsym=Foo,100,1\tap=2\tcs=0\tks=0\td=10\tp=30\tx=2\tw=3\tfds=A,8,1\tfcs=-";
+		assert_eq!(
+			classify_pair("Identifier", go, rust),
+			Some(vec![Deviation::TypeReferenceNameType])
+		);
+		// Another symbol, another node kind, or a Go answer that is not the error type is a mismatch.
+		assert_eq!(
+			classify_pair("Identifier", go, &rust.replace("sym=Foo,100,1\tt", "sym=Bar,100,1\tt")),
+			None
+		);
+		assert_eq!(classify_pair("StringLiteral", go, rust), None);
+		assert_eq!(classify_pair("Identifier", &go.replace("s=any", "s=Foo"), rust), None);
 	}
 
 	#[test]

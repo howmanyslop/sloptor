@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-import { formatRatio } from "$data/benchmark-results";
+import { formatRatio, HAS_FAST_MODE } from "$data/benchmark-results";
 
 import { BenchmarkProjectTick } from "./benchmark-project-tick";
 import { BenchmarkTooltip } from "./benchmark-tooltip";
@@ -17,7 +17,7 @@ interface BenchmarkChartProperties {
 }
 
 interface Series {
-	readonly name: "rbxts-rs" | "rbxtsc" | "rbxtsc-rs" | "rbxtsgo" | "sloptor";
+	readonly name: "rbxts-rs" | "rbxtsc" | "rbxtsc-rs" | "rbxtsgo" | "sloptor" | "sloptor-fast";
 	readonly color: string;
 	readonly dash: string | undefined;
 	readonly delay: number;
@@ -25,11 +25,14 @@ interface Series {
 
 const SERIES: ReadonlyArray<Series> = [
 	{ name: "sloptor", color: "var(--data-1)", dash: undefined, delay: 0 },
+	{ name: "sloptor-fast", color: "var(--data-1)", dash: "2 2", delay: 30 },
 	{ name: "rbxtsgo", color: "var(--data-3)", dash: "0.5 3.5", delay: 60 },
 	{ name: "rbxtsc-rs", color: "var(--data-4)", dash: "6 3 1 3", delay: 120 },
 	{ name: "rbxts-rs", color: "var(--data-5)", dash: "3 2", delay: 150 },
 	{ name: "rbxtsc", color: "var(--data-2)", dash: "6 3", delay: 180 },
 ];
+
+const VISIBLE_SERIES = SERIES.filter(({ name }) => name !== "sloptor-fast" || HAS_FAST_MODE);
 
 // A log axis has no zero, so every bar starts half a step below sloptor's 1×.
 // That gives sloptor a bar of its own instead of a line.
@@ -57,6 +60,7 @@ function getAxisScale(rows: ReadonlyArray<ChartRow>): AxisScale {
 		largest = Math.max(
 			largest,
 			row.sloptor,
+			row["sloptor-fast"] ?? 0,
 			row.rbxtsgo ?? 0,
 			row["rbxtsc-rs"] ?? 0,
 			row["rbxts-rs"] ?? 0,
@@ -90,7 +94,7 @@ function formatBarLabel(value: RenderableText): string {
 export function BenchmarkChart({ animate, rows }: Readonly<BenchmarkChartProperties>): ReactNode {
 	const height = rows.length * ROW_HEIGHT + AXIS_HEIGHT;
 	const { domain, ticks } = getAxisScale(rows);
-	const series = SERIES.map(({ name, color, dash, delay }) => (
+	const series = VISIBLE_SERIES.map(({ name, color, dash, delay }) => (
 		<Bar
 			key={name}
 			animationBegin={delay}

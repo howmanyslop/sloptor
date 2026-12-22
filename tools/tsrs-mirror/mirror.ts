@@ -25,8 +25,8 @@ import path from "node:path";
 import type { StdioOptions } from "node:child_process";
 
 export const TSRS_REPOSITORY = "https://github.com/oxc-project/tsrs.git";
-export const TSRS_TAG = "v7.1.0-beta.tsrs3";
-export const TSRS_COMMIT = "eba9b2b796ef5e4a80b793e0b94b72bc7d4a9c05";
+export const TSRS_TAG = "v7.1.0";
+export const TSRS_COMMIT = "a65767fabed748f84e7293abfa4c853a02f560be";
 
 /**
  * The tsrs crates rotor links directly. The rest of the closure follows from
@@ -255,7 +255,9 @@ export function readPackages(manifestPath: string): Array<MetadataPackage> {
 		["metadata", "--format-version", "1", "--no-deps", "--offline", "--manifest-path", manifestPath],
 		{ encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: STDIO_CAPTURE },
 	);
-	const metadata = JSON.parse(stdout);
+
+	// SAFETY: widens `any` to `unknown`; `isCargoMetadata` checks it below.
+	const metadata = JSON.parse(stdout) as unknown;
 	if (!isCargoMetadata(metadata)) {
 		throw new TypeError("`cargo metadata` output has no packages with names and dependencies");
 	}

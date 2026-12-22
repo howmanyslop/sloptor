@@ -16,6 +16,7 @@ use rotor_support::gopath;
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_checker::Checker;
 use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_cached_fs_compiler_host, new_program};
+use tsrs_core::context::{Context, ContextError};
 use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::{ParseConfigHost, ParsedCommandLine, get_parsed_command_line_of_config_file};
 use tsrs_vfs::{Entries, FS, FileInfo, bundled, osvfs, wrapvfs};
@@ -25,6 +26,12 @@ use crate::tsconfig;
 
 /// File name of the synthetic `$env` declaration (`envdecl.go`).
 pub const ENV_DECL_FILE_NAME: &str = "__rotor_env.d.ts";
+
+/// The result of a tsrs call made with [`Context::background`], which is never canceled. Rotor
+/// does not cancel program builds or checker passes.
+pub(crate) fn uncanceled<T>(result: Result<T, ContextError>) -> T {
+	result.unwrap_or_else(|_| unreachable!("rotor: a background context is never canceled"))
+}
 
 /// Configures process-wide `tsrs` compatibility defaults for rotor's fork orderings.
 pub fn init_tsrs_defaults() {
@@ -540,7 +547,7 @@ pub fn load_check_program(project_dir: &str, config_path: &str, checkers: Option
 	// Inside a `ProgramScope` (`check --watch`), the scope frees the program and its checkers.
 	program_options.checker_regions = tracked;
 	track_loader_regions(&mut program_options, None);
-	let program = new_program(program_options);
+	let program = uncanceled(new_program(&Context::background(), program_options));
 	if tracked {
 		track_program(program, true);
 		// Bound before any checker runs, so no file's symbols live in a checker's region.
@@ -965,7 +972,7 @@ pub fn load_project_in_cached_with_reads(
 		Some(Some(regions)) => track_loader_regions(&mut program_options, Some(regions)),
 		Some(None) => {}
 	}
-	let program = new_program(program_options);
+	let program = uncanceled(new_program(&Context::background(), program_options));
 	track_program(program, true);
 	program.bind_source_files();
 	if let Some(tracker) = tracker {
@@ -1121,10 +1128,13 @@ pub fn update_with_overlays_checkers(
 		None,
 		None,
 	);
+	let ctx = Context::background();
 	let mut derived = program;
 	let mut reused = true;
 	for path in changed {
-		let (next, _, kept) = derived.update_program_with_checkers(&path, Arc::clone(&host), None, None, checkers);
+		let (next, _, kept) =
+			derived.update_program_with_checkers(&ctx, &path, Arc::clone(&host), None, None, checkers);
+		let next = uncanceled(next);
 		if !std::ptr::eq(next, derived) {
 			track_program(next, !kept);
 			// Outside a long-lived session nothing is freed, and every file binds below, in Go's order.
@@ -1184,7 +1194,9 @@ pub fn update_program_files(
 	host: Arc<dyn CompilerHost>,
 	checkers: Option<i64>,
 ) -> (&'static Program, bool) {
-	let (derived, reused) = program.update_program_files_with_checkers(changed, host, None, checkers);
+	let (derived, reused) =
+		program.update_program_files_with_checkers(&Context::background(), changed, host, None, checkers);
+	let derived = uncanceled(derived);
 	if !std::ptr::eq(derived, program) {
 		track_program(derived, !reused);
 		if reused {
@@ -1206,7 +1218,7 @@ pub fn for_each_checker_group(
 	files: &[P<SourceFile>],
 	visit: impl Fn(&mut TypeChecker<'_>, usize, P<SourceFile>) + Sync,
 ) -> bool {
-	program.for_each_checker_group(files, |checker: &mut Checker, index, file| {
+	program.for_each_checker_group(&Context::background(), files, |checker: &mut Checker, index, file| {
 		visit(&mut TypeChecker::new(checker), index, file);
 	})
 }

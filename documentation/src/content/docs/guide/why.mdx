@@ -12,6 +12,7 @@ import {
 	getReport,
 	getRival,
 	getToolVersion,
+	HAS_FAST_MODE,
 } from "$data/benchmark-results";
 
 export const mean = (scenario, metric, rival) => `${formatRatio(getAverage(scenario, METRICS[metric], rival).mean)}×`;
@@ -31,6 +32,15 @@ There are already two other ways to build a roblox-ts project. One is `rbxtsc` i
 On the [benchmark projects](/sloptor/benchmarks/), a cold sloptor build is {mean("cold", "time", "rbxtsgo")} faster than rbxtsgo, {mean("cold", "time", "rbxtsc-rs")} faster than rbxtsc-rs, {mean("cold", "time", "rbxts-rs")} faster than rbxts-rs, and {mean("cold", "time", "rbxtsc")} faster than rbxtsc. A no-op rebuild is {mean("incremental", "time", "rbxtsgo")}, {mean("incremental", "time", "rbxtsc-rs")}, {mean("incremental", "time", "rbxts-rs")}, and {mean("incremental", "time", "rbxtsc")} faster. Those are geometric means over seven projects, from one file to 401.{rbxtscRsFailed.length > 0 && ` rbxtsc-rs failed every run of ${rbxtscRsFailed.join(", ")}, so its means leave ${rbxtscRsFailed.length === 1 ? "that project" : "those projects"} out.`}{rbxtsRsFailed.length > 0 && ` rbxts-rs failed every run of ${rbxtsRsFailed.join(", ")}, so its means leave ${rbxtsRsFailed.length === 1 ? "that project" : "those projects"} out.`}
 
 <BenchmarkSummary />
+
+{HAS_FAST_MODE && (
+
+<p>
+The <code>sloptor-fast</code> rows are sloptor with <a href="/sloptor/guide/building/">--fast</a>, which is
+experimental and off by default. Below 1× means it needs less than the default mode. A cold build takes{" "}
+{mean("cold", "time", "sloptor-fast")} the time.
+</p>
+)}
 
 - **CPU and instructions differ more than wall time does:** against rbxtsgo, a cold sloptor build uses {mean("cold", "cpu", "rbxtsgo")} less CPU time and {mean("cold", "instructions", "rbxtsgo")} fewer instructions. Wall time improves by {mean("cold", "time", "rbxtsgo")}. Both tools check in parallel, so the lead isn't only a matter of more threads.
 - **The rbxtsgo gap is small in milliseconds:** it's {helloGap} ms on the one-file `hello` project and {wideGap} ms on the 401-file `wide` project, and the ratio doesn't grow steadily with size, so don't extrapolate it to your game.

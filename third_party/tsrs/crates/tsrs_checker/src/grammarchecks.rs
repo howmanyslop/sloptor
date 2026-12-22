@@ -92,6 +92,18 @@ impl Checker {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
+pub(crate) fn get_last_identifier_of_entity_name(name: P<Node>) -> P<Node> {
+    if ast::is_qualified_name(name) {
+        return name.as_qualified_name().right;
+    }
+    name
+}
+
+// grammarchecks.go:65
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Only the public API is re-exported; implementation helpers remain crate-private."
+)]
 pub(crate) fn get_identifier_from_entity_name_expression(node: P<Node>) -> Option<P<Node>> {
     match node.kind() {
         Kind::Identifier => Some(node),
@@ -772,6 +784,13 @@ impl Checker {
                                 modifier,
                                 &diagnostics::X_0_MODIFIER_ALREADY_SEEN,
                                 &[&"declare"],
+                            );
+                        } else if flags.intersects(ModifierFlags::Abstract) && modifier_not_reparsed
+                        {
+                            return self.grammar_error_on_node(
+                                modifier,
+                                &diagnostics::X_0_MODIFIER_MUST_PRECEDE_1_MODIFIER,
+                                &[&"declare", &"abstract"],
                             );
                         } else if flags.intersects(ModifierFlags::Async) {
                             return self.grammar_error_on_node(
@@ -1462,13 +1481,6 @@ impl Checker {
         if !every_type(self, t, super::checker::Checker::is_valid_index_key_type) {
             return self.grammar_error_on_node(parameter.name, &diagnostics::AN_INDEX_SIGNATURE_PARAMETER_TYPE_MUST_BE_STRING_NUMBER_SYMBOL_OR_A_TEMPLATE_LITERAL_TYPE, &[]);
         }
-        if index_signature.function_like_base.type_.get().is_none() {
-            return self.grammar_error_on_node(
-                node,
-                &diagnostics::AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION,
-                &[],
-            );
-        }
         false
     }
 
@@ -1862,7 +1874,6 @@ impl Checker {
             let current_kind: DeclarationMeaning = match prop.kind() {
                 Kind::ShorthandPropertyAssignment | Kind::PropertyAssignment => {
                     let common_prop = if prop.kind() == Kind::ShorthandPropertyAssignment {
-                        prop.class_like_data();
                         &prop.as_shorthand_property_assignment().named_member_base
                     } else {
                         &prop.as_property_assignment().named_member_base

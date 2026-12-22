@@ -432,6 +432,8 @@ Together, the flags multiply. `--builders 4 --checkers 4` can run up to 16 check
 
 **Result stability.** Varying `--builders` never changes build results. Dependencies always build first, and output, diagnostics, and caching are deterministic. TypeScript 7 notes that in rare cases varying `--checkers` can produce order-dependent results. Teams that need stable diagnostics across environments may want to pin `--checkers` to a fixed value.
 
+**Fast mode (experimental).** `--fast` turns on tsrs fast mode for `sloptor build` and `sloptor check`. It shares work between checkers and steals files between them, so type checking takes less time. The default is off, because fast mode can differ from tsgo in rare cases. Deep generic code can report TS2589 ("Type instantiation is excessively deep") in one mode and not the other. A few order-dependent diagnostics (for example TS1062 and TS2705) can move to another file, and the member order of a printed union can change. It can also use fewer checkers than `--checkers` on a small program. Without the flag, `TSRS_FAST=1` turns it on, and `--no-fast` turns it off whatever the environment says.
+
 Even with high concurrency, sloptor serializes some work:
 
 - External transformer-plugin sidecars run through Node and may bottleneck a project.

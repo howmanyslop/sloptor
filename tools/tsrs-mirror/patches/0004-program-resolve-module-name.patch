@@ -1,12 +1,11 @@
 diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
+index 89160432..72368914 100644
 --- a/crates/tsrs_compiler/src/program.rs
 +++ b/crates/tsrs_compiler/src/program.rs
-@@ -327,6 +327,20 @@
-         self.resolution_data
-             .get()
+@@ -376,6 +376,20 @@ impl Program {
              .new_resolver(self.project_reference_file_mapper.resolution_host(self.resolution_host))
-+    }
-+
+     }
+ 
 +    /// rotor: Go `Program.ResolveModuleName`, a raw resolution through the program's own resolver
 +    /// (its options, host and project-reference redirects).
 +    pub fn resolve_module_name(
@@ -19,6 +18,8 @@ diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/prog
 +            .resolve_module_name(module_name, containing_file, resolution_mode, None)
 +            .ok()
 +            .map(|(resolved, _)| resolved)
-     }
-
++    }
++
      // GetRedirectTargets returns the list of file paths that redirect to the given path.
+     // These are files from the same package (same name@version) installed in different locations.
+     pub fn get_redirect_targets(&self, path: &Path) -> &[String] {

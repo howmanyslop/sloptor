@@ -83,12 +83,13 @@ fn conformance_project_matches_the_go_oracle() {
 		(Deviation::EnumDynamicMemberName, 3),
 		(Deviation::UnionPropertyDeclarations, 6),
 		(Deviation::InstantiationExpressionDeclarations, 4),
-		(Deviation::DeclaredConditionalConstraint, 2),
+		(Deviation::ThislessMemberInstantiation, 36),
+		(Deviation::TypeReferenceNameType, 261),
 	]);
 	assert_eq!(comparison.deviations, expected, "{}", describe(&comparison));
 	assert_eq!(
 		(comparison.matched, comparison.deviating),
-		(29_628, 63),
+		(29_333, 358),
 		"{}",
 		describe(&comparison)
 	);

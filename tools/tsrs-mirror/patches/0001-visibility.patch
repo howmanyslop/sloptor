@@ -1,8 +1,8 @@
 diff --git a/crates/tsrs_checker/src/checker_15.rs b/crates/tsrs_checker/src/checker_15.rs
-index 37baba17..b89450f0 100644
+index 2b9b0f60..a5d94d6a 100644
 --- a/crates/tsrs_checker/src/checker_15.rs
 +++ b/crates/tsrs_checker/src/checker_15.rs
-@@ -3186,7 +3186,7 @@ impl Checker {
+@@ -3205,7 +3205,7 @@ impl Checker {
      }
  
      // checker.go:32656
@@ -11,24 +11,11 @@ index 37baba17..b89450f0 100644
          if self.emit_resolver.is_none() {
              self.emit_resolver = Some(new_emit_resolver(self, tsrs_printer::new_emit_context()));
          }
-diff --git a/crates/tsrs_checker/src/services.rs b/crates/tsrs_checker/src/services.rs
-index d65b7634..489a5c72 100644
---- a/crates/tsrs_checker/src/services.rs
-+++ b/crates/tsrs_checker/src/services.rs
-@@ -1394,7 +1394,7 @@ impl Checker {
-     // [ a ] from
-     //
-     //	[a] = [ some array ...]
--    fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
-+    pub fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
-         let parent = expr.parent().unwrap();
-         // If this is from "for of"
-         //     for ( { a } of elems) {
 diff --git a/crates/tsrs_checker/src/types.rs b/crates/tsrs_checker/src/types.rs
-index 6363b7cc..e836dd56 100644
+index aa043595..1d03fa2d 100644
 --- a/crates/tsrs_checker/src/types.rs
 +++ b/crates/tsrs_checker/src/types.rs
-@@ -1706,7 +1706,7 @@ impl Type {
+@@ -1715,7 +1715,7 @@ impl Type {
      }
  
      #[inline]
@@ -37,7 +24,7 @@ index 6363b7cc..e836dd56 100644
          self.as_type_reference().target.get().unwrap().as_tuple_type()
      }
  
-@@ -2955,8 +2955,8 @@ impl SubstitutionType {
+@@ -3167,8 +3167,8 @@ impl SubstitutionType {
  
  #[derive(Default)]
  pub struct ConditionalRoot {
@@ -48,7 +35,7 @@ index 6363b7cc..e836dd56 100644
      pub(crate) extends_type: Cell<Option<P<Type>>>,
      pub(crate) is_distributive: Cell<bool>,
      pub(crate) infer_type_parameters: Cell<&'static [P<Type>]>,
-@@ -2968,7 +2968,7 @@ pub struct ConditionalRoot {
+@@ -3212,7 +3212,7 @@ impl ConditionalRoot {
  #[derive(Default)]
  pub struct ConditionalType {
      constrained_type: ConstrainedType,

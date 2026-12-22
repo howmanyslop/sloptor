@@ -1397,7 +1397,10 @@ pub(crate) fn emit_declaration_texts_until(
 				write_file: Some(&write_file),
 			},
 		);
-		if !result.diagnostics.is_empty() {
+		// `None` only for a canceled context, which this background context never is.
+		if let Some(result) = result
+			&& !result.diagnostics.is_empty()
+		{
 			diagnostics.extend(ts_diagnostic_infos(
 				&result.diagnostics,
 				&crate::source_trace::DiagnosticTraces::default(),
