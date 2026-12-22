@@ -1,6 +1,7 @@
 // Types whose value need not be a table: interfaces over userdata or a function,
 // callables with members, `object`, and types every value satisfies. The calls in
 // `uses` pass such values, so the analyzer rejects a spelling that is too narrow.
+// `tests/analyze.rs` adds calls that must fail to this file.
 declare const hidden: unique symbol;
 
 export interface Rig extends Part {
@@ -35,6 +36,10 @@ export interface Link extends RBXScriptConnection {
 
 export interface Hit extends RaycastResult {
 	Label: string;
+}
+
+export interface Hit {
+	Note: string;
 }
 
 export interface Path extends CatalogSearchParams {
@@ -76,11 +81,34 @@ export interface SymbolCallable {
 	[hidden]?: number;
 }
 
+export interface OverloadedCallable {
+	(value: number): string;
+	(value: string): number;
+	tag: number;
+}
+
+export type CallableIntersection = ((x: number) => number) & { tag: number };
+
+// Its body mentions the interface, and a method takes it as `self`.
+export interface Chain extends Part {
+	next?: Chain;
+	links: Array<Chain>;
+	follow(distance: number): Chain;
+}
+
 export type OmitFolder = Omit<Folder, "Name">;
 
 export type ReadonlyRig = Readonly<Rig>;
 
 export type PartialFolder = Partial<Folder>;
+
+export type PickRig = Pick<Rig, "Name" | "Extra">;
+
+export type RequiredRig = Required<Rig>;
+
+export type ReadonlyVector = Readonly<Vector3>;
+
+export type Unnamed<T extends Instance> = Omit<T, "Name">;
 
 export interface OmitRig extends Omit<Folder, "Name"> {
 	Extra: number;
@@ -110,12 +138,30 @@ export function mapped(a: OmitFolder, b: ReadonlyRig, c: PartialFolder, d: OmitR
 	return b.Extra + d.Extra;
 }
 
+export function mappedRigs(a: PickRig, b: RequiredRig, c: Omit<DeepRig, "Name">, d: Unnamed<Folder>, e: ReadonlyVector): number {
+	return a.Extra + b.Extra + c.Deep.size() + e.X;
+}
+
+// Methods of a mapped type take any `self`.
+export function mappedMethods(a: OmitFolder, b: Omit<DeepRig, "Name">): boolean {
+	return a.IsA("Folder") && b.IsA("Part");
+}
+
+export function chain(value: Chain): number {
+	const last = value.follow(1).next ?? value.links[0];
+	return last.Position.X;
+}
+
 export function callable(fn: Callable): number {
 	return fn(1) + fn.tag;
 }
 
 export function callables(a: Dispatcher, b: CallableLiteral, c: Marked): number {
 	return a(1) + b(1) + b.tag + c.mark;
+}
+
+export function moreCallables(a: OverloadedCallable, b: CallableIntersection): number {
+	return a("x") + a(1).size() + a.tag + b(1) + b.tag;
 }
 
 export function anyObject(value: object): boolean {
@@ -170,8 +216,8 @@ export function constrained<T extends object, U extends Rig>(value: T, other: U)
 	return other === undefined ? value : value;
 }
 
-export function returnsRig(value: Part): Rig {
-	return value as Rig;
+export function returnsRig(value: DeepRig): Rig {
+	return value;
 }
 
 export function returnsObject(value: () => number): object {
@@ -199,13 +245,15 @@ export interface Agent extends AgentParameters {
 	Label: string;
 }
 
-// A `Pick` without the marker member, and a brand that is not from Roblox.
+// A brand that is not from Roblox, and a `Pick` that has no member to show its source.
 export type Picked = Pick<Folder, "Name">;
 
 export interface Branded {
 	_nominal_Branded: "Branded";
 	a: number;
 }
+
+export interface Mixed extends Folder, Plain {}
 
 export interface Overloaded {
 	(value: number): string;
@@ -252,13 +300,28 @@ export type OnlyObjects<T> = T extends object ? T : never;
 
 export type Present<T> = { [K in keyof T]: T[K] & {} };
 
-export function uses(part: Part, handler: () => number): void {
-	rig(part as Rig);
-	deepRig(part as DeepRig);
-	optional(part as Rig, undefined, handler, 5);
+export interface Values {
+	rig: Rig;
+	deepRig: DeepRig;
+	call: Callable;
+	calls: OverloadedCallable;
+	folder: Folder;
+	omitRig: OmitRig;
+}
+
+export function uses(part: Part, handler: () => number, values: Values): void {
+	const { rig: aRig, deepRig: aDeepRig, call, folder } = values;
+	rig(aRig);
+	rig(aDeepRig);
+	deepRig(aDeepRig);
+	optional(aRig, undefined, handler, 5);
+	optional(undefined, call);
 	optional();
-	mapped(part as never, part as Rig, part as never, part as never, part as never);
-	callable(handler as never as Callable);
+	mapped(folder, aRig, folder, values.omitRig, folder);
+	mappedRigs(aRig, aRig, aDeepRig, folder, new Vector3());
+	mappedMethods(folder, aDeepRig);
+	callable(call);
+	moreCallables(values.calls, call);
 	anyObject(handler);
 	anyObject(part);
 	anyObject({ a: 1 });
@@ -272,12 +335,13 @@ export function uses(part: Part, handler: () => number): void {
 	emptyInterfaces(5, handler);
 	emptyInterfaces(part, "text");
 	keyed(part as never as Keyed);
-	aliases(handler, 5, part as Rig);
-	maybe(part as Rig, undefined, part, "text");
+	aliases(handler, 5, aRig);
+	maybe(aRig, undefined, part, "text");
 	unions({ x: 1 }, { x: 1 }, 5);
-	arrays([part as Rig], [], [handler, part], [5, "text"]);
-	fields({ a: part as Rig, b: handler as never as Callable, c: handler, d: 5 });
-	constrained(handler, part as Rig);
+	unions(aRig, call, part);
+	arrays([aRig], [], [handler, part], [5, "text"]);
+	fields({ a: aRig, b: call, c: handler, d: 5 });
+	constrained(handler, aRig);
 	plain({ a: 1 }, { a: 1, b: "x" }, { name: "x", mask: 1, Retries: 1 }, { Label: "x" });
 	symbolCallables(handler as never, (x) => x);
 	intersections({ a: 1 }, { a: 1 }, { a: 1 } as Keyed & Plain, { a: 1, c: 1 });
@@ -310,4 +374,21 @@ export declare const instanceAndEmpty: Folder & Empty;
 export declare const objectOption: object | undefined;
 export declare const functionInterface: CallableFunction;
 export declare const pureFunction: Function & ((x: number) => number);
+export declare const instanceAndTable: Folder & { Extra: number };
+export declare const instanceAndUnknownName: CatalogSearchParams & { Extra: number };
+export declare const functionAndTable: ((x: number) => number) & { tag: number };
+export declare const indexedCallable: { (x: number): number; [key: string]: unknown };
+export declare const methodCallable: { (x: number): number; reset(): void };
+export declare const recursiveCallable: { (x: number): number; self: typeof recursiveCallable };
+export declare const brandedString: string & { _brand: "name" };
+export declare const objectAndText: Array<object | string>;
+export declare const objectTuple: [object, string];
+export declare const omitFolder: Omit<Folder, "Name">;
+export declare const partialUnion: Partial<Folder | Part>;
+export declare const omitUnion: Omit<Folder | Part, "Name">;
+export declare const omitUnnamed: Omit<CatalogSearchParams, "SearchKeyword">;
+export declare const omitPlain: Omit<Plain, "a">;
+export declare const pickFolder: Pick<Folder, "Name" | "Parent">;
+export declare const nestedHelpers: Partial<Omit<Folder, "Name">>;
+export declare const customMapped: { [K in keyof Folder]: 1 };
 export type EmptyBrand = string & {};

@@ -1,5 +1,73 @@
 -- Compiled with sloptor v3.0.0-beta.1
 type function __Partial(T: type)
+	local function method(value: type, class: type): type
+		if value:is("intersection") then
+			local parts = {}
+			for _, item in value:components() do
+				table.insert(parts, (method(item, class)))
+			end
+			return types.intersectionof(table.unpack(parts))
+		end
+		if not value:is("function") then
+			return value
+		end
+		local readable, parameters = pcall(function()
+			return value:parameters()
+		end)
+		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
+		local head = { types.any }
+		local probe = { class }
+		for _ = 1, 10 do
+			if value:issubtypeof(types.newfunction({
+				head = probe,
+			}, {
+				tail = types.unknown,
+			})) then
+				result:setparameters(head)
+			end
+			table.insert(head, types.any)
+			table.insert(probe, types.never)
+		end
+		return result
+	end
+	local function members(value: type): type
+		if not value:is("class") and not value:is("extern") then
+			return value
+		end
+		local result = types.newtable()
+		local class: type? = value
+		while class do
+			for key, prop in class:properties() do
+				if not result:readproperty(key) then
+					if prop.read then
+						result:setreadproperty(key, (method(prop.read, class)))
+					end
+					if prop.write then
+						result:setwriteproperty(key, (method(prop.write, class)))
+					end
+				end
+			end
+			class = class:readparent()
+		end
+		return result
+	end
+	if T:is("intersection") then
+		local parts = {}
+		for _, item in T:components() do
+			table.insert(parts, (__Partial(item)))
+		end
+		return types.intersectionof(table.unpack(parts))
+	end
+	T = (members(T))
 	if not T:is("table") then
 		return T
 	end
@@ -15,6 +83,74 @@ type function __Partial(T: type)
 	return result
 end
 type function __Readonly(T: type)
+	local function method(value: type, class: type): type
+		if value:is("intersection") then
+			local parts = {}
+			for _, item in value:components() do
+				table.insert(parts, (method(item, class)))
+			end
+			return types.intersectionof(table.unpack(parts))
+		end
+		if not value:is("function") then
+			return value
+		end
+		local readable, parameters = pcall(function()
+			return value:parameters()
+		end)
+		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
+		local head = { types.any }
+		local probe = { class }
+		for _ = 1, 10 do
+			if value:issubtypeof(types.newfunction({
+				head = probe,
+			}, {
+				tail = types.unknown,
+			})) then
+				result:setparameters(head)
+			end
+			table.insert(head, types.any)
+			table.insert(probe, types.never)
+		end
+		return result
+	end
+	local function members(value: type): type
+		if not value:is("class") and not value:is("extern") then
+			return value
+		end
+		local result = types.newtable()
+		local class: type? = value
+		while class do
+			for key, prop in class:properties() do
+				if not result:readproperty(key) then
+					if prop.read then
+						result:setreadproperty(key, (method(prop.read, class)))
+					end
+					if prop.write then
+						result:setwriteproperty(key, (method(prop.write, class)))
+					end
+				end
+			end
+			class = class:readparent()
+		end
+		return result
+	end
+	if T:is("intersection") then
+		local parts = {}
+		for _, item in T:components() do
+			table.insert(parts, (__Readonly(item)))
+		end
+		return types.intersectionof(table.unpack(parts))
+	end
+	T = (members(T))
 	if not T:is("table") then
 		return T
 	end
@@ -56,8 +192,75 @@ type function __Required(T: type)
 		end
 		return (join(parts))
 	end
+	local function method(value: type, class: type): type
+		if value:is("intersection") then
+			local parts = {}
+			for _, item in value:components() do
+				table.insert(parts, (method(item, class)))
+			end
+			return types.intersectionof(table.unpack(parts))
+		end
+		if not value:is("function") then
+			return value
+		end
+		local readable, parameters = pcall(function()
+			return value:parameters()
+		end)
+		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
+		local head = { types.any }
+		local probe = { class }
+		for _ = 1, 10 do
+			if value:issubtypeof(types.newfunction({
+				head = probe,
+			}, {
+				tail = types.unknown,
+			})) then
+				result:setparameters(head)
+			end
+			table.insert(head, types.any)
+			table.insert(probe, types.never)
+		end
+		return result
+	end
+	local function members(value: type): type
+		if not value:is("class") and not value:is("extern") then
+			return value
+		end
+		local result = types.newtable()
+		local class: type? = value
+		while class do
+			for key, prop in class:properties() do
+				if not result:readproperty(key) then
+					if prop.read then
+						result:setreadproperty(key, (method(prop.read, class)))
+					end
+					if prop.write then
+						result:setwriteproperty(key, (method(prop.write, class)))
+					end
+				end
+			end
+			class = class:readparent()
+		end
+		return result
+	end
+	if T:is("intersection") then
+		local parts = {}
+		for _, item in T:components() do
+			table.insert(parts, (__Required(item)))
+		end
+		return types.intersectionof(table.unpack(parts))
+	end
 	if not T:is("table") then
-		return T
+		return (members(T))
 	end
 	local result = types.copy(T)
 	for key, prop in T:properties() do
@@ -71,6 +274,74 @@ type function __Required(T: type)
 	return result
 end
 type function __Pick(T: type, K: type)
+	local function method(value: type, class: type): type
+		if value:is("intersection") then
+			local parts = {}
+			for _, item in value:components() do
+				table.insert(parts, (method(item, class)))
+			end
+			return types.intersectionof(table.unpack(parts))
+		end
+		if not value:is("function") then
+			return value
+		end
+		local readable, parameters = pcall(function()
+			return value:parameters()
+		end)
+		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
+		local head = { types.any }
+		local probe = { class }
+		for _ = 1, 10 do
+			if value:issubtypeof(types.newfunction({
+				head = probe,
+			}, {
+				tail = types.unknown,
+			})) then
+				result:setparameters(head)
+			end
+			table.insert(head, types.any)
+			table.insert(probe, types.never)
+		end
+		return result
+	end
+	local function members(value: type): type
+		if not value:is("class") and not value:is("extern") then
+			return value
+		end
+		local result = types.newtable()
+		local class: type? = value
+		while class do
+			for key, prop in class:properties() do
+				if not result:readproperty(key) then
+					if prop.read then
+						result:setreadproperty(key, (method(prop.read, class)))
+					end
+					if prop.write then
+						result:setwriteproperty(key, (method(prop.write, class)))
+					end
+				end
+			end
+			class = class:readparent()
+		end
+		return result
+	end
+	if T:is("intersection") then
+		local parts = {}
+		for _, item in T:components() do
+			table.insert(parts, (__Pick(item, K)))
+		end
+		return types.intersectionof(table.unpack(parts))
+	end
+	T = (members(T))
 	if not T:is("table") then
 		error("Pick<T, K>: expected a table type")
 	end
@@ -88,6 +359,74 @@ type function __Pick(T: type, K: type)
 	return result
 end
 type function __Omit(T: type, K: type)
+	local function method(value: type, class: type): type
+		if value:is("intersection") then
+			local parts = {}
+			for _, item in value:components() do
+				table.insert(parts, (method(item, class)))
+			end
+			return types.intersectionof(table.unpack(parts))
+		end
+		if not value:is("function") then
+			return value
+		end
+		local readable, parameters = pcall(function()
+			return value:parameters()
+		end)
+		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
+		local head = { types.any }
+		local probe = { class }
+		for _ = 1, 10 do
+			if value:issubtypeof(types.newfunction({
+				head = probe,
+			}, {
+				tail = types.unknown,
+			})) then
+				result:setparameters(head)
+			end
+			table.insert(head, types.any)
+			table.insert(probe, types.never)
+		end
+		return result
+	end
+	local function members(value: type): type
+		if not value:is("class") and not value:is("extern") then
+			return value
+		end
+		local result = types.newtable()
+		local class: type? = value
+		while class do
+			for key, prop in class:properties() do
+				if not result:readproperty(key) then
+					if prop.read then
+						result:setreadproperty(key, (method(prop.read, class)))
+					end
+					if prop.write then
+						result:setwriteproperty(key, (method(prop.write, class)))
+					end
+				end
+			end
+			class = class:readparent()
+		end
+		return result
+	end
+	if T:is("intersection") then
+		local parts = {}
+		for _, item in T:components() do
+			table.insert(parts, (__Omit(item, K)))
+		end
+		return types.intersectionof(table.unpack(parts))
+	end
+	T = (members(T))
 	if not T:is("table") then
 		error("Omit<T, K>: expected a table type")
 	end

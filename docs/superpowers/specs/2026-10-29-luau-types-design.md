@@ -105,10 +105,13 @@ Pinned by `luautypes_builder_test.go` over `testdata/luautypes/src/*.ts`.
 | number literals, `bigint` | `number`; `1 \| 2` is `number`, `"a" \| 1` is `"a" \| number` | NumberLiteral, BigInt |
 | template literal | `string` | TemplateLiteral |
 | `symbol`, symbol-keyed members | `any`; the member is skipped | SymbolKey |
-| `object`, `{}`, `defined`, an interface without members or with only symbol keys | `any`: functions, userdata and, for all but `object`, primitives satisfy them | Unspellable for `object` |
-| an interface that extends a Roblox class or datatype or `Function`; a mapped type over a Roblox class; a callable with named members | `any`: the value need not be a table | Unspellable |
+| `object`, `{}`, `defined`, an interface without members or with only symbol keys | `unknown`: functions, userdata and, for all but `object`, primitives satisfy them; a union with one of them written in place is `unknown` | |
+| an interface that extends a Roblox class or datatype or `Function` | its bases and a table of its own members, `Folder & { Extra: number }`; `any` when Luau cannot name a base | Unspellable for `any` |
+| a callable with named members or an index signature | its call signatures and a table, `((x: number) -> number) & { tag: number }` | |
+| `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">` | |
+| any other mapped type over a Roblox class | `any` | Unspellable |
 | `A \| B` | `TypeUnion`, members deduped structurally (`Array<number> \| number[]` is `{ number }`), optional over a union parenthesized `(string \| number)?`, a function member parenthesized `string \| ((n: number) -> string)` | |
-| `A & B` | an intersection of tables (members that every object satisfies dropped) or of function types (overloads: `((n: number) -> string) & ((s: string) -> number)`, also inside an alias); anything else, a branded primitive for one, is `any` | Unspellable |
+| `A & B` | an intersection of tables, function types and Roblox types (members that every object satisfies dropped), `Folder & { Extra: number }`, overloads `((n: number) -> string) & ((s: string) -> number)`, also inside an alias; anything else, a branded primitive for one, is `any` | Unspellable |
 | interface, object type | `TypeTable`; `readonly` is `read`; optional members `T?`; non-identifier and keyword keys quoted (`["kebab-case"]`, `["1"]`, `["end"]`); a method takes `self: <the alias>` and a function-typed property takes no `self`; an optional method is `((self: Shape) -> ())?`; a written `this` parameter is its type; the polymorphic `this` is the alias | |
 | a method of an anonymous object with no name to refer to | `self: any` | ObjectLiteralSelf |
 | index signatures | one indexer: `[string]: V`, `[number]: V`, both with one value `[any]: V`, both differing `[any]: any`; `readonly` is `read [string]` | IndexerCollapsed |
@@ -338,12 +341,22 @@ and one wrong table.
 - The prelude maps TypeScript's built-in helpers used generically to hand-written twins,
   hoisted after the header and never exported: `__Partial`, `__Required`, `__Readonly`, `__Pick`,
   `__Omit`, `__Record`, `__Exclude`, `__Extract`, `__NonNullable`, `__ReturnType`,
-  `__Parameters` (`fill<T>(partial: __Partial<T>, defaults: T): T`). `__Partial` is the worked
-  `Partial2` body under its own name.
+  `__Parameters` (`fill<T>(partial: __Partial<T>, defaults: T): T`). `__Partial` ends with
+  the worked `Partial2` body.
+- `__Partial`, `__Required`, `__Readonly`, `__Pick` and `__Omit` also map a class and each part of
+  an intersection. The `members` helper reads a class and its parents into a table. A method there
+  takes its class as `self`, so a call on the table would fail; the `method` helper makes `self`
+  `any`. It tells a method from a callback by that first parameter. Luau's type functions cannot
+  read the parameters that follow `self` in a class declaration (`parameters()` raises
+  "unsupported type pack type"), and only a method has them in that form. The helper then finds
+  their number with `issubtypeof` and makes each one `any`; the returns stay exact. So Luau does
+  not check these arguments, and an overload that takes more arguments also matches a call that
+  leaves them out. `__Required` keeps the members of a class as they are: none is optional, and
+  `Parent` can be `nil`.
 - Call sites: a complete translation keeps the call-site spelling at every use, closed
   arguments included (`partial: Partial2<Config>`, `handlers(): Handlers<"click" | "hover">`),
   except where a return annotation comes from the signature's resolved type (`first(values: {
-  number }): number`). A fallback, a prelude helper or an alias of another file with closed
+  number }): number`). A fallback, a prelude helper over plain tables or an alias of another file with closed
   arguments expands eagerly from the checker's resolved type, which is exact
   (`partialConfig(value: { host: string?, port: number? }): { host: string }`); a generic use
   always names it (`unwrap<T>(value: Unwrap<T>): Unwrap<T>`).

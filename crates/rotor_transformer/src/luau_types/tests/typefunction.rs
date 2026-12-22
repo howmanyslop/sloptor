@@ -500,11 +500,24 @@ fn luau_types_type_function_prelude() {
 			"prelude __{name} must be hoisted before the file comment"
 		);
 	}
-	// The prelude twin of Partial is the worked Partial2 body under its own name.
-	let want = PARTIAL2_BODY
-		.trim_start_matches("export ")
-		.replacen("Partial2", "__Partial", 1);
-	assert_eq!(blocks.get("__Partial"), Some(&want));
+	assert_partial_prelude(&blocks);
+}
+
+/// The prelude twin of Partial is the worked Partial2 body after the statements that read a class
+/// or an intersection.
+fn assert_partial_prelude(blocks: &HashMap<String, String>) {
+	let (_, body) = PARTIAL2_BODY.split_once('\n').expect("a body");
+	let partial = &blocks["__Partial"];
+	assert!(partial.starts_with("type function __Partial(T: type)\n"), "{partial}");
+	let source = "\tif T:is(\"intersection\") then\n\
+		\t\tlocal parts = {}\n\
+		\t\tfor _, item in T:components() do\n\
+		\t\t\ttable.insert(parts, (__Partial(item)))\n\
+		\t\tend\n\
+		\t\treturn types.intersectionof(table.unpack(parts))\n\
+		\tend\n\
+		\tT = (members(T))\n";
+	assert!(partial.ends_with(&format!("{source}{body}")), "{partial}");
 }
 
 /// The prelude twins straight from `requirePrelude`, as the prelude probe reads them.
@@ -526,7 +539,6 @@ fn prelude_blocks() -> String {
 	})
 }
 
-/// `__Partial` from `requirePrelude` is the worked Partial2 body under its own name.
 #[test]
 fn luau_types_type_function_prelude_registry() {
 	let prelude = prelude_blocks();
@@ -537,10 +549,7 @@ fn luau_types_type_function_prelude_registry() {
 			.unwrap_or_else(|| panic!("prelude __{name} is missing:\n{prelude}"));
 		assert!(!block.starts_with("export "), "prelude __{name} must not be exported");
 	}
-	let want = PARTIAL2_BODY
-		.trim_start_matches("export ")
-		.replacen("Partial2", "__Partial", 1);
-	assert_eq!(blocks.get("__Partial"), Some(&want));
+	assert_partial_prelude(&blocks);
 }
 
 #[test]

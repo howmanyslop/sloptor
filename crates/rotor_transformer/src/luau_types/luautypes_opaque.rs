@@ -1,4 +1,5 @@
-//! Object types whose value need not be a table. Luau has no spelling for them but `any`.
+//! Object types whose value need not be a table. `luauTypes` spells them exactly; a wrong tag costs
+//! speed in native code, so `nativeTypes` spells them `any`.
 
 use rotor_tsrs::ast::SymbolFlags;
 use rotor_tsrs::checker::{ObjectFlags, TypeFlags};
@@ -13,7 +14,7 @@ use crate::types::symbol_is_ambient;
 /// for plain dictionaries have no such member.
 const NOMINAL_MEMBER_PREFIX: &str = "_nominal_";
 
-/// The loss reason for `object` and `Object`.
+/// The loss reason for `object` and `Object` in native code.
 pub const EVERY_OBJECT_REASON: &str = "functions and userdata are objects too, and Luau has no type for all of them";
 
 /// An object type whose value is userdata or a function. Either it has the marker member of a
@@ -21,14 +22,24 @@ pub const EVERY_OBJECT_REASON: &str = "functions and userdata are objects too, a
 /// extends, at any depth, the global `Function` or a Roblox type that Luau can name: some of
 /// those, such as `RaycastResult`, have no marker.
 pub fn is_opaque_value(state: &mut State<'_>, t: P<Type>) -> bool {
-	if state
+	has_roblox_marker(state, t) || extends_opaque_base(state, t, is_opaque_base)
+}
+
+/// A single Roblox userdata type, an interface that extends one, or an intersection with one.
+pub fn is_userdata(state: &mut State<'_>, t: P<Type>) -> bool {
+	!t.is_union()
+		&& (has_roblox_marker(state, t) || is_roblox_type(state, t) || extends_opaque_base(state, t, is_roblox_type))
+}
+
+fn has_roblox_marker(state: &mut State<'_>, t: P<Type>) -> bool {
+	state
 		.ck()
 		.get_properties_of_type(t)
 		.iter()
 		.any(|&property| is_roblox_marker(property))
-	{
-		return true;
-	}
+}
+
+fn extends_opaque_base(state: &mut State<'_>, t: P<Type>, is_opaque: impl Fn(&mut State<'_>, P<Type>) -> bool) -> bool {
 	let mut pending: Vec<P<Symbol>> = t
 		.symbol()
 		.into_iter()
@@ -46,7 +57,7 @@ pub fn is_opaque_value(state: &mut State<'_>, t: P<Type>) -> bool {
 				vec![base]
 			};
 			for member in members {
-				if is_opaque_base(state, member) {
+				if is_opaque(state, member) {
 					return true;
 				}
 				if let Some(symbol) = member.symbol()
@@ -66,7 +77,18 @@ fn is_interface_symbol(symbol: P<Symbol>) -> bool {
 }
 
 fn is_opaque_base(state: &mut State<'_>, base: P<Type>) -> bool {
-	symbol_is_ambient(state, base, &["Function"]) || !roblox_type_name(state, base).is_empty()
+	symbol_is_ambient(state, base, &["Function"]) || is_roblox_type(state, base)
+}
+
+fn is_roblox_type(state: &mut State<'_>, t: P<Type>) -> bool {
+	!roblox_type_name(state, t).is_empty()
+}
+
+/// Whether one of the declarations of `interface` has the member `name` itself.
+pub fn is_own_member(interface: P<Symbol>, name: &str) -> bool {
+	interface
+		.members()
+		.is_some_and(|members| members.lookup(name).is_some())
 }
 
 /// A property that marks a Roblox userdata type. Mapped types such as `Omit<Folder, "Name">` keep

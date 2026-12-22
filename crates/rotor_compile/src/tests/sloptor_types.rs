@@ -142,10 +142,10 @@ fn type_modes_agree_between_types_packages() {
 			"luauTypes",
 			[
 				"local function rig(value: Rig, link: Link?): number\n",
-				"local function mapped(value: OmitRig, other: any): number\n",
+				"local function mapped(value: OmitRig, other: __Readonly<Rig>): number\n",
 				"local function iterable(value: IterableFunction<number>): number\n",
 				"local function callable(value: Callable): number\n",
-				"local function objects(a: any, b: defined, c: Empty, d: any): boolean\n",
+				"local function objects(a: unknown, b: defined, c: Empty, d: unknown): boolean\n",
 				"local function plain(a: Plain, b: Group, c: { Rig }, d: Plain): number\n",
 			],
 		),
@@ -156,11 +156,17 @@ fn type_modes_agree_between_types_packages() {
 		for line in expected {
 			assert!(original.contains(line), "{mode}: missing {line:?} in:\n{original}");
 		}
-		for name in ["Rig", "OmitRig", "Link", "Callable", "Empty"] {
+		for (name, body) in [
+			("Rig", "Folder & { Extra: number }"),
+			("OmitRig", "__Omit<Folder, \"Name\"> & { Extra: number }"),
+			("Link", "RBXScriptConnection & { Label: string }"),
+			("Callable", "((x: number) -> number) & { tag: number }"),
+			("Empty", "unknown"),
+		] {
 			let statement = original.contains(&format!("type {name} = "));
 			assert_eq!(statement, mode == "luauTypes", "{mode}: {name} in:\n{original}");
 			assert!(
-				!statement || original.contains(&format!("type {name} = any\n")),
+				!statement || original.contains(&format!("type {name} = {body}\n")),
 				"{mode}: {name} in:\n{original}"
 			);
 		}
@@ -179,7 +185,7 @@ fn disposable_parameters_accept_instances() {
 	);
 	let luau = compile_types(source, &package_dir(), "luauTypes");
 	assert!(
-		luau.contains("type Disposable = any\n")
+		luau.contains("type Disposable = unknown\n")
 			&& luau.contains("local function dispose(value: Disposable, other: { a: number }): number\n"),
 		"{luau}"
 	);

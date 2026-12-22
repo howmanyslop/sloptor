@@ -13,17 +13,18 @@ use rotor_tsrs::ast::{self as tsast, ModifierFlags, SymbolFlags};
 use rotor_tsrs::checker::{ObjectFlags, TypeFlags};
 
 use super::luautypes::{
-	Builder, BuiltType, EntryId, FidelityLoss, FidelityLossKind, SymKey, TypeAliasEntry, TypeContext, any_type, types,
+	Builder, BuiltType, EntryId, FidelityLoss, FidelityLossKind, Spelling, SymKey, TypeAliasEntry, TypeContext,
+	any_type, types,
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
-use super::luautypes_builder::declared_type_parameters;
-use super::luautypes_opaque::EVERY_OBJECT_REASON;
+use super::luautypes_builder::{declared_type_parameters, is_object_spelling};
+use super::luautypes_opaque::is_userdata;
 use super::luautypes_typefunction_prelude::{
 	HELPER_DISTRIBUTE, HELPER_INDEX_OF, HELPER_JOIN, HELPER_KEYS, HELPER_RETURN_OF, HELPER_TEMPLATE,
-	HELPER_WITHOUT_NIL, LUAU_TYPES_PRELUDE_NAMES, TYPE_FUNCTION_HELPER_ORDER, require_prelude, tf_and, tf_array,
-	tf_call_statement, tf_eq, tf_error, tf_field, tf_for_in, tf_helper_call, tf_if, tf_if_expr, tf_insert, tf_is,
-	tf_local, tf_map, tf_method, tf_not, tf_or, tf_prop, tf_return, tf_set, tf_stmts, tf_type_function, tf_typed_local,
-	tf_types, tf_types_call, type_function_helper_statements,
+	HELPER_WITHOUT_NIL, LUAU_TYPES_PRELUDE_NAMES, LUAU_TYPES_PRELUDE_USERDATA_NAMES, TYPE_FUNCTION_HELPER_ORDER,
+	require_prelude, tf_and, tf_array, tf_call_statement, tf_eq, tf_error, tf_field, tf_for_in, tf_helper_call, tf_if,
+	tf_if_expr, tf_insert, tf_is, tf_local, tf_map, tf_method, tf_not, tf_or, tf_prop, tf_return, tf_set, tf_stmts,
+	tf_type_function, tf_typed_local, tf_types, tf_types_call, type_function_helper_statements,
 };
 use super::nativetypes::{NATIVE_TYPE_ANY, NATIVE_TYPE_NUMBER, NativeTypeKind};
 use crate::prelude::*;
@@ -480,7 +481,7 @@ impl Translator<'_, '_> {
 			members.push(self.type_expr(member)?);
 		}
 		let result = match members.len() {
-			0 => return Some(tf_types(&mut self.s.ast, "any")),
+			0 => return Some(tf_types(&mut self.s.ast, "unknown")),
 			1 => members[0],
 			_ => tf_types_call(&mut self.s.ast, "intersectionof", members),
 		};
@@ -506,15 +507,7 @@ impl Translator<'_, '_> {
 				let nil = ast.nil();
 				Some(tf_types_call(ast, "singleton", [nil]))
 			}
-			Kind::ObjectKeyword if !self.in_extends => {
-				self.lose(
-					FidelityLossKind::Unspellable,
-					"object".to_owned(),
-					NATIVE_TYPE_ANY,
-					EVERY_OBJECT_REASON,
-				);
-				Some(tf_types(&mut self.s.ast, "any"))
-			}
+			Kind::ObjectKeyword if !self.in_extends => Some(tf_types(ast, "unknown")),
 			Kind::ObjectKeyword => {
 				let nil = ast.nil();
 				let any = tf_types(ast, "any");
@@ -732,7 +725,7 @@ impl Translator<'_, '_> {
 			}
 		}
 		if properties.is_empty() && indexer.is_none() && !self.in_extends {
-			return Some(tf_types(&mut self.s.ast, "any"));
+			return Some(tf_types(&mut self.s.ast, "unknown"));
 		}
 		let ast = &mut self.s.ast;
 		let mut arguments = Vec::new();
@@ -1650,7 +1643,8 @@ impl Builder<'_, '_> {
 
 	/// `typeLevelReference`: a use of a type-level alias. A use whose arguments hold no free
 	/// type variable keeps the checker's resolved spelling unless the alias is declared in this
-	/// file and its translation was complete. A generic use is always `Name<Args>`.
+	/// file and its translation was complete, or a library helper maps over userdata. A generic use
+	/// is always `Name<Args>`.
 	pub fn type_level_reference(
 		&mut self,
 		t: P<Type>,
@@ -1669,7 +1663,7 @@ impl Builder<'_, '_> {
 			&& declaration
 				.is_none_or(|declaration| tsast::get_source_file_of_node(declaration) != Some(self.s.source_file))
 		{
-			return None;
+			return self.userdata_helper_reference(symbol, &arguments, ctx);
 		}
 		let entry = self.alias_for(Some(SymKey::Real(symbol)))?;
 		if closed && self.b().entry(entry).type_function.is_none() {
@@ -1681,6 +1675,64 @@ impl Builder<'_, '_> {
 		let reference = self.ast().type_reference(name, type_arguments);
 		self.set_origin(reference, SymKey::Real(symbol));
 		Some(self.finish(reference, false))
+	}
+
+	/// A library helper such as `Omit` over a Roblox type, or over an interface that extends one, as
+	/// a call of its prelude type function: the members of the resolved type would say that the
+	/// value is a table. `None` for every other use.
+	fn userdata_helper_reference(
+		&mut self,
+		symbol: P<Symbol>,
+		arguments: &[P<Type>],
+		ctx: TypeContext,
+	) -> Option<BuiltType> {
+		if self.spelling() != Spelling::Default
+			|| !LUAU_TYPES_PRELUDE_USERDATA_NAMES.contains(&prelude_name_for(self.s, symbol).as_str())
+		{
+			return None;
+		}
+		let &source = arguments.first()?;
+		let constraint = self.s.ck().get_base_constraint_of_type(source).unwrap_or(source);
+		if !is_userdata(self.s, constraint) {
+			return None;
+		}
+		let mut nodes = Vec::with_capacity(arguments.len());
+		for (index, &argument) in arguments.iter().enumerate() {
+			let built = self.build(argument, ctx.nested());
+			// The type function has no members to read when Luau cannot name the source.
+			if index == 0 && !is_object_spelling(built) && built.kind != NativeTypeKind::Generic {
+				return None;
+			}
+			nodes.push(built.node);
+		}
+		let entry = self.alias_for(Some(SymKey::Real(symbol)))?;
+		let name = self.b().entry(entry).name.clone();
+		let type_arguments = self.ast().list_from::<element::TypeNode>(nodes);
+		let reference = self.ast().type_reference(name, Some(type_arguments));
+		self.set_origin(reference, SymKey::Real(symbol));
+		Some(self.finish(reference, false))
+	}
+
+	/// The body of `type Name = Omit<Folder, "Name">`: the resolved type names the alias itself, so
+	/// only the declaration says which helper made it.
+	pub fn userdata_helper_body(&mut self, declaration: P<Node>, ctx: TypeContext) -> Option<BuiltType> {
+		if !tsast::is_type_alias_declaration(declaration) {
+			return None;
+		}
+		let node = skip_parenthesized_types(declaration.type_node()?);
+		if node.kind() != Kind::TypeReference {
+			return None;
+		}
+		let symbol = self
+			.s
+			.ck()
+			.get_symbol_at_location(node.as_type_reference_node().type_name)?;
+		let arguments: Vec<P<Type>> = node
+			.type_arguments()
+			.iter()
+			.map(|&argument| self.s.ck().get_type_from_type_node(argument))
+			.collect();
+		self.userdata_helper_reference(symbol, &arguments, ctx)
 	}
 
 	/// `typeLevelNodeReference`: the call-site spelling of a written `Name<Args>` whose resolved

@@ -17,11 +17,11 @@ use rotor_tsrs::types::TypeCheck;
 
 use super::luautypes::{
 	AliasPlacement, Builder, BuiltType, EntryId, Expansion, FidelityLossKind, Spelling, SymKey, TypeAliasEntry,
-	TypeContext, TypePosition, any_function, any_table, any_type, is_any_type,
+	TypeContext, TypePosition, any_function, any_table, any_type, is_any_type, is_unknown_type, unknown_type,
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
 use super::luautypes_opaque::{
-	EVERY_OBJECT_REASON, accepts_every_object, callable_has_members, is_brand_member, is_opaque_value,
+	EVERY_OBJECT_REASON, accepts_every_object, callable_has_members, is_brand_member, is_opaque_value, is_own_member,
 };
 use super::nativetypes::{
 	NATIVE_TYPE_BOOLEAN, NATIVE_TYPE_MAX_DEPTH, NATIVE_TYPE_NIL, NATIVE_TYPE_NUMBER, NATIVE_TYPE_STRING,
@@ -216,11 +216,12 @@ impl Builder<'_, '_> {
 
 	/// `BuildUnion`: `undefined`, `void` and `null` become the optional marker, `true | false`
 	/// collapses to `boolean`, members are deduped structurally, and an `any` member makes the
-	/// whole union `any`.
+	/// whole union `any`, an `unknown` member `unknown`.
 	pub fn build_union(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
 		let mut members: Vec<(NodeId, String)> = Vec::new();
 		let mut optional = false;
 		let mut outer_generic = false;
+		let mut unknown = None;
 		let boolean_pair = has_native_boolean_literal_pair(t);
 		for &union_member in t.types() {
 			if union_member.flags().intersects(TypeFlags::VoidLike | TypeFlags::Null) {
@@ -235,10 +236,18 @@ impl Builder<'_, '_> {
 			if is_any_type(&self.s.ast, built.node) {
 				return self.finish(built.node, outer_generic);
 			}
+			if is_unknown_type(&self.s.ast, built.node) {
+				unknown = Some(built.node);
+			}
 			let text = self.luau_type_text(built.node);
 			if !members.iter().any(|(_, existing)| *existing == text) {
 				members.push((built.node, text));
 			}
+		}
+		if self.spelling() == Spelling::Default
+			&& let Some(unknown) = unknown
+		{
+			return self.finish(unknown, outer_generic);
 		}
 		if boolean_pair {
 			let boolean = self.ast().type_name(NATIVE_TYPE_BOOLEAN);
@@ -262,42 +271,45 @@ impl Builder<'_, '_> {
 		self.finish(node, outer_generic)
 	}
 
-	/// `BuildIntersection`: an intersection of tables, or of callables, as a Luau intersection;
-	/// a member that every object satisfies contributes nothing to tables. Anything else widens to
-	/// `any`.
+	/// `BuildIntersection`: an intersection of tables, callables and Roblox types as a Luau
+	/// intersection; a member that every object satisfies contributes nothing to these. Anything
+	/// else widens to `any`. The native spelling writes only intersections of tables or of
+	/// callables.
 	pub fn build_intersection(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
+		let exact = self.spelling() == Spelling::Default;
 		let mut members: Vec<BuiltType> = Vec::new();
 		let mut outer_generic = false;
-		let mut rest_must_be_tables = false;
+		let mut rest_must_be_objects = false;
 		for &intersection_member in t.types() {
 			let built = self.build(intersection_member, ctx);
 			outer_generic = outer_generic || built.outer_generic;
 			if accepts_every_object(self.s, intersection_member) {
-				let named = !is_any_type(&self.s.ast, built.node);
+				let named = !is_any_type(&self.s.ast, built.node) && !is_unknown_type(&self.s.ast, built.node);
 				let in_alias_body = ctx.position == TypePosition::AliasBody;
-				rest_must_be_tables |= !is_brand_member(self.s, intersection_member, named, in_alias_body);
+				rest_must_be_objects |= !is_brand_member(self.s, intersection_member, named, in_alias_body);
 				continue;
 			}
 			members.push(built);
 		}
+		let tables = members.iter().all(|member| member.kind == NativeTypeKind::Table);
+		let objects = tables || (exact && members.iter().copied().all(is_object_spelling));
 		match members.len() {
 			0 => {
-				let any = any_type(self.ast());
-				return self.finish(any, outer_generic);
+				let node = self.every_value();
+				return self.finish(node, outer_generic);
 			}
-			1 if !rest_must_be_tables || members[0].kind == NativeTypeKind::Table => return members[0],
+			1 if objects || !rest_must_be_objects => return members[0],
 			_ => {}
 		}
-		let tables = members.iter().all(|member| member.kind == NativeTypeKind::Table);
-		let functions = !rest_must_be_tables && members.iter().all(|member| member.kind == NativeTypeKind::Function);
-		if !tables && !functions {
+		let functions = !rest_must_be_objects && members.iter().all(|member| member.kind == NativeTypeKind::Function);
+		if !objects && !functions {
 			let any = any_type(self.ast());
 			let node = self.lose(
 				FidelityLossKind::Unspellable,
 				Some(t),
 				any,
 				ctx,
-				"only intersections of tables or of functions have a Luau spelling",
+				"only intersections of tables, callables and Roblox types have a Luau spelling",
 			);
 			return self.finish(node, outer_generic);
 		}
@@ -457,7 +469,7 @@ impl Builder<'_, '_> {
 		} else if flags.intersects(TypeFlags::VoidLike | TypeFlags::Null) {
 			self.build_nil(ctx)
 		} else if flags.intersects(TypeFlags::NonPrimitive) {
-			self.opaque(t, ctx, EVERY_OBJECT_REASON)
+			self.every_object(t, ctx)
 		} else {
 			let any = any_type(self.ast());
 			self.lose(FidelityLossKind::Unspellable, Some(t), any, ctx, "no Luau spelling")
@@ -612,7 +624,9 @@ impl Builder<'_, '_> {
 			owner: Some(declaration),
 			class_instance: false,
 		};
-		let built = self.build(declared, body_context);
+		let built = self
+			.userdata_helper_body(declaration, body_context)
+			.unwrap_or_else(|| self.build(declared, body_context));
 		let attributed: Vec<_> = self.b().losses[losses_before..]
 			.iter()
 			.filter(|loss| loss.node == Some(declaration))
@@ -801,21 +815,38 @@ impl Builder<'_, '_> {
 			return Some(self.finish(function, false));
 		}
 		if symbol_is_ambient(self.s, t, &["Object"]) {
-			let node = self.opaque(t, ctx, EVERY_OBJECT_REASON);
+			let node = self.every_object(t, ctx);
 			return Some(self.finish(node, false));
 		}
 		None
 	}
 
-	/// `any` for a type whose value need not be a table.
+	/// The type of every value: `unknown`, or `any` in the native spelling.
+	fn every_value(&mut self) -> NodeId {
+		match self.spelling() {
+			Spelling::Default => unknown_type(self.ast()),
+			Spelling::Native => any_type(self.ast()),
+		}
+	}
+
+	/// `object` and `Object`.
+	fn every_object(&mut self, t: P<Type>, ctx: TypeContext) -> NodeId {
+		match self.spelling() {
+			Spelling::Default => unknown_type(self.ast()),
+			Spelling::Native => self.opaque(t, ctx, EVERY_OBJECT_REASON),
+		}
+	}
+
+	/// `any` for a type whose value need not be a table and that has no exact spelling.
 	fn opaque(&mut self, t: P<Type>, ctx: TypeContext, reason: &str) -> NodeId {
 		let any = any_type(self.ast());
 		self.lose(FidelityLossKind::Unspellable, Some(t), any, ctx, reason)
 	}
 
 	/// `BuildObject`: the special shapes, a class instance by reference, a class value as its
-	/// `{ new, statics }` table, a callable as a function type, a type whose value need not be a
-	/// table as `any`, anything else as a table.
+	/// `{ new, statics }` table, a callable as a function type, a callable with members and an
+	/// interface over userdata as an intersection, anything else as a table. The native spelling
+	/// writes `any` for a type whose value need not be a table.
 	pub fn build_object(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
 		if let Some(special) = self.build_special_object(t, ctx) {
 			return special;
@@ -831,6 +862,9 @@ impl Builder<'_, '_> {
 		}
 		if !self.s.ck().get_call_signatures(t).is_empty() {
 			if callable_has_members(self.s, t) {
+				if self.spelling() == Spelling::Default {
+					return self.build_composite(t, ctx);
+				}
 				let node = self.opaque(t, ctx, "a callable with members can be a table or a function");
 				return self.finish(node, false);
 			}
@@ -840,6 +874,9 @@ impl Builder<'_, '_> {
 			});
 		}
 		if is_opaque_value(self.s, t) {
+			if self.spelling() == Spelling::Default {
+				return self.build_composite(t, ctx);
+			}
 			let node = self.opaque(t, ctx, "the value is userdata or a function, not a table");
 			return self.finish(node, false);
 		}
@@ -852,6 +889,75 @@ impl Builder<'_, '_> {
 		self.expand(t, any_table, |builder| builder.build_object_table(t, ctx))
 	}
 
+	/// A callable with members, or an interface over userdata or `Function`, as an intersection:
+	/// the bases when one of them is opaque, the call signatures, and a table of the members that
+	/// no base has. `any` when a base has no spelling, and for a mapped type over userdata.
+	fn build_composite(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
+		if let Some(&entry) = self.b().anonymous.get(&t)
+			&& !self.b().entry(entry).building
+		{
+			let reference = self.anonymous_reference(entry);
+			return self.finish(reference, false);
+		}
+		if self.b().stack.contains(&t) {
+			let entry = self.anonymous_alias(t);
+			let reference = self.anonymous_reference(entry);
+			return self.finish(reference, false);
+		}
+		let signatures = self.s.ck().get_call_signatures(t);
+		let mut parts = Vec::new();
+		let mut own_members = None;
+		if is_opaque_value(self.s, t) {
+			let interface = t.symbol().filter(|&symbol| {
+				symbol.flags().intersects(SymbolFlags::Interface)
+					&& self.s.ck().get_declared_type_of_symbol(symbol) == t
+			});
+			let Some(interface) = interface else {
+				let node = self.opaque(t, ctx, "a mapped type over userdata has no Luau spelling");
+				return self.finish(node, false);
+			};
+			own_members = Some(interface);
+			for &base in self.s.ck().get_base_types(t) {
+				// The call signatures say more than `Function`, and `unknown` adds nothing.
+				if accepts_every_object(self.s, base)
+					|| (!signatures.is_empty() && symbol_is_ambient(self.s, base, &["Function"]))
+				{
+					continue;
+				}
+				let built = self.build(base, ctx.nested());
+				if !is_object_spelling(built) {
+					let node = self.opaque(t, ctx, "a base type has no Luau spelling");
+					return self.finish(node, false);
+				}
+				parts.push(built.node);
+			}
+		}
+		self.b().stack.push(t);
+		for &signature in signatures {
+			parts.push(self.build_signature(signature, None, ctx));
+		}
+		let table = self.build_table_body(t, own_members, ctx);
+		self.b().stack.pop();
+		if !self.is_empty_table(table) {
+			parts.push(table);
+		}
+		let node = if let [part] = parts[..] {
+			part
+		} else {
+			let list = self.ast().list_from::<element::TypeNode>(parts);
+			self.ast().type_intersection(list)
+		};
+		let node = self.finish_anonymous_alias(t, node);
+		self.finish(node, false)
+	}
+
+	fn is_empty_table(&self, node: NodeId) -> bool {
+		self.s
+			.ast
+			.get::<TypeTable>(node)
+			.is_some_and(|table| self.s.ast.list_is_empty(table.fields))
+	}
+
 	/// A plain object type as its table, or as the synthesized alias of a recursive one.
 	fn build_object_table(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
 		let Some(table) = self.build_table(t, ctx) else {
@@ -861,16 +967,11 @@ impl Builder<'_, '_> {
 			let reference = self.anonymous_reference(entry);
 			return self.finish(reference, false);
 		};
-		if self
-			.s
-			.ast
-			.get::<TypeTable>(table)
-			.is_some_and(|table| self.s.ast.list_is_empty(table.fields))
-		{
+		if self.is_empty_table(table) {
 			// `{}`, declared or not, admits primitives too, and Luau cannot name symbol keys:
 			// nothing says that the value is a table.
-			let any = any_type(self.ast());
-			return self.finish(any, false);
+			let node = self.every_value();
+			return self.finish(node, false);
 		}
 		if let Some(symbol) = t.symbol()
 			&& symbol
@@ -1007,6 +1108,11 @@ impl Builder<'_, '_> {
 				elements.push((node, text));
 			}
 		}
+		if self.spelling() == Spelling::Default
+			&& let Some(unknown) = elements.iter().find(|&&(node, _)| is_unknown_type(&self.s.ast, node))
+		{
+			elements = vec![unknown.clone()];
+		}
 		let member = match elements.len() {
 			0 => any_type(self.ast()),
 			1 => elements[0].0,
@@ -1109,12 +1215,13 @@ impl Builder<'_, '_> {
 			return None;
 		}
 		self.b().stack.push(t);
-		let table = self.build_table_body(t, ctx);
+		let table = self.build_table_body(t, None, ctx);
 		self.b().stack.pop();
 		Some(table)
 	}
 
-	fn build_table_body(&mut self, t: P<Type>, ctx: TypeContext) -> NodeId {
+	/// The members of `t` as a table, or only those that the interface `own_members` declares.
+	fn build_table_body(&mut self, t: P<Type>, own_members: Option<P<Symbol>>, ctx: TypeContext) -> NodeId {
 		let fields = self.ast().new_list::<element::TypeTableField>();
 		let receivers = self.s.ck().get_construct_signatures(t).is_empty();
 		if let Some(construct) = self.construct_member(t, ctx) {
@@ -1126,6 +1233,9 @@ impl Builder<'_, '_> {
 		let mut private_lost = false;
 		for &property in self.s.ck().get_properties_of_type(t) {
 			let name = property.name();
+			if own_members.is_some_and(|interface| !is_own_member(interface, name)) {
+				continue;
+			}
 			if name.starts_with("__@") || name.starts_with(tsast::INTERNAL_SYMBOL_NAME_PREFIX) {
 				// Computed/ES-symbol member: no Luau spelling.
 				if !symbol_key_lost {
@@ -1140,9 +1250,10 @@ impl Builder<'_, '_> {
 				}
 				continue;
 			}
-			if !receivers && name == "prototype" {
+			if name == "prototype" && (!receivers || !self.s.ck().get_call_signatures(t).is_empty()) {
 				// A class value's `prototype` is a TS artifact: the instance is built by `new`,
-				// and the emitted class table has no such key.
+				// and the emitted class table has no such key. A callable interface has it from
+				// `Function`.
 				continue;
 			}
 			let property_type = self.s.ck().get_type_of_symbol(property);
@@ -1202,7 +1313,9 @@ impl Builder<'_, '_> {
 			let prop = self.ast().type_table_prop(access, name, value);
 			self.ast().list_push(fields, prop);
 		}
-		if let Some(indexer) = self.build_indexer(t, ctx) {
+		if own_members.is_none_or(|interface| is_own_member(interface, tsast::INTERNAL_SYMBOL_NAME_INDEX))
+			&& let Some(indexer) = self.build_indexer(t, ctx)
+		{
 			self.ast().list_push(fields, indexer);
 		}
 		self.ast().type_table(fields)
@@ -1688,6 +1801,15 @@ fn generic_identity(t: P<Type>) -> Option<P<Symbol>> {
 fn instantiation_arguments(state: &mut State<'_>, t: P<Type>) -> &'static [P<Type>] {
 	t.alias()
 		.map_or_else(|| get_type_arguments(state, t), |alias| alias.type_arguments())
+}
+
+/// A spelling that names a table, a function or a Roblox type, so Luau can intersect it with
+/// another one.
+pub const fn is_object_spelling(built: BuiltType) -> bool {
+	matches!(
+		built.kind,
+		NativeTypeKind::Table | NativeTypeKind::Function | NativeTypeKind::Vector
+	)
 }
 
 /// What `kindOf` reads off a node.

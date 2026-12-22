@@ -33,6 +33,9 @@ pub enum TypePosition {
 	AliasBody,
 }
 
+/// Luau's type for every value.
+const UNKNOWN_TYPE: &str = "unknown";
+
 /// `typeContext`: what the builder knows about the annotation site.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TypeContext {
@@ -596,9 +599,23 @@ pub fn any_function(ast: &mut Ast) -> NodeId {
 
 /// `isAnyType`: a bare `any` reference.
 pub fn is_any_type(ast: &Ast, node: NodeId) -> bool {
+	is_bare_reference(ast, node, NATIVE_TYPE_ANY)
+}
+
+/// `unknown`.
+pub fn unknown_type(ast: &mut Ast) -> NodeId {
+	ast.type_name(UNKNOWN_TYPE)
+}
+
+/// A bare `unknown` reference.
+pub fn is_unknown_type(ast: &Ast, node: NodeId) -> bool {
+	is_bare_reference(ast, node, UNKNOWN_TYPE)
+}
+
+fn is_bare_reference(ast: &Ast, node: NodeId, name: &str) -> bool {
 	ast.get::<TypeReference>(node).is_some_and(|reference| {
 		reference.module.is_empty()
-			&& reference.name == NATIVE_TYPE_ANY
+			&& reference.name == name
 			&& reference.arguments.is_none_or(|arguments| ast.list_is_empty(arguments))
 	})
 }

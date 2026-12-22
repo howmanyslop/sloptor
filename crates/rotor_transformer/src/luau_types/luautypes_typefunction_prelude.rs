@@ -100,6 +100,13 @@ pub fn tf_typed_local(ast: &mut Ast, name: &str) -> NodeId {
 	ast.variable_declaration(id, None)
 }
 
+/// `local first, second = value`.
+fn tf_local_pair(ast: &mut Ast, names: [&str; 2], value: NodeId) -> NodeId {
+	let ids = names.map(|name| ast.id(name));
+	let ids = ast.list_from::<element::AnyIdentifier>(ids);
+	ast.variable_declaration(ids, Some(value.into()))
+}
+
 /// `tfSet`: `target = value`.
 pub fn tf_set(ast: &mut Ast, target: NodeId, value: NodeId) -> NodeId {
 	ast.assignment(target, AssignmentOperator::Assign, value)
@@ -246,6 +253,11 @@ pub const HELPER_TEMPLATE: &str = "template";
 /// `helperReturnOf`
 pub const HELPER_RETURN_OF: &str = "returnof";
 
+/// A method of a class with `any` as its `self`.
+pub const HELPER_METHOD: &str = "method";
+/// The members of a class as a table; any other type is itself.
+pub const HELPER_MEMBERS: &str = "members";
+
 /// `typeFunctionHelperOrder`: a helper is always declared before the helpers and statements
 /// that call it.
 pub const TYPE_FUNCTION_HELPER_ORDER: &[&str] = &[
@@ -256,13 +268,26 @@ pub const TYPE_FUNCTION_HELPER_ORDER: &[&str] = &[
 	HELPER_INDEX_OF,
 	HELPER_TEMPLATE,
 	HELPER_RETURN_OF,
+	HELPER_METHOD,
+	HELPER_MEMBERS,
 ];
+
+/// The most parameters, `self` included, that the `method` helper finds for one method.
+const METHOD_PARAMETER_LIMIT: f64 = 10.0;
+
+/// `return types.intersectionof(table.unpack(parts))`.
+fn tf_return_intersection(ast: &mut Ast, parts: NodeId) -> NodeId {
+	let unpack = tf_lib_call(ast, "table", "unpack", [parts]);
+	let intersection = tf_types_call(ast, "intersectionof", [unpack]);
+	tf_return(ast, intersection)
+}
 
 /// `typeFunctionHelperDependencies`: the helpers a helper calls.
 fn type_function_helper_dependencies(name: &str) -> &'static [&'static str] {
 	match name {
 		HELPER_WITHOUT_NIL => &[HELPER_DISTRIBUTE, HELPER_JOIN],
 		HELPER_KEYS | HELPER_INDEX_OF => &[HELPER_JOIN],
+		HELPER_MEMBERS => &[HELPER_METHOD],
 		_ => &[],
 	}
 }
@@ -468,6 +493,171 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let body = tf_stmts(ast, [local_text, for_in, ret]);
 			tf_local_function(ast, name, vec![("parts", part_type)], returns, body)
 		}
+		HELPER_METHOD => {
+			// A method takes the class as its first parameter, so a call on the mapped table would
+			// fail. A callback has no such parameter and stays. Luau cannot read the parameters
+			// that follow `self` in a class declaration ("unsupported type pack type"): the
+			// subtype test then finds how many there are, and each one becomes `any`.
+			let value = ast.id("value");
+			let class = ast.id("class");
+			let parts = ast.id("parts");
+			let item = ast.id("item");
+			let readable = ast.id("readable");
+			let parameters = ast.id("parameters");
+			let head = ast.id("head");
+			let result = ast.id("result");
+			let value_type = tf_type_type(ast);
+			let class_type = tf_type_type(ast);
+			let returns = tf_type_type(ast);
+
+			let is_overload = tf_is(ast, value, "intersection");
+			let empty = tf_map(ast, []);
+			let local_parts = tf_local(ast, "parts", empty);
+			let components = tf_method(ast, value, "components", []);
+			let recurse = tf_helper_call(ast, HELPER_METHOD, [item, class]);
+			let insert = tf_insert(ast, parts, recurse);
+			let loop_body = tf_stmts(ast, [insert]);
+			let for_in = tf_for_in(ast, &["_", "item"], components, loop_body);
+			let ret = tf_return_intersection(ast, parts);
+			let then = tf_stmts(ast, [local_parts, for_in, ret]);
+			let overload = tf_if(ast, is_overload, then, None);
+
+			let is_function = tf_is(ast, value, "function");
+			let condition = tf_not(ast, is_function);
+			let ret = tf_return(ast, value);
+			let then = tf_stmts(ast, [ret]);
+			let guard = tf_if(ast, condition, then, None);
+
+			let read = tf_method(ast, value, "parameters", []);
+			let ret = tf_return(ast, read);
+			let reader_body = tf_stmts(ast, [ret]);
+			let no_parameters = ast.new_list::<element::AnyIdentifier>();
+			let reader = ast.function_expression(no_parameters, false, reader_body);
+			let call = tf_call_id(ast, "pcall", [reader]);
+			let local_parameters = tf_local_pair(ast, ["readable", "parameters"], call);
+			let copy = tf_types_call(ast, "copy", [value]);
+			let local_result = tf_local(ast, "result", copy);
+
+			let read_head = tf_prop(ast, parameters, "head");
+			let empty = tf_map(ast, []);
+			let known = tf_or(ast, read_head, empty);
+			let local_head = tf_local(ast, "head", known);
+			let one = ast.num(1.0);
+			let receiver = tf_index(ast, head, one);
+			let other = ast.binary(receiver, BinaryOperator::NotEqual, class);
+			let ret = tf_return(ast, value);
+			let then = tf_stmts(ast, [ret]);
+			let callback = tf_if(ast, other, then, None);
+			let one = ast.num(1.0);
+			let receiver = tf_index(ast, head, one);
+			let any = tf_types(ast, "any");
+			let set_receiver = tf_set(ast, receiver, any);
+			let tail = tf_prop(ast, parameters, "tail");
+			let set = tf_method(ast, result, "setparameters", [head, tail]);
+			let set = tf_call_statement(ast, set);
+			let ret = tf_return(ast, result);
+			let then = tf_stmts(ast, [local_head, callback, set_receiver, set, ret]);
+			let precise = tf_if(ast, readable, then, None);
+
+			let probe = ast.id("probe");
+			let any = tf_types(ast, "any");
+			let any_receiver = tf_array(ast, [any]);
+			let local_head = tf_local(ast, "head", any_receiver);
+			let class_receiver = tf_array(ast, [class]);
+			let local_probe = tf_local(ast, "probe", class_receiver);
+			let any = tf_types(ast, "any");
+			let insert_head = tf_insert(ast, head, any);
+			let never = tf_types(ast, "never");
+			let insert_probe = tf_insert(ast, probe, never);
+			let probe_head = tf_field(ast, "head", probe);
+			let probe_parameters = tf_map(ast, [probe_head]);
+			let unknown = tf_types(ast, "unknown");
+			let probe_tail = tf_field(ast, "tail", unknown);
+			let probe_returns = tf_map(ast, [probe_tail]);
+			let candidate = tf_types_call(ast, "newfunction", [probe_parameters, probe_returns]);
+			let accepts = tf_method(ast, value, "issubtypeof", [candidate]);
+			let set = tf_method(ast, result, "setparameters", [head]);
+			let set = tf_call_statement(ast, set);
+			let then = tf_stmts(ast, [set]);
+			let check = tf_if(ast, accepts, then, None);
+			let loop_body = tf_stmts(ast, [check, insert_head, insert_probe]);
+			let index = ast.id("_");
+			let first = ast.num(1.0);
+			let last = ast.num(METHOD_PARAMETER_LIMIT);
+			let count = ast.numeric_for(index, first, last, None, loop_body);
+			let ret = tf_return(ast, result);
+			let body = tf_stmts(
+				ast,
+				[
+					overload,
+					guard,
+					local_parameters,
+					local_result,
+					precise,
+					local_head,
+					local_probe,
+					count,
+					ret,
+				],
+			);
+			tf_local_function(
+				ast,
+				name,
+				vec![("value", value_type), ("class", class_type)],
+				returns,
+				body,
+			)
+		}
+		HELPER_MEMBERS => {
+			// A class has its own members only, so walk up; the most derived one wins.
+			let value = ast.id("value");
+			let class = ast.id("class");
+			let key = ast.id("key");
+			let prop = ast.id("prop");
+			let result = ast.id("result");
+			let parameter = tf_type_type(ast);
+			let returns = tf_type_type(ast);
+			// "class" is the tag's name in old versions of Luau.
+			let is_class = tf_is(ast, value, "class");
+			let not_class = tf_not(ast, is_class);
+			let is_extern = tf_is(ast, value, "extern");
+			let not_extern = tf_not(ast, is_extern);
+			let condition = tf_and(ast, not_class, not_extern);
+			let ret = tf_return(ast, value);
+			let then = tf_stmts(ast, [ret]);
+			let guard = tf_if(ast, condition, then, None);
+			let newtable = tf_types_call(ast, "newtable", []);
+			let local_result = tf_local(ast, "result", newtable);
+			let binding = ast.id("class");
+			let inner = tf_type_type(ast);
+			let optional = ast.optional_type(inner);
+			ast.set_binding_type(binding, Some(optional));
+			let local_class = ast.variable_declaration(binding, Some(value.into()));
+			let known = tf_method(ast, result, "readproperty", [key]);
+			let is_new = tf_not(ast, known);
+			let mut copies = Vec::new();
+			for (access, setter) in [("read", "setreadproperty"), ("write", "setwriteproperty")] {
+				let member = tf_prop(ast, prop, access);
+				let method = tf_helper_call(ast, HELPER_METHOD, [member, class]);
+				let set = tf_method(ast, result, setter, [key, method]);
+				let set = tf_call_statement(ast, set);
+				let then = tf_stmts(ast, [set]);
+				let condition = tf_prop(ast, prop, access);
+				copies.push(tf_if(ast, condition, then, None));
+			}
+			let copies = tf_stmts(ast, copies);
+			let check = tf_if(ast, is_new, copies, None);
+			let properties = tf_method(ast, class, "properties", []);
+			let loop_body = tf_stmts(ast, [check]);
+			let for_in = tf_for_in(ast, &["key", "prop"], properties, loop_body);
+			let parent = tf_method(ast, class, "readparent", []);
+			let next = tf_set(ast, class, parent);
+			let walk_body = tf_stmts(ast, [for_in, next]);
+			let walk = ast.while_statement(class, walk_body);
+			let ret = tf_return(ast, result);
+			let body = tf_stmts(ast, [guard, local_result, local_class, walk, ret]);
+			tf_local_function(ast, name, vec![("value", parameter)], returns, body)
+		}
 		_ => {
 			// HELPER_RETURN_OF: `T extends (...args: any) => infer R`: the first return type,
 			// the variadic return, or nil for a function that returns nothing.
@@ -534,6 +724,34 @@ const LUAU_TYPES_PRELUDE_TABLE_NAMES: &[&str] = &[
 	"Parameters",
 ];
 
+/// The prelude functions that also map over a class and over an intersection.
+pub const LUAU_TYPES_PRELUDE_USERDATA_NAMES: &[&str] = &["Partial", "Required", "Readonly", "Pick", "Omit"];
+
+/// Applies the prelude function `name` to each part of an intersection, and reads the members of a
+/// class.
+fn userdata_source(ast: &mut Ast, name: &str, parameters: &[String]) -> [NodeId; 2] {
+	let t = ast.id("T");
+	let parts = ast.id("parts");
+	let item = ast.id("item");
+	let is_intersection = tf_is(ast, t, "intersection");
+	let empty = tf_map(ast, []);
+	let local_parts = tf_local(ast, "parts", empty);
+	let components = tf_method(ast, t, "components", []);
+	let mut arguments = vec![item];
+	for parameter in &parameters[1..] {
+		arguments.push(ast.id(parameter.as_str()));
+	}
+	let mapped = tf_helper_call(ast, name, arguments);
+	let insert = tf_insert(ast, parts, mapped);
+	let loop_body = tf_stmts(ast, [insert]);
+	let for_in = tf_for_in(ast, &["_", "item"], components, loop_body);
+	let ret = tf_return_intersection(ast, parts);
+	let then = tf_stmts(ast, [local_parts, for_in, ret]);
+	let distribute = tf_if(ast, is_intersection, then, None);
+	let members = tf_helper_call(ast, HELPER_MEMBERS, [t]);
+	[distribute, tf_set(ast, t, members)]
+}
+
 /// How the homomorphic copy rewrites one property type.
 #[derive(Clone, Copy)]
 enum CopyRewrite {
@@ -541,13 +759,10 @@ enum CopyRewrite {
 	WithoutNil,
 }
 
-/// `luauTypesPrelude`: the prelude type function for a TS helper type, or `None` for a name
-/// without one.
+/// `luauTypesPrelude`: the prelude type function for a name of [`LUAU_TYPES_PRELUDE_NAMES`],
+/// declared as `luau_name`.
 #[expect(clippy::too_many_lines, reason = "one arm per helper type, as in Go")]
-fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
-	if !LUAU_TYPES_PRELUDE_NAMES.contains(&name) {
-		return None;
-	}
+fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId {
 	let t = ast.id("T");
 	let k = ast.id("K");
 	let u = ast.id("U");
@@ -569,7 +784,12 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 		};
 		let is_table = tf_is(ast, t, "table");
 		let condition = tf_not(ast, is_table);
-		let ret = tf_return(ast, t);
+		let other = match rewrite {
+			CopyRewrite::Optional => t,
+			// The members of a class are never optional, and one such as `Parent` can be `nil`.
+			CopyRewrite::WithoutNil => tf_helper_call(ast, HELPER_MEMBERS, [t]),
+		};
+		let ret = tf_return(ast, other);
 		let then = tf_stmts(ast, [ret]);
 		let guard = tf_if(ast, condition, then, None);
 		let copy = tf_types_call(ast, "copy", [t]);
@@ -790,11 +1010,22 @@ fn luau_types_prelude(ast: &mut Ast, name: &str) -> Option<NodeId> {
 			]);
 		}
 	}
+	let source = if LUAU_TYPES_PRELUDE_USERDATA_NAMES.contains(&name) {
+		helpers.insert(HELPER_MEMBERS);
+		let mut source = userdata_source(ast, luau_name, &parameters).to_vec();
+		if name == "Required" {
+			// Its own guard reads the members of a class.
+			source.pop();
+		}
+		source
+	} else {
+		Vec::new()
+	};
 	let helper_statements = type_function_helper_statements(ast, &helpers);
 	let statements = tf_stmts(ast, helper_statements);
-	let rest = tf_stmts(ast, body);
+	let rest = tf_stmts(ast, source.into_iter().chain(body));
 	ast.list_push_list(statements, rest);
-	Some(tf_type_function(ast, &format!("__{name}"), &parameters, statements))
+	tf_type_function(ast, luau_name, &parameters, statements)
 }
 
 /// `requirePrelude`: registers the prelude type function for a TS helper type once per file
@@ -805,21 +1036,15 @@ pub fn require_prelude(state: &mut State<'_>, name: &str) -> String {
 	if let Some(&entry) = builder.b().preludes.get(name) {
 		return builder.b().entry(entry).name.clone();
 	}
-	let Some(declaration) = luau_types_prelude(builder.ast(), name) else {
+	if !LUAU_TYPES_PRELUDE_NAMES.contains(&name) {
 		return String::new();
-	};
-	let base = builder
-		.ast()
-		.get::<TypeFunctionDeclaration>(declaration)
-		.map_or_default(|declaration| declaration.name.clone());
-	let unique = builder.unique_name(&base);
+	}
+	let unique = builder.unique_name(&format!("__{name}"));
+	let declaration = luau_types_prelude(builder.ast(), name, &unique);
 	let parameters = builder
 		.ast()
 		.get::<TypeFunctionDeclaration>(declaration)
 		.map(|payload| payload.parameters);
-	if let Some(payload) = builder.ast().get_mut::<TypeFunctionDeclaration>(declaration) {
-		payload.name.clone_from(&unique);
-	}
 	let symbol = builder.b().synthetic_symbol();
 	let mut entry = TypeAliasEntry::new(symbol, unique.clone());
 	entry.type_function = Some(declaration);

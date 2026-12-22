@@ -336,3 +336,96 @@ fn luau_types_fixtures_analyze_clean() {
 	}
 	assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Luau after the declarations of `opaque.ts`. Each line with `-- error` must be reported, and no
+/// other line.
+const OPAQUE_PROBES: &str = r#"
+local function goodCalls(rigValue: Rig, call: Callable)
+	local extra: number = rigValue.Extra
+	local position: Vector3 = rigValue.Position
+	local isPart: boolean = rigValue:IsA("Part")
+	local tag: number = call(1) + call.tag
+	anyDefined(5)
+	anyObject(function() end)
+	rig(rigValue)
+	return extra, position, isPart, tag
+end
+local function badMembers(rigValue: Rig, deep: DeepRig, part: Part, call: Callable, value: unknown)
+	local a = rigValue.Missing -- error
+	local b: string = rigValue.Extra -- error
+	local c: string = deep.Extra -- error
+	local d = call("x") -- error
+	local e: string = call.tag -- error
+	local f = value.Name -- error
+	rig(part) -- error
+	return a, b, c, d, e, f
+end
+local function mappedCalls(
+	noName: OmitFolder,
+	noRigName: __Omit<DeepRig, "Name">,
+	partial: __Partial<Rig>,
+	remote: __Omit<RemoteFunction, "Name">
+)
+	local isFolder: boolean = noName:IsA("Folder")
+	local child: Instance? = noName:WaitForChild("Child", 1)
+	local parent: Instance? = noName.Parent
+	local deep: string = noRigName.Deep
+	local extra: number? = partial.Extra
+	remote.OnServerInvoke = function(player: Instance, ...: any): ...any
+		return player.Name
+	end
+	remote:InvokeServer(1, "x")
+	return isFolder, child, parent, deep, extra
+end
+local function realInstances(folder: Folder, part: Part, deep: DeepRig, remote: RemoteFunction)
+	mappedCalls(folder, deep, { Extra = 1, Name = "x" }, remote)
+	mappedCalls(part, deep, deep, remote)
+end
+local function required(rigValue: __Required<Rig>): Instance?
+	return rigValue.Parent
+end
+local function badMapped(
+	noName: OmitFolder,
+	noRigName: __Omit<DeepRig, "Name">,
+	picked: PickRig,
+	frozen: ReadonlyRig,
+	partial: __Partial<Rig>,
+	remote: __Omit<RemoteFunction, "Name">
+)
+	local a = noName.Name -- error
+	local b = noRigName.Name -- error
+	local c = picked.Deep -- error
+	local d: string = noName:IsA("Folder") -- error
+	frozen.Extra = 1 -- error
+	local e: number = partial.Extra -- error
+	remote.OnServerInvoke = 5 -- error
+	mappedCalls(5, 5, 5, 5) -- error
+	return a, b, c, d, e
+end
+"#;
+
+/// The spellings of `opaque.ts` are exact: they reject what TypeScript rejects.
+#[test]
+fn luau_types_opaque_probes() {
+	let Some(analyzer) = find_luau_analyzer() else {
+		return;
+	};
+	let rendered = render_luau_types("src/opaque.ts", true);
+	let (body, _) = rendered.rsplit_once("\nreturn {\n").expect("the module's return");
+	let source = format!("{body}{OPAQUE_PROBES}return nil\n");
+	let want: Vec<usize> = source
+		.lines()
+		.enumerate()
+		.filter(|(_, line)| line.ends_with("-- error"))
+		.map(|(index, _)| index + 1)
+		.collect();
+	let Some(findings) = analyze_luau_strict(&analyzer, &source, true) else {
+		return;
+	};
+	assert_eq!(
+		luau_error_lines(&findings),
+		want,
+		"{}\n--- source ---\n{source}",
+		findings.join("\n")
+	);
+}
