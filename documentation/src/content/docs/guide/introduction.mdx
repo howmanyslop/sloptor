@@ -63,6 +63,8 @@ Install `@rbxts/sloptor-types` as `@rbxts/compiler-types` to get the declaration
 "@rbxts/compiler-types": "npm:@rbxts/sloptor-types@^3.0.3"
 ```
 
+Inside its class, a call to a `private` method names the class: `this.bar(1)` in class `Foo` compiles to `Foo.bar(self, 1)`, where rbxtsc writes `self:bar(1)`. A subclass can't override a `private` method, so the same function runs without a lookup through the instance. If you replace a `private` method on one instance, such as with a mock, these calls don't use the replacement. The method call stays when a local hides the class name, when the class has a decorator, when the class is in a function, a loop, or an instance property, or when the method has no body.
+
 Native Flamework is an opt-in compiler pipeline. It follows the v1.3.2 transformer reference through native parity tests and runs in the native pipeline.
 
 One intended divergence affects standalone `Flamework.addPaths(path)` or `Flamework.addPathsGlob(glob)` calls. Each call becomes one immediate `TS.import` per matching module, sorted by path, at the call site. This includes calls inside functions and blocks. Bundlers can follow these imports but not the runtime requires of Instances that Flamework makes. Sloptor skips these files:
