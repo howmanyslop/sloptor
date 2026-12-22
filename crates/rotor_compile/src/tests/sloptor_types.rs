@@ -65,12 +65,15 @@ fn compile_types(source: &str, compiler_types: &Path, mode: &str) -> String {
 fn type_modes_agree_between_types_packages() {
 	let source = "//!native\n\
 		interface Rig extends Folder {\n\tExtra: number;\n}\n\
+		interface OmitRig extends Omit<Folder, \"Name\"> {\n\tExtra: number;\n}\n\
 		interface Link extends RBXScriptConnection {\n\tLabel: string;\n}\n\
 		interface Callable {\n\t(x: number): number;\n\ttag: number;\n}\n\
 		interface Empty {}\n\
 		interface Plain {\n\ta: number;\n}\n\
 		interface Group extends CollisionGroupInfo {\n\tretries: number;\n}\n\
 		export function rig(value: Rig, link?: Link): number {\n\treturn link ? 0 : value.Extra;\n}\n\
+		export function mapped(value: OmitRig, other: Readonly<Rig>): number {\n\treturn value.Extra + other.Extra;\n}\n\
+		export function iterable(value: IterableFunction<number>): number {\n\treturn value();\n}\n\
 		export function callable(value: Callable): number {\n\treturn value(1) + value.tag;\n}\n\
 		export function objects(a: object, b: defined, c: Empty, d: Object): boolean {\n\treturn a === b && c === d;\n}\n\
 		export function plain(a: Plain, b: Group, c: Array<Rig>, d: object & Plain): number {\n\
@@ -81,6 +84,8 @@ fn type_modes_agree_between_types_packages() {
 			"nativeTypes",
 			[
 				"local function rig(value, link): number\n",
+				"local function mapped(value, other): number\n",
+				"local function iterable(value: () -> number): number\n",
 				"local function callable(value): number\n",
 				"local function objects(a, b, c, d): boolean\n",
 				"local function plain(a: Plain, b: Group, c: { any }, d: Plain): number\n",
@@ -90,6 +95,8 @@ fn type_modes_agree_between_types_packages() {
 			"luauTypes",
 			[
 				"local function rig(value: Rig, link: Link?): number\n",
+				"local function mapped(value: OmitRig, other: any): number\n",
+				"local function iterable(value: IterableFunction<number>): number\n",
 				"local function callable(value: Callable): number\n",
 				"local function objects(a: any, b: defined, c: Empty, d: any): boolean\n",
 				"local function plain(a: Plain, b: Group, c: { Rig }, d: Plain): number\n",
@@ -102,7 +109,7 @@ fn type_modes_agree_between_types_packages() {
 		for line in expected {
 			assert!(original.contains(line), "{mode}: missing {line:?} in:\n{original}");
 		}
-		for name in ["Rig", "Link", "Callable", "Empty"] {
+		for name in ["Rig", "OmitRig", "Link", "Callable", "Empty"] {
 			let statement = original.contains(&format!("type {name} = "));
 			assert_eq!(statement, mode == "luauTypes", "{mode}: {name} in:\n{original}");
 			assert!(

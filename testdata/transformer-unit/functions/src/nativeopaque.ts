@@ -71,6 +71,21 @@ export type RigAlias = Rig;
 
 export type CallableLiteral = { (x: number): number; tag: number };
 
+export interface SymbolCallable {
+	(x: number): number;
+	[hidden]?: number;
+}
+
+export type OmitFolder = Omit<Folder, "Name">;
+
+export type ReadonlyRig = Readonly<Rig>;
+
+export type PartialFolder = Partial<Folder>;
+
+export interface OmitRig extends Omit<Folder, "Name"> {
+	Extra: number;
+}
+
 export function rig(value: Rig): number {
 	return value.Extra;
 }
@@ -89,6 +104,10 @@ export function combined(value: Combined): string {
 
 export function datatypes(spot: Spot, link: Link, hit: Hit, path: Path): string {
 	return spot.Label + link.Label + hit.Label + path.Label;
+}
+
+export function mapped(a: OmitFolder, b: ReadonlyRig, c: PartialFolder, d: OmitRig, e: Omit<Folder, "Name">): number {
+	return b.Extra + d.Extra;
 }
 
 export function callable(fn: Callable): number {
@@ -180,6 +199,14 @@ export interface Agent extends AgentParameters {
 	Label: string;
 }
 
+// A `Pick` without the marker member, and a brand that is not from Roblox.
+export type Picked = Pick<Folder, "Name">;
+
+export interface Branded {
+	_nominal_Branded: "Branded";
+	a: number;
+}
+
 export interface Overloaded {
 	(value: number): string;
 	(value: string): number;
@@ -195,6 +222,15 @@ export function plain(a: Plain, b: PlainChild, c: Request, d: Agent): number {
 
 export function plainCallables(a: (x: number) => number, b: Overloaded): number {
 	return a(1) + b("x");
+}
+
+export function mappedTables(a: Picked, b: Branded, c: Readonly<Branded>): number {
+	return b.a + c.a;
+}
+
+// A symbol key does not make the value a table.
+export function symbolCallables(a: IterableFunction<number>, b: SymbolCallable): number {
+	return a() + b(1);
 }
 
 export function collections(a: Plain[], b: Map<string, Plain>, c: Counter): number {

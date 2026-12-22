@@ -150,7 +150,7 @@ Sloptor follows table types into nested members, so `Map<string, number[]>` beco
 - function types
 - Roblox types by name from a fixed allowlist, such as `CFrame`, `Color3`, `TweenInfo`, and `Vector3`, plus the Roblox classes
 
-A type whose value need not be a table is `any` in a nested position and gets no `type` alias. These are your own interfaces that extend a Roblox class, a Roblox datatype, or `Function`, callable types that also have members, `object`, `defined`, `{}`, and interfaces without members or with only symbol keys.
+A type whose value need not be a table is `any` in a nested position and gets no `type` alias. These are your own interfaces that extend a Roblox class, a Roblox datatype, or `Function`, mapped types over a Roblox class such as `Omit<Folder, "Name">`, callable types that also have named members, `object`, `defined`, `{}`, and interfaces without members or with only symbol keys.
 
 Sloptor writes callable types out in full too:
 
@@ -339,7 +339,7 @@ Luau can't say everything TypeScript can. Sloptor records each substitution belo
 
 - A tuple used as a value type, `[A, B]`, becomes `{ A | B }` and loses its positions, because Luau has packs only in parameter and return positions. A rest parameter typed by a tuple or a bare type parameter becomes `...any`.
 - Number literal types such as `1 | 2` and numeric enum members become `number`, because Luau has no number singletons. Template literal types become `string`, `bigint` becomes `number`, and `symbol` becomes `any`.
-- A type whose value need not be a table becomes `any`: an interface that extends a Roblox class, a Roblox datatype, or `Function`, a callable type that also has members, `object`, `defined`, `{}`, and an interface without members or with only symbol keys. In an intersection with a table type, `object`, `defined`, and `{}` add nothing, so `object & Foo` is `Foo`.
+- A type whose value need not be a table becomes `any`: an interface that extends a Roblox class, a Roblox datatype, or `Function`, a mapped type over a Roblox class such as `Omit<Folder, "Name">`, a callable type that also has named members, `object`, `defined`, `{}`, and an interface without members or with only symbol keys. In an intersection with a table type, `object`, `defined`, and `{}` add nothing, so `object & Foo` is `Foo`.
 - `LuaTuple<[A, B?]>` becomes `(A, B?)`. A Luau pack requires every element, so a short return must pass `undefined` explicitly. `LuaTuple<...> | undefined` becomes `...any`, and a `LuaTuple` outside a return position becomes `any`.
 - Sloptor drops generic constraints, because Luau has no `extends`. On class instances, it drops `readonly` and exposes private members, because the constructor writes through `self`.
 - Sloptor emits a type function only for what the translator can express. These constructs make the whole alias `any` under a loss comment:

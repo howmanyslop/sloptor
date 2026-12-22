@@ -1,5 +1,6 @@
 -- Compiled with sloptor v3.0.3
 type defined = any
+type IterableFunction<T> = () -> T
 -- Types whose value need not be a table: interfaces over userdata or a function,
 -- callables with members, `object`, and types every value satisfies. The calls in
 -- `uses` pass such values, so the analyzer rejects a spelling that is too narrow.
@@ -23,6 +24,11 @@ export type AnyObject = any
 export type AnyDefined = defined
 export type RigAlias = Rig
 export type CallableLiteral = any
+export type SymbolCallable = (x: number) -> number
+export type OmitFolder = any
+export type ReadonlyRig = any
+export type PartialFolder = any
+export type OmitRig = any
 local function rig(value: Rig): number
 	return value.Extra
 end
@@ -37,6 +43,9 @@ local function combined(value: Combined): string
 end
 local function datatypes(spot: Spot, link: Link, hit: Hit, path: Path_2): string
 	return spot.Label .. link.Label .. hit.Label .. path.Label
+end
+local function mapped(a: OmitFolder, b: any, c: any, d: OmitRig, e: any): number
+	return b.Extra + d.Extra
 end
 local function callable(fn: Callable): number
 	return fn(1) + fn.tag
@@ -105,6 +114,9 @@ export type Agent = {
 	WaypointSpacing: number?,
 	Costs: any,
 }
+-- A `Pick` without the marker member, and a brand that is not from Roblox.
+export type Picked = { Name: string }
+export type Branded = { _nominal_Branded: "Branded", a: number }
 export type Overloaded = ((value: number) -> string) & ((value: string) -> number)
 export type Counter = { count: number }
 local Counter = setmetatable({}, {
@@ -127,6 +139,13 @@ local function plain(a: Plain, b: PlainChild, c: Group, d: Agent): number
 end
 local function plainCallables(a: (x: number) -> number, b: Overloaded): number
 	return a(1) + b("x")
+end
+local function mappedTables(a: Picked, b: Branded, c: { read _nominal_Branded: "Branded", read a: number }): number
+	return b.a + c.a
+end
+-- A symbol key does not make the value a table.
+local function symbolCallables(a: IterableFunction<number>, b: SymbolCallable): number
+	return a() + b(1)
 end
 local function collections(a: { Plain }, b: { [string]: Plain }, c: Counter): number
 	local _exp = #a
@@ -254,6 +273,7 @@ local function uses(part: Part, handler: () -> number): ()
 	deepRig(part)
 	optional(part, nil, handler, 5)
 	optional()
+	mapped(part, part, part, part, part)
 	callable(handler)
 	anyObject(handler)
 	anyObject(part)
@@ -297,6 +317,9 @@ local function uses(part: Part, handler: () -> number): ()
 	}, {
 		Label = "x",
 	})
+	symbolCallables(handler, function(x: number): number
+		return x
+	end)
 	intersections({
 		a = 1,
 	}, {
@@ -339,6 +362,7 @@ return {
 	numberSlot = numberSlot,
 	combined = combined,
 	datatypes = datatypes,
+	mapped = mapped,
 	callable = callable,
 	callables = callables,
 	anyObject = anyObject,
@@ -359,6 +383,8 @@ return {
 	returnsDefined = returnsDefined,
 	plain = plain,
 	plainCallables = plainCallables,
+	mappedTables = mappedTables,
+	symbolCallables = symbolCallables,
 	collections = collections,
 	intersections = intersections,
 	opaqueIntersections = opaqueIntersections,

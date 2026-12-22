@@ -4,7 +4,7 @@ use rotor_tsrs::ast::SymbolFlags;
 use rotor_tsrs::checker::{ObjectFlags, TypeFlags};
 use rotor_tsrs::types::TypeCheck;
 
-use super::luautypes_builder::roblox_type_name;
+use super::luautypes_builder::{is_roblox_symbol, roblox_type_name};
 use super::luautypes_class::is_symbol_keyed_member;
 use crate::prelude::*;
 use crate::types::symbol_is_ambient;
@@ -13,9 +13,22 @@ use crate::types::symbol_is_ambient;
 /// for plain dictionaries have no such member.
 const NOMINAL_MEMBER_PREFIX: &str = "_nominal_";
 
-/// An interface that extends, at any depth, a Roblox userdata type or the global `Function`.
-/// Only the names of its bases decide, so members that a types package adds have no effect.
-pub fn extends_opaque_value(state: &mut State<'_>, t: P<Type>) -> bool {
+/// The loss reason for `object` and `Object`.
+pub const EVERY_OBJECT_REASON: &str = "functions and userdata are objects too, and Luau has no type for all of them";
+
+/// An object type whose value is userdata or a function. Either it has the marker member of a
+/// Roblox userdata type, inherited and mapped members included, or it is an interface that
+/// extends, at any depth, the global `Function` or a Roblox type that Luau can name: some of
+/// those, such as `RaycastResult`, have no marker.
+pub fn is_opaque_value(state: &mut State<'_>, t: P<Type>) -> bool {
+	if state
+		.ck()
+		.get_properties_of_type(t)
+		.iter()
+		.any(|&property| is_roblox_marker(property))
+	{
+		return true;
+	}
 	let mut pending: Vec<P<Symbol>> = t
 		.symbol()
 		.into_iter()
@@ -53,27 +66,25 @@ fn is_interface_symbol(symbol: P<Symbol>) -> bool {
 }
 
 fn is_opaque_base(state: &mut State<'_>, base: P<Type>) -> bool {
-	if symbol_is_ambient(state, base, &["Function"]) {
-		return true;
-	}
-	TypeCheck::Roblox.check(state, base)
-		&& (!roblox_type_name(state, base).is_empty()
-			|| state
-				.ck()
-				.get_properties_of_type(base)
-				.iter()
-				.any(|property| property.name().starts_with(NOMINAL_MEMBER_PREFIX)))
+	symbol_is_ambient(state, base, &["Function"]) || !roblox_type_name(state, base).is_empty()
 }
 
-/// A callable type that also has members, so its value can be a table with `__call`. The
-/// `prototype` that an interface gets from the global `Function` is not a member of the value.
+/// A property that marks a Roblox userdata type. Mapped types such as `Omit<Folder, "Name">` keep
+/// the declarations of the properties they map, so the marker shows there too.
+fn is_roblox_marker(property: P<Symbol>) -> bool {
+	property.name().starts_with(NOMINAL_MEMBER_PREFIX) && is_roblox_symbol(property)
+}
+
+/// A callable type that also has members, so its value can be a table with `__call`. Symbol keys
+/// do not count: `IterableFunction` has one and its value is a plain function. The `prototype`
+/// that an interface gets from the global `Function` is not a member of the value either.
 pub fn callable_has_members(state: &mut State<'_>, t: P<Type>) -> bool {
 	!state.ck().get_index_infos_of_type(t).is_empty()
 		|| state
 			.ck()
 			.get_properties_of_type(t)
 			.iter()
-			.any(|property| property.name() != "prototype")
+			.any(|property| property.name() != "prototype" && !is_symbol_keyed_member(property.name()))
 }
 
 /// A type that every object satisfies: `object`, `Object`, and an object type without signatures
@@ -91,10 +102,7 @@ pub fn accepts_every_object(state: &mut State<'_>, t: P<Type>) -> bool {
 	}
 	if t.symbol()
 		.is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Class))
-		|| [TypeCheck::Roblox, TypeCheck::Array, TypeCheck::Map, TypeCheck::Set]
-			.iter()
-			.any(|check| check.check(state, t))
-		|| symbol_is_ambient(state, t, &["Function"])
+		|| TypeCheck::Roblox.check(state, t)
 	{
 		return false;
 	}
@@ -110,5 +118,14 @@ pub fn accepts_every_object(state: &mut State<'_>, t: P<Type>) -> bool {
 			.get_index_infos_of_type(t)
 			.iter()
 			.all(|info| info.key_type().flags().intersects(TypeFlags::ESSymbolLike))
-		&& !extends_opaque_value(state, t)
+}
+
+/// Whether an intersection can leave out `member`, a type that every object satisfies, next to
+/// any other type and not only next to tables: an unnamed `{}` in an alias body, or an unnamed
+/// type with only symbol keys, is a brand.
+pub fn is_brand_member(state: &mut State<'_>, member: P<Type>, named: bool, in_alias_body: bool) -> bool {
+	!named
+		&& member.flags().intersects(TypeFlags::Object)
+		&& !symbol_is_ambient(state, member, &["Object"])
+		&& (in_alias_body || !state.ck().get_properties_of_type(member).is_empty())
 }

@@ -17,6 +17,7 @@ use super::luautypes::{
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
 use super::luautypes_builder::declared_type_parameters;
+use super::luautypes_opaque::EVERY_OBJECT_REASON;
 use super::luautypes_typefunction_prelude::{
 	HELPER_DISTRIBUTE, HELPER_INDEX_OF, HELPER_JOIN, HELPER_KEYS, HELPER_RETURN_OF, HELPER_TEMPLATE,
 	HELPER_WITHOUT_NIL, LUAU_TYPES_PRELUDE_NAMES, TYPE_FUNCTION_HELPER_ORDER, require_prelude, tf_and, tf_array,
@@ -510,7 +511,7 @@ impl Translator<'_, '_> {
 					FidelityLossKind::Unspellable,
 					"object".to_owned(),
 					NATIVE_TYPE_ANY,
-					"functions and userdata are objects too, and Luau has no type for all of them",
+					EVERY_OBJECT_REASON,
 				);
 				Some(tf_types(&mut self.s.ast, "any"))
 			}

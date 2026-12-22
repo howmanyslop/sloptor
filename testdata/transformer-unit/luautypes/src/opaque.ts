@@ -71,6 +71,21 @@ export type RigAlias = Rig;
 
 export type CallableLiteral = { (x: number): number; tag: number };
 
+export interface SymbolCallable {
+	(x: number): number;
+	[hidden]?: number;
+}
+
+export type OmitFolder = Omit<Folder, "Name">;
+
+export type ReadonlyRig = Readonly<Rig>;
+
+export type PartialFolder = Partial<Folder>;
+
+export interface OmitRig extends Omit<Folder, "Name"> {
+	Extra: number;
+}
+
 export function rig(value: Rig): number {
 	return value.Extra;
 }
@@ -89,6 +104,10 @@ export function combined(value: Combined): string {
 
 export function datatypes(spot: Spot, link: Link, hit: Hit, path: Path): string {
 	return spot.Label + link.Label + hit.Label + path.Label;
+}
+
+export function mapped(a: OmitFolder, b: ReadonlyRig, c: PartialFolder, d: OmitRig, e: Omit<Folder, "Name">): number {
+	return b.Extra + d.Extra;
 }
 
 export function callable(fn: Callable): number {
@@ -180,6 +199,14 @@ export interface Agent extends AgentParameters {
 	Label: string;
 }
 
+// A `Pick` without the marker member, and a brand that is not from Roblox.
+export type Picked = Pick<Folder, "Name">;
+
+export interface Branded {
+	_nominal_Branded: "Branded";
+	a: number;
+}
+
 export interface Overloaded {
 	(value: number): string;
 	(value: string): number;
@@ -195,6 +222,15 @@ export function plain(a: Plain, b: PlainChild, c: Group, d: Agent): number {
 
 export function plainCallables(a: (x: number) => number, b: Overloaded): number {
 	return a(1) + b("x");
+}
+
+export function mappedTables(a: Picked, b: Branded, c: Readonly<Branded>): number {
+	return b.a + c.a;
+}
+
+// A symbol key does not make the value a table.
+export function symbolCallables(a: IterableFunction<number>, b: SymbolCallable): number {
+	return a() + b(1);
 }
 
 export function collections(a: Plain[], b: Map<string, Plain>, c: Counter): number {
@@ -221,6 +257,7 @@ export function uses(part: Part, handler: () => number): void {
 	deepRig(part as DeepRig);
 	optional(part as Rig, undefined, handler, 5);
 	optional();
+	mapped(part as never, part as Rig, part as never, part as never, part as never);
 	callable(handler as never as Callable);
 	anyObject(handler);
 	anyObject(part);
@@ -242,6 +279,7 @@ export function uses(part: Part, handler: () => number): void {
 	fields({ a: part as Rig, b: handler as never as Callable, c: handler, d: 5 });
 	constrained(handler, part as Rig);
 	plain({ a: 1 }, { a: 1, b: "x" }, { name: "x", mask: 1, Retries: 1 }, { Label: "x" });
+	symbolCallables(handler as never, (x) => x);
 	intersections({ a: 1 }, { a: 1 }, { a: 1 } as Keyed & Plain, { a: 1, c: 1 });
 }
 

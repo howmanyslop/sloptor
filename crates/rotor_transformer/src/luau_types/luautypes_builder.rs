@@ -20,7 +20,9 @@ use super::luautypes::{
 	TypePosition, any_function, any_table, any_type, is_any_type,
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
-use super::luautypes_opaque::{accepts_every_object, callable_has_members, extends_opaque_value};
+use super::luautypes_opaque::{
+	EVERY_OBJECT_REASON, accepts_every_object, callable_has_members, is_brand_member, is_opaque_value,
+};
 use super::nativetypes::{
 	NATIVE_TYPE_BOOLEAN, NATIVE_TYPE_NIL, NATIVE_TYPE_NUMBER, NATIVE_TYPE_STRING, NativeTypeKind,
 	get_native_type_parameter_name,
@@ -260,18 +262,14 @@ impl Builder<'_, '_> {
 	pub fn build_intersection(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
 		let mut members: Vec<BuiltType> = Vec::new();
 		let mut outer_generic = false;
-		let mut dropped = false;
+		let mut rest_must_be_tables = false;
 		for &intersection_member in t.types() {
 			let built = self.build(intersection_member, ctx);
 			outer_generic = outer_generic || built.outer_generic;
 			if accepts_every_object(self.s, intersection_member) {
-				// An alias body's own `{}` and a member with nothing but symbol keys are left out
-				// next to any type, the others only next to tables.
-				let inline = is_any_type(&self.s.ast, built.node)
-					&& intersection_member.flags().intersects(TypeFlags::Object)
-					&& !symbol_is_ambient(self.s, intersection_member, &["Object"]);
-				let symbol_keyed = !self.s.ck().get_properties_of_type(intersection_member).is_empty();
-				dropped |= !(inline && (symbol_keyed || ctx.position == TypePosition::AliasBody));
+				let named = !is_any_type(&self.s.ast, built.node);
+				let in_alias_body = ctx.position == TypePosition::AliasBody;
+				rest_must_be_tables |= !is_brand_member(self.s, intersection_member, named, in_alias_body);
 				continue;
 			}
 			members.push(built);
@@ -281,11 +279,11 @@ impl Builder<'_, '_> {
 				let any = any_type(self.ast());
 				return self.finish(any, outer_generic);
 			}
-			1 if !dropped || members[0].kind == NativeTypeKind::Table => return members[0],
+			1 if !rest_must_be_tables || members[0].kind == NativeTypeKind::Table => return members[0],
 			_ => {}
 		}
 		let tables = members.iter().all(|member| member.kind == NativeTypeKind::Table);
-		let functions = !dropped && members.iter().all(|member| member.kind == NativeTypeKind::Function);
+		let functions = !rest_must_be_tables && members.iter().all(|member| member.kind == NativeTypeKind::Function);
 		if !tables && !functions {
 			let any = any_type(self.ast());
 			let node = self.lose(
@@ -827,14 +825,9 @@ impl Builder<'_, '_> {
 			let node = self.build_callable(t, None, ctx);
 			return self.finish(node, false);
 		}
-		if extends_opaque_value(self.s, t) {
+		if is_opaque_value(self.s, t) {
 			let node = self.opaque(t, ctx, "the value is userdata or a function, not a table");
 			return self.finish(node, false);
-		}
-		if self.s.ck().get_properties_of_type(t).is_empty() && self.s.ck().get_index_infos_of_type(t).is_empty() {
-			// `{}` admits primitives too, declared or not.
-			let any = any_type(self.ast());
-			return self.finish(any, false);
 		}
 		if let Some(&entry) = self.b().anonymous.get(&t)
 			&& !self.b().entry(entry).building
@@ -855,7 +848,8 @@ impl Builder<'_, '_> {
 			.get::<TypeTable>(table)
 			.is_some_and(|table| self.s.ast.list_is_empty(table.fields))
 		{
-			// Only symbol keys, which Luau cannot name: nothing says that the value is a table.
+			// `{}`, declared or not, admits primitives too, and Luau cannot name symbol keys:
+			// nothing says that the value is a table.
 			let any = any_type(self.ast());
 			return self.finish(any, false);
 		}
@@ -1568,8 +1562,6 @@ impl Builder<'_, '_> {
 		}
 	}
 }
-
-const EVERY_OBJECT_REASON: &str = "functions and userdata are objects too, and Luau has no type for all of them";
 
 /// What `kindOf` reads off a node.
 enum NodeShape {

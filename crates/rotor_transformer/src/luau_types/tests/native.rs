@@ -654,6 +654,7 @@ fn native_files_leave_opaque_values_unannotated() {
 			"local function numberSlot(value, slot): number\n",
 			"local function combined(value): string\n",
 			"local function datatypes(spot, link, hit, path): string\n",
+			"local function mapped(a, b, c, d, e): number\n",
 			"local function callable(fn): number\n",
 			"local function callables(a, b, c): number\n",
 			"local function anyObject(value): boolean\n",
@@ -696,6 +697,10 @@ fn native_files_leave_opaque_values_unannotated() {
 		"AnyDefined",
 		"RigAlias",
 		"CallableLiteral",
+		"OmitFolder",
+		"ReadonlyRig",
+		"PartialFolder",
+		"OmitRig",
 	] {
 		for start in [format!("type {name} ="), format!("type {name}<")] {
 			assert!(!got.contains(&start), "{name} must have no type statement:\n{got}");
@@ -716,6 +721,8 @@ fn native_files_keep_types_next_to_opaque_values() {
 			"type Agent = { Label: string, ",
 			"local function plain(a: Plain, b: PlainChild, c: Request, d: Agent): number\n",
 			"local function plainCallables(a: (x: number) -> number, b: (...any) -> ...any): number\n",
+			"local function mappedTables(a: Picked, b: Branded, c: { _nominal_Branded: \"Branded\", a: number }): number\n",
+			"local function symbolCallables(a: () -> number, b: (x: number) -> number): number\n",
 			"local function collections(a: { Plain }, b: { [string]: Plain }, c): number\n",
 			"local function intersections(a: Plain, b: Plain, c: Plain, d): number\n",
 			"local function literalBrand(a, b: string): number\n",
