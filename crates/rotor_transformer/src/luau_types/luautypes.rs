@@ -282,8 +282,8 @@ pub struct Expansion {
 	pub(crate) t: P<Type>,
 	/// The declaration `t` instantiates (`generic_identity`).
 	pub(crate) symbol: Option<P<Symbol>>,
-	/// The function signatures around `t`.
-	pub(crate) signatures: usize,
+	/// The number of function signatures around `t`.
+	pub(crate) signature_depth: usize,
 }
 
 /// The object types an annotation is writing in place, to find a generic that contains new
@@ -292,10 +292,10 @@ pub struct Expansion {
 pub struct Expansions {
 	/// Outermost first.
 	pub(crate) types: Vec<Expansion>,
-	/// The function signatures around the current type.
-	pub(crate) signatures: usize,
-	/// The repeats reached through data fields in the current annotation.
-	pub(crate) data_repeats: usize,
+	/// The number of function signatures around the current type.
+	pub(crate) signature_depth: usize,
+	/// The repeats counted against `NATIVE_REPEAT_LIMIT` in the current annotation.
+	pub(crate) repeats: usize,
 }
 
 /// `typeBuilder`: maps checker types to Luau type nodes for one file.

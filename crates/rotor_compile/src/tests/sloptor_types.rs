@@ -1,5 +1,6 @@
 //! `packages/sloptor-types` installed as `@rbxts/compiler-types`, the way the npm alias installs
-//! it: the `using` declarations and the iteration arity come from the files on disk.
+//! it: the `using` declarations and the iteration arity come from the files on disk. The native
+//! `Promise` test also runs against the stock `@rbxts/compiler-types`.
 
 use std::fs;
 use std::path::Path;
@@ -33,8 +34,9 @@ fn aliased_package_type_checks_using_and_spreads() {
 	assert!(files.contains_key("out/main.luau"), "no output: {:?}", files.keys());
 }
 
-/// `Promise` is written in place in a `//!native` file, and each of its generic methods returns
-/// a new instantiation of it.
+/// Asserts that a `//!native` file with `Promise` in a parameter and in a return type compiles,
+/// that each `Promise` gets a table alias, and that the output stays small. `Promise` is written
+/// in place there, and each of its generic methods returns a new instantiation of it.
 fn assert_native_promises_compile(compiler_types: &Path) {
 	let temp = model_project(compiler_types);
 	temp.write(
