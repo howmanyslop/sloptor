@@ -276,12 +276,36 @@ impl TypeAliasEntry {
 	}
 }
 
+/// One object type being written in place.
+#[derive(Clone, Copy, Debug)]
+pub struct Expansion {
+	pub(crate) t: P<Type>,
+	/// The declaration `t` instantiates (`generic_identity`).
+	pub(crate) symbol: Option<P<Symbol>>,
+	/// The number of function signatures around `t`.
+	pub(crate) signature_depth: usize,
+}
+
+/// The object types an annotation is writing in place, to find a generic that contains new
+/// instantiations of itself.
+#[derive(Debug, Default)]
+pub struct Expansions {
+	/// Outermost first.
+	pub(crate) types: Vec<Expansion>,
+	/// The number of function signatures around the current type.
+	pub(crate) signature_depth: usize,
+	/// The repeats counted against `NATIVE_REPEAT_LIMIT` in the current annotation.
+	pub(crate) repeats: usize,
+}
+
 /// `typeBuilder`: maps checker types to Luau type nodes for one file.
 #[derive(Debug, Default)]
 pub struct TypeBuilder {
 	pub(crate) spelling: Spelling,
 	/// The anonymous object types being spelled, for cycle detection.
 	pub(crate) stack: Vec<P<Type>>,
+	/// The object types being written in place, for recursive generic detection.
+	pub(crate) expansions: Expansions,
 	pub(crate) losses: Vec<FidelityLoss>,
 	/// `Origins`: every node spelled from a TS symbol, to that symbol.
 	pub(crate) origins: HashMap<NodeId, SymKey>,

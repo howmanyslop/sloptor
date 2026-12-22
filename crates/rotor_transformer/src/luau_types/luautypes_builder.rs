@@ -16,13 +16,13 @@ use rotor_tsrs::checker::{
 use rotor_tsrs::types::TypeCheck;
 
 use super::luautypes::{
-	AliasPlacement, Builder, BuiltType, EntryId, FidelityLossKind, Spelling, SymKey, TypeAliasEntry, TypeContext,
-	TypePosition, any_function, any_table, any_type, is_any_type,
+	AliasPlacement, Builder, BuiltType, EntryId, Expansion, FidelityLossKind, Spelling, SymKey, TypeAliasEntry,
+	TypeContext, TypePosition, any_function, any_table, any_type, is_any_type,
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
 use super::nativetypes::{
-	NATIVE_TYPE_BOOLEAN, NATIVE_TYPE_NIL, NATIVE_TYPE_NUMBER, NATIVE_TYPE_STRING, NativeTypeKind,
-	get_native_type_parameter_name,
+	NATIVE_TYPE_BOOLEAN, NATIVE_TYPE_MAX_DEPTH, NATIVE_TYPE_NIL, NATIVE_TYPE_NUMBER, NATIVE_TYPE_STRING,
+	NativeTypeKind, get_native_type_parameter_name,
 };
 use super::nativetypes_alias::{get_native_roblox_type_name, is_native_vector_type_name};
 use super::{pop_type_generics, push_type_generics};
@@ -32,6 +32,12 @@ use crate::types::{get_type_arguments, is_undefined_type_check, symbol_is_ambien
 
 /// `luauTypeMaxDepth`: the hard guard on nested build calls.
 pub const LUAU_TYPE_MAX_DEPTH: usize = 64;
+
+/// How many repeats of generics one annotation of a `//!native` file writes in place, counted
+/// over all its generics and branches ([`Builder::should_stop_expansion`]). A single recursive
+/// field stops at [`LUAU_TYPE_MAX_DEPTH`], far below the limit. With two or more such fields
+/// the repeats multiply at each level, and only this limit ends the build in practice.
+const NATIVE_REPEAT_LIMIT: usize = 4096;
 
 /// `luauRobloxExtraTypeNames`: Roblox types outside the native allowlist that Luau's
 /// definitions still name directly.
@@ -589,6 +595,7 @@ impl Builder<'_, '_> {
 		push_type_generics(self.s, names, true);
 		let saved_depth = core::mem::take(&mut self.b().depth);
 		let saved_stack = core::mem::take(&mut self.b().stack);
+		let saved_expansions = core::mem::take(&mut self.b().expansions);
 		let losses_before = self.b().losses.len();
 		let alias_generics = self.alias_generics(entry, declaration);
 		self.b().entry_mut(entry).generics = alias_generics;
@@ -608,6 +615,7 @@ impl Builder<'_, '_> {
 		self.b().entry_mut(entry).losses.extend(attributed);
 		self.b().depth = saved_depth;
 		self.b().stack = saved_stack;
+		self.b().expansions = saved_expansions;
 		pop_type_generics(self.s);
 
 		let generics = {
@@ -724,8 +732,7 @@ impl Builder<'_, '_> {
 	/// `robloxEnumReference`: a Roblox enum type or one of its items as the qualified
 	/// `Enum.Material`: Luau names the enum, never a single item.
 	fn roblox_enum_reference(&mut self, t: P<Type>) -> Option<NodeId> {
-		let symbol = t.alias().and_then(|alias| alias.symbol()).or_else(|| t.symbol());
-		let symbol = symbol.filter(|&symbol| is_roblox_symbol(symbol))?;
+		let symbol = generic_identity(t).filter(|&symbol| is_roblox_symbol(symbol))?;
 		let mut current = Some(symbol);
 		while let Some(this) = current
 			&& let Some(parent) = this.parent()
@@ -802,7 +809,7 @@ impl Builder<'_, '_> {
 			return self.build_class_instance(t, ctx);
 		}
 		if !construct_signatures.is_empty() {
-			return self.build_class_value(t, ctx);
+			return self.expand(t, any_table, |builder| builder.build_class_value(t, ctx));
 		}
 		if !self.s.ck().get_call_signatures(t).is_empty() {
 			if !self.s.ck().get_properties_of_type(t).is_empty() {
@@ -815,8 +822,10 @@ impl Builder<'_, '_> {
 					"properties of a callable object are dropped",
 				);
 			}
-			let node = self.build_callable(t, None, ctx);
-			return self.finish(node, false);
+			return self.expand(t, any_function, |builder| {
+				let node = builder.build_callable(t, None, ctx);
+				builder.finish(node, false)
+			});
 		}
 		if self.s.ck().get_properties_of_type(t).is_empty() && self.s.ck().get_index_infos_of_type(t).is_empty() {
 			// `{}` admits primitives too, so only a declared empty interface keeps the empty
@@ -835,6 +844,11 @@ impl Builder<'_, '_> {
 			let reference = self.anonymous_reference(entry);
 			return self.finish(reference, false);
 		}
+		self.expand(t, any_table, |builder| builder.build_object_table(t, ctx))
+	}
+
+	/// A plain object type as its table, or as the synthesized alias of a recursive one.
+	fn build_object_table(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
 		let Some(table) = self.build_table(t, ctx) else {
 			// `t` is on the stack: a cycle through an anonymous type, which only a synthesized
 			// alias can spell.
@@ -842,7 +856,7 @@ impl Builder<'_, '_> {
 			let reference = self.anonymous_reference(entry);
 			return self.finish(reference, false);
 		};
-		if let Some(symbol) = symbol
+		if let Some(symbol) = t.symbol()
 			&& symbol
 				.flags()
 				.intersects(SymbolFlags::Interface | SymbolFlags::Enum | SymbolFlags::Class)
@@ -851,6 +865,101 @@ impl Builder<'_, '_> {
 		}
 		let node = self.finish_anonymous_alias(t, table);
 		self.finish(node, false)
+	}
+
+	/// Writes `t` in place with `build`, or as `fallback` when the expansion must stop at `t`.
+	fn expand(
+		&mut self,
+		t: P<Type>,
+		fallback: fn(&mut Ast) -> NodeId,
+		build: impl FnOnce(&mut Self) -> BuiltType,
+	) -> BuiltType {
+		if self.should_stop_expansion(t) {
+			// Not recorded as a fidelity loss: only the native spelling stops here, and its
+			// losses are never reported.
+			let node = fallback(self.ast());
+			return self.finish(node, false);
+		}
+		let expansions = &mut self.b().expansions;
+		if expansions.types.is_empty() {
+			expansions.repeats = 0;
+		}
+		expansions.types.push(Expansion {
+			t,
+			symbol: generic_identity(t),
+			signature_depth: expansions.signature_depth,
+		});
+		let result = build(self);
+		self.b().expansions.types.pop();
+		result
+	}
+
+	/// Whether the build must stop at `t`, a repeat of a generic that is already being written.
+	/// The native spelling writes generics in place, and each instantiation is a different type,
+	/// so `stack` alone finds no cycle.
+	///
+	/// - Through a function signature, a named generic stops at its first repeat, unless the
+	///   repeat brings no new type argument. Then the instantiations are finite and can reach an
+	///   exact cycle, which gets an alias.
+	/// - All other repeats are counted against [`NATIVE_REPEAT_LIMIT`], because native code reads
+	///   data fields. Past the limit, only types that the native policy discards for their depth
+	///   stop.
+	/// - Exception: an unnamed literal reached through a signature stops when it repeats deeper than
+	///   [`NATIVE_TYPE_MAX_DEPTH`], or past the limit.
+	///
+	/// Each call that finds a counted repeat uses up one of the limit, so call this once for
+	/// each expansion.
+	fn should_stop_expansion(&mut self, t: P<Type>) -> bool {
+		if self.spelling() != Spelling::Native || self.b().stack.contains(&t) {
+			return false;
+		}
+		let Some(symbol) = generic_identity(t) else {
+			return false;
+		};
+		let mut ancestors = 0;
+		let mut through_signature = false;
+		let mut exact_repeat = false;
+		let mut known_arguments = Vec::new();
+		for index in 0..self.b().expansions.types.len() {
+			let ancestor = self.b().expansions.types[index];
+			if ancestor.symbol != Some(symbol) {
+				continue;
+			}
+			let arguments = instantiation_arguments(self.s, ancestor.t);
+			// The inner `Box<number>` of `Box<Box<number>>` is an argument that the source
+			// wrote, not a type that `Box` made: it is no repeat, and it is not counted.
+			if ancestor.t != t && arguments.contains(&t) {
+				return false;
+			}
+			ancestors += 1;
+			through_signature |= ancestor.signature_depth < self.b().expansions.signature_depth;
+			exact_repeat |= ancestor.t == t;
+			known_arguments.extend_from_slice(arguments);
+		}
+		if ancestors == 0 {
+			return false;
+		}
+		// An unnamed literal shares its symbol with the same member of a nested generic, so one
+		// repeat does not show recursion.
+		let named = t.alias().is_some() || symbol.flags().intersects(SymbolFlags::Interface | SymbolFlags::Class);
+		if through_signature && named {
+			// Only a callable can be an exact repeat here: `stack` holds the tables.
+			let finite = instantiation_arguments(self.s, t).iter().all(|argument| {
+				known_arguments.contains(argument)
+					|| argument.flags().intersects(TypeFlags::Intrinsic | TypeFlags::Boolean)
+			});
+			if exact_repeat || !finite {
+				return true;
+			}
+		}
+		let expansions = &mut self.b().expansions;
+		expansions.repeats += 1;
+		let past_limit = expansions.repeats > NATIVE_REPEAT_LIMIT;
+		if through_signature && !named {
+			return past_limit || ancestors > NATIVE_TYPE_MAX_DEPTH;
+		}
+		// Each expansion is at least one level of the policy's depth.
+		past_limit && expansions.types.len() > NATIVE_TYPE_MAX_DEPTH
 	}
 
 	/// `buildArray`: `T[]` as `{ T }`, `ReadonlyArray<T>` as `{ read T }`, a tuple as an array
@@ -1209,7 +1318,9 @@ impl Builder<'_, '_> {
 		let generics = self.signature_generics(signature);
 		let names: Vec<String> = generics.iter().map(|generic| generic.name.clone()).collect();
 		push_type_generics(self.s, names, false);
+		self.b().expansions.signature_depth += 1;
 		let function = self.build_signature_body(signature, receiver, ctx, generics);
+		self.b().expansions.signature_depth -= 1;
 		pop_type_generics(self.s);
 		function
 	}
@@ -1550,6 +1661,17 @@ impl Builder<'_, '_> {
 			Spelling::Native => Some(self.native_spell_class_value(t)),
 		}
 	}
+}
+
+/// The declaration `t` instantiates: its alias's symbol, else its own.
+fn generic_identity(t: P<Type>) -> Option<P<Symbol>> {
+	t.alias().and_then(|alias| alias.symbol()).or_else(|| t.symbol())
+}
+
+/// The type arguments `t` was instantiated with, through its alias when it has one.
+fn instantiation_arguments(state: &mut State<'_>, t: P<Type>) -> &'static [P<Type>] {
+	t.alias()
+		.map_or_else(|| get_type_arguments(state, t), |alias| alias.type_arguments())
 }
 
 /// What `kindOf` reads off a node.

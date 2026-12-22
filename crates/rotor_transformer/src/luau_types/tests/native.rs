@@ -421,6 +421,110 @@ fn native_files_annotate_recursive_generic_cache() {
 	);
 }
 
+/// Each generic method returns a new instantiation, so an exact-type cycle check never stops.
+#[test]
+fn native_files_stop_generics_that_recurse_through_signatures() {
+	let got = render_native("src/nativerecursion.ts");
+	require_contains(
+		&got,
+		&[
+			"local function twoMethods(x: { a: <R>(f: (value: number) -> R) -> { [any]: any }, b: <R>(f: (value: number) -> R) -> { [any]: any } }): ()\n",
+			"local function twoCallbacks(x: { f: (a: (...any) -> ...any, b: (...any) -> ...any) -> (...any) -> ...any }): ()\n",
+			"local function classValue(x: { new: () -> { a: { [any]: any }, b: { [any]: any } }, s: number }): ()\n",
+		],
+	);
+}
+
+/// Native code reads data fields, so they stay typed down to the native depth.
+#[test]
+fn native_files_keep_the_fields_of_recursive_generic_data() {
+	let got = render_native("src/nativerecursion.ts");
+	let mut branching = "{ [any]: any }".to_owned();
+	for value in [
+		"{ [any]: any }",
+		"{ { [any]: any } }",
+		"{ { number } }",
+		"{ number }",
+		"number",
+	] {
+		branching = format!("{{ v: {value}, a: {branching}, b: {branching} }}");
+	}
+	require_contains(
+		&got,
+		&[
+			"local function linearData(x: { v: number, a: { v: { number }, a: { v: { { number } }, a: { v: { { [any]: any } }, a: { v: { [any]: any }, a: { [any]: any } } } } } }): ()\n",
+			"type Anonymous_1 = { v: number, n: { v: \"b\", n: { v: number, n: { v: \"d\", n: { v: number, n: { v: \"f\", n: Anonymous_1 } } } } } }\n",
+			"local function rotation(x: Anonymous_1): ()\n",
+			&format!("local function branchingData(x: {branching}): ()\n"),
+		],
+	);
+}
+
+/// A generic that is its own type argument is not recursive, and its unnamed members share
+/// their symbols with those of the inner instantiation. A conditional that resolves to a
+/// literal is recursive with nothing but such a symbol.
+#[test]
+fn native_files_tell_nested_generics_from_recursive_ones() {
+	let got = render_native("src/nativerecursion.ts");
+	let inner = "{ v: number, get: () -> number, map: (f: (v: number) -> number) -> () }";
+	let mut resolved = "{ [any]: any }".to_owned();
+	for value in ["{ [any]: any }", "{ number }", "number"] {
+		resolved = format!("{{ v: {value}, a: () -> {resolved}, b: () -> {resolved} }}");
+	}
+	require_contains(
+		&got,
+		&[
+			&format!(
+				"local function nestedBoxes(x: {{ v: {inner}, get: () -> {inner}, map: (f: (v: {inner}) -> {inner}) -> () }}): ()\n"
+			),
+			&format!("local function resolvedConditional(x: {resolved}): ()\n"),
+		],
+	);
+}
+
+/// A repeat with no new type arguments reaches an exact cycle, so its alias keeps the fields
+/// that a type written in place would lose to the depth policy.
+#[test]
+fn native_files_alias_generics_that_repeat_with_known_arguments() {
+	let got = render_native("src/nativerecursion.ts");
+	let deep = |value: &str| format!("deep: {{ l2: {{ l3: {{ l4: {{ l5: {{ v: {value} }} }} }} }} }}");
+	let (number, string) = (deep("number"), deep("string"));
+	require_contains(
+		&got,
+		&[
+			"type Anonymous_2 = { a: number, swap: () -> { a: string, swap: () -> Anonymous_2 } }\n",
+			"local function deepSwap(x: { p: { q: { r: { t: { s: Anonymous_2 } } } } }): ()\n",
+			&format!("type Anonymous_3 = {{ {number}, swap: () -> {{ {string}, swap: () -> Anonymous_3 }} }}\n"),
+			"local function deepField(x: Anonymous_3): ()\n",
+			&format!("type Anonymous_4 = {{ {number}, other: () -> {{ {string}, other: () -> Anonymous_4 }} }}\n"),
+			"local function toggle(x: Anonymous_4): ()\n",
+		],
+	);
+}
+
+/// All the fields of an annotation share one repeat limit, which must leave room for these.
+#[test]
+fn native_files_keep_data_fields_that_share_the_repeat_limit() {
+	let got = render_native("src/nativerecursion.ts");
+	let mut rotation = "Anonymous_6".to_owned();
+	for value in [
+		"number", "\"h\"", "number", "\"f\"", "number", "\"d\"", "number", "\"b\"", "number",
+	] {
+		rotation = format!("{{ v: {value}, n: {rotation}, m: {rotation} }}");
+	}
+	require_contains(
+		&got,
+		&[
+			"type Anonymous_5 = { v: number, n: { v: \"b\", n: { v: number, n: { v: \"d\", n: { v: number, n: { v: \"f\", n: { v: number, n: Anonymous_5 } } } } } } }\n",
+			", r: Anonymous_5 }): ()\n",
+			&format!("type Anonymous_6 = {rotation}\n"),
+			"local function branchingRotation(x: Anonymous_6): ()\n",
+			// Five aliases in a cycle: the limit must also end recursion that repeats each one rarely.
+			"local function branchingCycle(x: { x: { x: { ",
+		],
+	);
+}
+
 #[test]
 fn files_without_native_directive_are_not_annotated() {
 	let got = render_native("src/nonative.ts");
