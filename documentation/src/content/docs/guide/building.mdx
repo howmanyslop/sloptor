@@ -148,7 +148,9 @@ Sloptor follows table types into nested members, so `Map<string, number[]>` beco
 
 - `boolean`, plus string and boolean literals such as `there: "there"` and `flag: false`. `true | false` is just `boolean`, and `true | false | undefined` is `boolean?`.
 - function types
-- Roblox types by name from a fixed allowlist, such as `CFrame`, `Color3`, `TweenInfo`, and `Vector3`, plus interfaces that extend `Instance`
+- Roblox types by name from a fixed allowlist, such as `CFrame`, `Color3`, `TweenInfo`, and `Vector3`, plus the Roblox classes
+
+A type whose value need not be a table is `any` in a nested position and gets no `type` alias. These are your own interfaces that extend a Roblox class, a Roblox datatype, or `Function`, callable types that also have members, `object`, `defined`, `{}`, and interfaces without members or with only symbol keys.
 
 Sloptor writes callable types out in full too:
 
@@ -168,7 +170,7 @@ Luau tags top-level parameters, so their policy is narrower. Sloptor annotates o
 - function types
 - the function's own generics
 
-It leaves these unannotated: `boolean` and boolean literals, Roblox datatypes and `Instance`s, class instances, unions that mix a table with a non-table, and a bare generic from an enclosing function. The last case matters, because Luau only tags a bare generic name as `any` when the annotated function declares that generic. Luau tags an outer function's generic as userdata, and the native entry guard would fail on every call.
+It leaves these unannotated: `boolean` and boolean literals, Roblox datatypes and `Instance`s, class instances, the types above whose value need not be a table, unions that mix a table with a non-table, and a bare generic from an enclosing function. The last case matters, because Luau only tags a bare generic name as `any` when the annotated function declares that generic. Luau tags an outer function's generic as userdata, and the native entry guard would fail on every call.
 
 A parameter that callers may omit becomes optional. A `?` marker, a default value, or `undefined` in the type all emit `T?` and cost one extra nil check in native code. `self`, `this`, rest parameters, and destructured parameters stay unannotated, as do async functions and generators. An overloaded callable passed as a parameter keeps the `(...any) -> ...any` fallback, and the argument still gets an entry guard.
 
@@ -337,6 +339,7 @@ Luau can't say everything TypeScript can. Sloptor records each substitution belo
 
 - A tuple used as a value type, `[A, B]`, becomes `{ A | B }` and loses its positions, because Luau has packs only in parameter and return positions. A rest parameter typed by a tuple or a bare type parameter becomes `...any`.
 - Number literal types such as `1 | 2` and numeric enum members become `number`, because Luau has no number singletons. Template literal types become `string`, `bigint` becomes `number`, and `symbol` becomes `any`.
+- A type whose value need not be a table becomes `any`: an interface that extends a Roblox class, a Roblox datatype, or `Function`, a callable type that also has members, `object`, `defined`, `{}`, and an interface without members or with only symbol keys. In an intersection with a table type, `object`, `defined`, and `{}` add nothing, so `object & Foo` is `Foo`.
 - `LuaTuple<[A, B?]>` becomes `(A, B?)`. A Luau pack requires every element, so a short return must pass `undefined` explicitly. `LuaTuple<...> | undefined` becomes `...any`, and a `LuaTuple` outside a return position becomes `any`.
 - Sloptor drops generic constraints, because Luau has no `extends`. On class instances, it drops `readonly` and exposes private members, because the constructor writes through `self`.
 - Sloptor emits a type function only for what the translator can express. These constructs make the whole alias `any` under a loss comment:

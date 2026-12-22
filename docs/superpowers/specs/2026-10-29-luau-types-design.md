@@ -105,9 +105,10 @@ Pinned by `luautypes_builder_test.go` over `testdata/luautypes/src/*.ts`.
 | number literals, `bigint` | `number`; `1 \| 2` is `number`, `"a" \| 1` is `"a" \| number` | NumberLiteral, BigInt |
 | template literal | `string` | TemplateLiteral |
 | `symbol`, symbol-keyed members | `any`; the member is skipped | SymbolKey |
-| `object`, `{}` | `{ [any]: any }`, `any` | |
+| `object`, `{}`, `defined`, an interface without members or with only symbol keys | `any`: functions, userdata and, for all but `object`, primitives satisfy them | Unspellable for `object` |
+| an interface that extends a Roblox class or datatype or `Function`; a callable with members | `any`: the value need not be a table | Unspellable |
 | `A \| B` | `TypeUnion`, members deduped structurally (`Array<number> \| number[]` is `{ number }`), optional over a union parenthesized `(string \| number)?`, a function member parenthesized `string \| ((n: number) -> string)` | |
-| `A & B` | an intersection of tables (`{}` members dropped) or of function types (overloads: `((n: number) -> string) & ((s: string) -> number)`, also inside an alias); anything else, a branded primitive for one, is `any` | Unspellable |
+| `A & B` | an intersection of tables (members that every object satisfies dropped) or of function types (overloads: `((n: number) -> string) & ((s: string) -> number)`, also inside an alias); anything else, a branded primitive for one, is `any` | Unspellable |
 | interface, object type | `TypeTable`; `readonly` is `read`; optional members `T?`; non-identifier and keyword keys quoted (`["kebab-case"]`, `["1"]`, `["end"]`); a method takes `self: <the alias>` and a function-typed property takes no `self`; an optional method is `((self: Shape) -> ())?`; a written `this` parameter is its type; the polymorphic `this` is the alias | |
 | a method of an anonymous object with no name to refer to | `self: any` | ObjectLiteralSelf |
 | index signatures | one indexer: `[string]: V`, `[number]: V`, both with one value `[any]: V`, both differing `[any]: any`; `readonly` is `read [string]` | IndexerCollapsed |

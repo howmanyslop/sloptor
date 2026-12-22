@@ -104,6 +104,8 @@ struct Translator<'s, 'a> {
 	indexed: HashMap<P<Symbol>, IndexedBinding>,
 	losses: Vec<FidelityLoss>,
 	failure: Option<FidelityLoss>,
+	/// Inside the `extends` type of a conditional, which is only tested against.
+	in_extends: bool,
 	top_kind: FidelityLossKind,
 	names: HashSet<String>,
 	helpers: HashSet<&'static str>,
@@ -128,6 +130,7 @@ pub fn luau_type_function_for(state: &mut State<'_>, alias: P<Symbol>, declarati
 		indexed: HashMap::new(),
 		losses: Vec::new(),
 		failure: None,
+		in_extends: false,
 		top_kind: FidelityLossKind::Unspellable,
 		names: HashSet::new(),
 		helpers: HashSet::new(),
@@ -463,16 +466,28 @@ impl Translator<'_, '_> {
 		Some(result)
 	}
 
-	/// `intersection`: `A & B` as `types.intersectionof`.
+	/// `intersection`: `A & B` as `types.intersectionof`. Outside an `extends` type a member that
+	/// every object satisfies only removes `nil` from the others.
 	fn intersection(&mut self, node: P<Node>) -> Option<NodeId> {
 		let mut members = Vec::new();
+		let mut without_nil = false;
 		for &member in node.as_intersection_type_node().types().nodes() {
+			if !self.in_extends && is_every_object_node(member) {
+				without_nil = true;
+				continue;
+			}
 			members.push(self.type_expr(member)?);
 		}
-		if members.len() == 1 {
-			return Some(members[0]);
+		let result = match members.len() {
+			0 => return Some(tf_types(&mut self.s.ast, "any")),
+			1 => members[0],
+			_ => tf_types_call(&mut self.s.ast, "intersectionof", members),
+		};
+		if !without_nil {
+			return Some(result);
 		}
-		Some(tf_types_call(&mut self.s.ast, "intersectionof", members))
+		let helper = self.helper(HELPER_WITHOUT_NIL);
+		Some(tf_helper_call(&mut self.s.ast, helper, [result]))
 	}
 
 	/// `staticType`: the type nodes that need no environment.
@@ -489,6 +504,15 @@ impl Translator<'_, '_> {
 			Kind::UndefinedKeyword | Kind::VoidKeyword | Kind::NullKeyword => {
 				let nil = ast.nil();
 				Some(tf_types_call(ast, "singleton", [nil]))
+			}
+			Kind::ObjectKeyword if !self.in_extends => {
+				self.lose(
+					FidelityLossKind::Unspellable,
+					"object".to_owned(),
+					NATIVE_TYPE_ANY,
+					"functions and userdata are objects too, and Luau has no type for all of them",
+				);
+				Some(tf_types(&mut self.s.ast, "any"))
 			}
 			Kind::ObjectKeyword => {
 				let nil = ast.nil();
@@ -706,6 +730,9 @@ impl Translator<'_, '_> {
 				}
 			}
 		}
+		if properties.is_empty() && indexer.is_none() && !self.in_extends {
+			return Some(tf_types(&mut self.s.ast, "any"));
+		}
 		let ast = &mut self.s.ast;
 		let mut arguments = Vec::new();
 		if !properties.is_empty() {
@@ -891,7 +918,10 @@ impl Translator<'_, '_> {
 		} else if contains_infer_type(extends) {
 			return self.fail(FidelityLossKind::InferType, INFER_REASON);
 		} else {
-			let Some(extends_expression) = self.type_expr(conditional.extends_type) else {
+			let outer = core::mem::replace(&mut self.in_extends, true);
+			let extends_expression = self.type_expr(conditional.extends_type);
+			self.in_extends = outer;
+			let Some(extends_expression) = extends_expression else {
 				return false;
 			};
 			let receiver = check.make(&mut self.s.ast);
@@ -1428,6 +1458,12 @@ pub fn skip_parenthesized_types(mut node: P<Node>) -> P<Node> {
 		node = node.as_parenthesized_type_node().type_;
 	}
 	node
+}
+
+/// `object` and `{}`, which accept every object.
+fn is_every_object_node(node: P<Node>) -> bool {
+	let node = skip_parenthesized_types(node);
+	node.kind() == Kind::ObjectKeyword || (node.kind() == Kind::TypeLiteral && node.members().is_empty())
 }
 
 /// `isNilTypeNode`: `undefined`, `void` and `null`.

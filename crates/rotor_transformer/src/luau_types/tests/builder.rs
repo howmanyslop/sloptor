@@ -24,7 +24,7 @@ fn luau_types_builder_primitives() {
 				case("aVoid", "nil", &[]),
 				case("aBigInt", "number", &[L::BigInt]),
 				case("aSymbol", "any", &[L::SymbolKey]),
-				case("anObject", "{ [any]: any }", &[]),
+				case("anObject", "any", &[L::Unspellable]),
 				case("anEmpty", "any", &[]),
 				case("stringLiteral", r#""x""#, &[]),
 				case("trueLiteral", "true", &[]),
@@ -120,7 +120,7 @@ fn luau_types_builder_tables() {
 				case("Pair", "type Pair<T> = { first: T, second: T }", &[]),
 				case("Mode", r#"type Mode = "r" | "w""#, &[]),
 				case("Callback", "type Callback<T> = (value: T) -> ()", &[]),
-				case("Empty", "type Empty = {}", &[]),
+				case("Empty", "type Empty = any", &[]),
 				case("Direction", r#"type Direction = "up" | "down""#, &[]),
 				case("Codes", "type Codes = number", &[L::NumberLiteral]),
 			],
@@ -194,6 +194,55 @@ fn luau_types_builder_tables() {
 		assert!(
 			entry.placement == AliasPlacement::Hoisted && !entry.exported && entry.kind == NativeTypeKind::Table,
 			"synthesized alias entry = {entry:?}, want a hoisted, unexported table alias"
+		);
+	});
+}
+
+/// A value that need not be a table is `any`; a member that every object satisfies adds nothing
+/// to an intersection of tables and leaves the other intersections as they are.
+#[test]
+#[expect(
+	clippy::redundant_closure_for_method_calls,
+	reason = "the method path is not general over the fixture's lifetimes"
+)]
+fn luau_types_builder_opaque() {
+	with_fixture("src/opaque.ts", |fixture| {
+		run_type_cases(
+			fixture,
+			&[
+				case("objectAndPlain", "Plain", &[L::Unspellable]),
+				case("definedAndPlain", "Plain", &[]),
+				case("emptyAndPlain", "Plain", &[]),
+				case("keyedAndPlain", "Plain", &[L::SymbolKey]),
+				case("emptyAndArray", "{ Plain }", &[]),
+				case("emptyAndKeyed", "any", &[]),
+				case("stringAndEmpty", "any", &[L::Unspellable]),
+				case("stringAndKeyed", "string", &[L::SymbolKey]),
+				case("functionAndEmpty", "any", &[L::Unspellable]),
+				case("instanceAndEmpty", "any", &[L::Unspellable]),
+				case("objectOption", "any", &[L::Unspellable]),
+				case("functionInterface", "CallableFunction", &[L::Unspellable]),
+				case("pureFunction", "((...any) -> ...any) & ((x: number) -> number)", &[]),
+			],
+			|fixture, name| {
+				let node = fixture.variable_type(name).node;
+				fixture.text(node)
+			},
+		);
+		run_type_cases(
+			fixture,
+			&[
+				case("Rig", "type Rig = any", &[L::Unspellable]),
+				case("Callable", "type Callable = any", &[L::Unspellable]),
+				case("Marked", "type Marked = any", &[L::Unspellable]),
+				case(
+					"Group",
+					"type Group = { Retries: number, mask: number, name: string }",
+					&[],
+				),
+				case("EmptyBrand", "type EmptyBrand = string", &[]),
+			],
+			|fixture, name| fixture.alias_statement(name),
 		);
 	});
 }
