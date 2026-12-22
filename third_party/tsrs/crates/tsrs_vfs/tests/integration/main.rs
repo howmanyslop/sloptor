@@ -10,8 +10,11 @@ mod internal {
 mod osvfs {
     mod os_test;
     mod realpath_test;
+    #[cfg(windows)]
+    mod realpath_windows_test;
 }
 mod vfsmatch {
+    mod prefetch_test;
     mod vfsmatch_test;
 }
 mod vfstest {

@@ -91,9 +91,10 @@ fn get_instantiated_type_part(
                 ObjectFlags::Anonymous | ObjectFlags::InstantiationExpressionType,
                 Some(symbol),
             );
+            let members = c.get_members(t);
             c.set_structured_type_members(
                 result,
-                resolved.members(),
+                members,
                 &call_signatures,
                 &construct_signatures,
                 resolved.index_infos(),
@@ -1347,12 +1348,12 @@ impl Checker {
 
     // checker.go:11639
     pub(crate) fn get_control_flow_container(node: P<Node>) -> Option<P<Node>> {
-        ast::find_ancestor(node.parent(), |node| {
-            ast::is_function_like(node)
-                && ast::get_immediately_invoked_function_expression(node).is_none()
-                || ast::is_module_block(node)
-                || ast::is_source_file(node)
-                || ast::is_property_declaration(node)
+        ast::find_ancestor(node.parent(), |node| match node.kind() {
+            Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => true,
+            kind => {
+                ast::is_function_like_kind(kind)
+                    && ast::get_immediately_invoked_function_expression(node).is_none()
+            }
         })
     }
 
@@ -1857,12 +1858,14 @@ impl Checker {
         }
         let mut diagnostic: Option<P<Diagnostic>> = None;
         let declaration_name = right.text();
+        // Test for a nested access before `is_block_scoped_name_declared_before_use`, as Go does: from a static
+        // initializer, that call resolves the property's type and can report a false circularity.
         if !(!Self::is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/
         ) || Self::is_optional_property_declaration(value_declaration)
-            || self.is_block_scoped_name_declared_before_use(value_declaration, right)
             || ast::is_access_expression(node)
-                && ast::is_access_expression(node.expression().unwrap()))
+                && ast::is_access_expression(node.expression().unwrap())
+            || self.is_block_scoped_name_declared_before_use(value_declaration, right))
             && !(ast::is_method_declaration(value_declaration)
                 && self
                     .get_combined_modifier_flags_cached(value_declaration)

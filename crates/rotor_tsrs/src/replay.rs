@@ -63,17 +63,21 @@ fn replay(
 	body: impl Fn(&mut Checker, P<SourceFile>, &mut Counts) + Sync,
 ) -> Option<Counts> {
 	let merged = Mutex::new(Counts::default());
-	let ran = program.for_each_checker_group(files, |checker, _index, file| {
-		let mut counts = Counts::default();
-		if catch_unwind(AssertUnwindSafe(|| body(checker, file, &mut counts))).is_err() {
-			counts = Counts::default();
-			counts.add("panicked_files", 1);
-		}
-		counts.add("files", 1);
-		if let Ok(mut total) = merged.lock() {
-			total.merge(counts);
-		}
-	});
+	let ran = program.for_each_checker_group(
+		&tsrs_core::context::Context::background(),
+		files,
+		|checker, _index, file| {
+			let mut counts = Counts::default();
+			if catch_unwind(AssertUnwindSafe(|| body(checker, file, &mut counts))).is_err() {
+				counts = Counts::default();
+				counts.add("panicked_files", 1);
+			}
+			counts.add("files", 1);
+			if let Ok(mut total) = merged.lock() {
+				total.merge(counts);
+			}
+		},
+	);
 	ran.then(|| merged.into_inner().unwrap_or_default())
 }
 
@@ -149,7 +153,7 @@ pub fn replay_rotor_apis(program: &Program, files: &[P<SourceFile>]) -> Option<C
 				{
 					let binary = parent.as_binary_expression();
 					if binary.operator_token.kind() == Kind::EqualsToken && binary.left == node {
-						let _ = checker.get_type_of_assignment_pattern(node);
+						let _ = checker.get_type_of_assignment_pattern_exported(node);
 						counts.add("assignment_patterns", 1);
 					}
 				}

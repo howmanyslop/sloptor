@@ -191,6 +191,22 @@ fn test_from_string() {
 }
 
 #[test]
+fn from_string_does_not_decode_lone_surrogates() {
+    for surrogate in [0xD800, 0xDC00] {
+        let lone = tsrs_core::stringutil::encode_js_string_rune(surrogate);
+        for text in [
+            lone.clone(),
+            " ".to_string() + &lone + " ",
+            "1".to_string() + &lone,
+            lone.clone() + "1",
+        ] {
+            assert!(from_string(&text).is_nan());
+            assert!(!is_numeric_literal_name(&text));
+        }
+    }
+}
+
+#[test]
 fn test_string_roundtrip() {
     for test in string_tests() {
         assert_eq!(from_string(test.str).string(), test.str);

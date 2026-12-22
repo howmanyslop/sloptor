@@ -243,12 +243,18 @@ impl SplitFile {
     // The owner's step before the normal per-file callback: its own piece, the pieces nobody started, then (after the
     // pieces in flight finished) the other checkers' diagnostics. In shadow mode the owner instead checks the other
     // checkers' pieces itself too, so the callback reports the file as one checker finds it.
+    //
+    // Once the context is cancelled the owner checks no more pieces: a checker that saw the cancellation must not
+    // check again (Go's pool stops before the next file). It still claims the pieces nobody started and finishes them
+    // empty, so that no one waits for them; the pool loop then stops before the file's callback.
     pub(crate) fn run_owner(&self, checker: &mut Checker, ctx: &Context) {
         checker.check_source_file_piece(ctx, self.file, self.pieces[0].clone());
         for k in self.queued_pieces() {
             if self.claim(k) {
                 // On the owner's own checker: its diagnostics are in the collection already.
-                checker.check_source_file_piece(ctx, self.file, self.pieces[k].clone());
+                if !ctx.is_canceled() {
+                    checker.check_source_file_piece(ctx, self.file, self.pieces[k].clone());
+                }
                 self.finish(PieceResult {
                     piece: k,
                     by_other: false,
@@ -258,18 +264,21 @@ impl SplitFile {
             }
         }
         let results = self.wait_for_pieces();
-        if self.shadow {
+        if self.shadow && !ctx.is_canceled() {
             let mut by_other: Vec<usize> =
                 results.iter().filter(|r| r.by_other).map(|r| r.piece).collect();
             drop(results);
             by_other.sort_unstable();
-            let mut found = Vec::new();
-            found.extend(by_other.into_iter().flat_map(|k| {
-                let (added, _) =
-                    checker.check_source_file_piece(ctx, self.file, self.pieces[k].clone());
-                added
-            }));
-            *self.owner_found.lock().unwrap() = found;
+            let before: rustc_hash::FxHashSet<_> =
+                checker.file_diagnostics_so_far(self.file).into_iter().collect();
+            for k in by_other {
+                checker.check_source_file_piece(ctx, self.file, self.pieces[k].clone());
+            }
+            *self.owner_found.lock().unwrap() = checker
+                .file_diagnostics_so_far(self.file)
+                .into_iter()
+                .filter(|d| !before.contains(d))
+                .collect();
             checker.add_piece_diagnostics(self.file, &[], &[]);
             return;
         }

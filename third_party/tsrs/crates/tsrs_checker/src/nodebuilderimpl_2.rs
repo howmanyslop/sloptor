@@ -6,6 +6,7 @@ use tsrs_core::*;
 // Non-function declarations in nodebuilderimpl.go:1851-end (hand-ported by printer-foundation in nodebuilder_types.rs):
 //   type SignatureToSignatureDeclarationOptions (nodebuilderimpl.go:1858)
 //   const MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH (nodebuilderimpl.go:2372)
+//   const DISPLAY_FLAGS (nodebuilderimpl.go:3725)
 //   type propertyNameNodeKind (nodebuilderimpl.go:2448)
 //   const (nodebuilderimpl.go:2450): propertyNameNodeKindIdentifier, propertyNameNodeKindNumericLiteral,
 //     propertyNameNodeKindStringLiteral
@@ -35,6 +36,7 @@ impl NodeBuilderImpl {
         options: Option<P<SignatureToSignatureDeclarationOptions>>,
     ) -> P<Node> {
         let mut type_parameters: Vec<P<Node>> = vec![];
+        let mut type_arguments: Vec<P<Node>> = vec![];
 
         let (expanded_params, mut cleanup) = self.enter_signature_scope(c, signature);
         add_approximate_length(self, 3);
@@ -45,13 +47,13 @@ impl NodeBuilderImpl {
             && signature.mapper.get().is_some()
             && !signature.target().unwrap().type_parameters().is_empty()
         {
-            type_parameters.extend(
-                signature.target().unwrap().type_parameters().iter().filter_map(|&parameter| {
+            type_arguments.extend(signature.target().unwrap().type_parameters().iter().filter_map(
+                |&parameter| {
                     let t = c.instantiate_type(parameter, signature.mapper.get());
                     // Go appends a possibly-nil node; a nil element cannot be represented in a Rust node list.
                     self.type_to_type_node(c, Some(t))
-                }),
-            );
+                },
+            ));
         } else {
             type_parameters.extend(
                 signature
@@ -248,10 +250,10 @@ impl NodeBuilderImpl {
             _ => panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
         };
 
-        // !!! TODO: Smuggle type arguments of signatures out for quickinfo
-        // if typeArguments != nil {
-        // 	node.TypeArguments = b.f.NewNodeList(typeArguments)
-        // }
+        if !type_arguments.is_empty() {
+            // The printer shows these in place of the type parameters.
+            self.e.set_display_type_arguments(node, self.f.new_node_list(type_arguments));
+        }
 
         cleanup(c);
         node
@@ -997,7 +999,7 @@ pub(crate) fn classify_property_name(
     if tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard) {
         return PropertyNameNodeKind::Identifier;
     }
-    if !string_named && is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
+    if !string_named && jsnum::is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
         PropertyNameNodeKind::NumericLiteral
     } else {
         PropertyNameNodeKind::StringLiteral
@@ -1155,7 +1157,7 @@ impl NodeBuilderImpl {
                 _ => String::new(),
             };
             if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
-                && (string_named || !is_numeric_literal_name(&name))
+                && (string_named || !jsnum::is_numeric_literal_name(&name))
             {
                 let node = self.f.new_string_literal(
                     self.f.alloc_text(&name),
@@ -1163,7 +1165,7 @@ impl NodeBuilderImpl {
                 );
                 return Some(node);
             }
-            if is_numeric_literal_name(&name) && name.as_bytes()[0] == b'-' {
+            if jsnum::is_numeric_literal_name(&name) && name.as_bytes()[0] == b'-' {
                 return Some(self.f.new_computed_property_name(
                     self.f.new_prefix_unary_expression(
                         Kind::MinusToken,
@@ -1252,7 +1254,10 @@ impl NodeBuilderImpl {
         let property_name =
             self.get_property_name_node_for_symbol(c, property_symbol, save_enclosing_declaration);
         self.ctx().enclosing_declaration.set(save_enclosing_declaration);
-        add_approximate_length(self, ast::symbol_name(property_symbol).len() + 1);
+        add_approximate_length(
+            self,
+            stringutil::js_string_wire_len(ast::symbol_name(property_symbol)) + 1,
+        );
 
         if property_symbol.flags().intersects(SymbolFlags::Accessor) {
             let write_type = c.get_write_type_of_symbol(property_symbol).unwrap();
@@ -1493,7 +1498,7 @@ impl NodeBuilderImpl {
             self.index_info_to_object_computed_names_or_signature_declaration(c, info, type_node)
         }));
 
-        let properties = structured_type.properties();
+        let properties = c.get_properties(resolved_type);
         if properties.is_empty() {
             return Some(self.f.new_node_list(type_elements));
         }
@@ -1565,7 +1570,7 @@ impl NodeBuilderImpl {
         let resolved = c.resolve_structured_type_members(t);
         let call_sigs = resolved.call_signatures();
         let ctor_sigs = resolved.construct_signatures();
-        if resolved.properties().is_empty() && resolved.index_infos().is_empty() {
+        if c.get_properties(t).is_empty() && resolved.index_infos().is_empty() {
             if call_sigs.is_empty() && ctor_sigs.is_empty() {
                 add_approximate_length(self, 2);
                 let result = self.f.new_type_literal_node(self.f.new_node_list(vec![]));
@@ -1607,7 +1612,7 @@ impl NodeBuilderImpl {
                 .map(|&s| c.get_or_create_type_from_signature(s))
                 .collect();
             // count the number of type elements excluding abstract constructors
-            let properties = resolved.properties();
+            let properties = c.get_properties(t);
             let type_element_count = call_sigs.len()
                 + (ctor_sigs.len() - abstract_signatures.len())
                 + resolved.index_infos().len()
@@ -1759,14 +1764,12 @@ impl NodeBuilderImpl {
                 && ast::is_class_like(symbol.value_declaration().unwrap())
                 && self.ctx().flags.get().intersects(Flags::WriteClassExpressionAsTypeLiteral)
                 && (!ast::is_class_declaration(symbol.value_declaration().unwrap())
-                    || c.is_symbol_accessible(
+                    || !c.symbol_is_visible(
                         Some(symbol),
                         self.ctx().enclosing_declaration.get(),
                         is_instance_type,
-                        false, /*shouldComputeAliasesToMakeVisible*/
-                    )
-                    .accessibility
-                        != SymbolAccessibility::Accessible))
+                        true,
+                    )))
             || symbol.flags().intersects(SymbolFlags::Enum | SymbolFlags::ValueModule);
         if non_function_result {
             return (true, Some(symbol));
@@ -1806,7 +1809,7 @@ impl NodeBuilderImpl {
                     // in turn try to reuse the same node again. Mark the type as visited around the reuse
                     // attempt so the inner recursion bottoms out via the visitedTypes guard below.
                     if self.ctx().visited_types.borrow().has(&type_id) {
-                        return Some(self.create_cyclic_structure_placeholder(c));
+                        return Some(self.create_elided_information_placeholder(c));
                     }
                     self.ctx().visited_types.borrow_mut().add(type_id);
                     let type_node =
@@ -1817,7 +1820,7 @@ impl NodeBuilderImpl {
                     }
                 }
                 if self.ctx().visited_types.borrow().has(&type_id) {
-                    return Some(self.create_cyclic_structure_placeholder(c));
+                    return Some(self.create_elided_information_placeholder(c));
                 }
                 return self.visit_and_transform_type(c, t, |c, b, t| {
                     b.create_type_node_from_object_type(c, t)
@@ -1852,7 +1855,7 @@ impl NodeBuilderImpl {
                     // The specified symbol flags need to be reinterpreted as type flags
                     self.symbol_to_type_node(c, type_alias, SymbolFlags::Type, None)
                 } else {
-                    Some(self.create_cyclic_structure_placeholder(c))
+                    Some(self.create_elided_information_placeholder(c))
                 }
             } else {
                 self.visit_and_transform_type(c, t, |c, b, t| {
@@ -1863,7 +1866,7 @@ impl NodeBuilderImpl {
             && !self.ctx().flags.get().intersects(Flags::AllowAnonymousIdentifier)
         {
             if self.ctx().visited_types.borrow().has(&type_id) {
-                return Some(self.create_cyclic_structure_placeholder(c));
+                return Some(self.create_elided_information_placeholder(c));
             }
             self.visit_and_transform_type(c, t, |c, b, t| b.create_type_node_from_object_type(c, t))
         } else {
@@ -1903,24 +1906,18 @@ impl NodeBuilderImpl {
     ) -> Option<P<Node>> {
         if t.flags().intersects(TypeFlags::Union) {
             if self.ctx().visited_types.borrow().has(&t.id) {
-                return Some(self.create_cyclic_structure_placeholder(c));
+                if !self.ctx().flags.get().intersects(Flags::AllowAnonymousIdentifier) {
+                    self.ctx().encountered_error.set(true);
+                    self.tracker().report_cyclic_structure_error();
+                }
+                return Some(self.create_elided_information_placeholder(c));
             }
             return self.visit_and_transform_type(c, t, |c, b, t| b.type_to_type_node(c, Some(t)));
         }
         self.type_to_type_node(c, Some(t))
     }
 
-    // nodebuilderimpl.go:3005
-    #[inline(never)]
-    fn create_cyclic_structure_placeholder(&self, c: &mut Checker) -> P<Node> {
-        if !self.ctx().flags.get().intersects(Flags::AllowAnonymousIdentifier) {
-            self.ctx().encountered_error.set(true);
-            self.tracker().report_cyclic_structure_error();
-        }
-        self.create_elided_information_placeholder(c)
-    }
-
-    // nodebuilderimpl.go:3013
+    // nodebuilderimpl.go:3009
     fn conditional_type_to_type_node(&self, c: &mut Checker, typ: P<Type>) -> P<Node> {
         if self.check_truncation_length(c) {
             return self.create_elided_information_placeholder(c);
@@ -2313,38 +2310,41 @@ impl NodeBuilderImpl {
             t.id
         };
         if self.ctx().visited_types.borrow().has(&type_id) {
-            return Some(self.create_cyclic_structure_placeholder(c));
+            return Some(self.create_elided_information_placeholder(c));
         }
 
         let is_constructor_object = t.object_flags().intersects(ObjectFlags::Anonymous)
             && t.symbol().is_some()
             && t.symbol().unwrap().flags().intersects(SymbolFlags::Class);
-        let id: Option<CompositeSymbolIdentity> = if is_array_or_tuple {
-            // Do not bound finite container nesting by the shared Array symbol or tuple origin.
-            None
-        } else if t.object_flags().intersects(ObjectFlags::Reference)
-            && t.as_type_reference().node.get().is_some()
-        {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: SymbolId(0),
-                node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
-            })
-        } else if t.flags().intersects(TypeFlags::Conditional) {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: SymbolId(0),
-                node_id: ast::get_node_id(
-                    t.as_conditional_type().root.get().unwrap().node.get().unwrap(),
-                ),
-            })
-        } else {
-            t.symbol().map(|symbol| CompositeSymbolIdentity {
-                is_constructor_node: is_constructor_object,
-                symbol_id: ast::get_symbol_id(symbol),
-                node_id: NodeId(0),
-            })
-        };
+        let id: Option<CompositeSymbolIdentity> =
+            if t.object_flags().intersects(ObjectFlags::Reference)
+                && t.as_type_reference().node.get().is_some()
+            {
+                // A deferred reference, array and tuple ones included, nests through its
+                // node, which is how a recursive type nests without end.
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: SymbolId(0),
+                    node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
+                })
+            } else if t.flags().intersects(TypeFlags::Conditional) {
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: SymbolId(0),
+                    node_id: ast::get_node_id(
+                        t.as_conditional_type().root.get().unwrap().node.get().unwrap(),
+                    ),
+                })
+            } else if is_array_or_tuple {
+                // Do not bound finite container nesting by the shared Array symbol or tuple origin.
+                None
+            } else {
+                t.symbol().map(|symbol| CompositeSymbolIdentity {
+                    is_constructor_node: is_constructor_object,
+                    symbol_id: ast::get_symbol_id(symbol),
+                    node_id: NodeId(0),
+                })
+            };
         // Since instantiations of the same anonymous type have the same symbol, tracking symbols instead
         // of types allows us to catch circular references to instantiations of the same anonymous type
 
@@ -2359,7 +2359,11 @@ impl NodeBuilderImpl {
             },
         };
         // Don't rely on type cache if we're expanding a type, because we need to compute `canIncreaseExpansionDepth`.
-        let can_use_cache = self.ctx().max_expansion_depth.get().is_none();
+        // Display type arguments are cleared after each operation, and outer type
+        // parameters are written only at their first occurrence in an operation,
+        // so skip the cache when display flags are set.
+        let can_use_cache = self.ctx().max_expansion_depth.get().is_none()
+            && !self.ctx().flags.get().intersects(DISPLAY_FLAGS);
         if can_use_cache
             && self.ctx().enclosing_declaration.get().is_some()
             && self.links.has(self.ctx().enclosing_declaration.get().unwrap())
@@ -2416,7 +2420,6 @@ impl NodeBuilderImpl {
         if let Some(id) = id {
             depth = self.ctx().symbol_depth.borrow().get(&id).copied().unwrap_or(0);
             if depth > 10 {
-                self.ctx().truncating.set(true);
                 if let Some((origin, origin_depth)) = origin_depth {
                     self.ctx().symbol_depth.borrow_mut().insert(origin, origin_depth);
                 }
@@ -2613,7 +2616,7 @@ impl NodeBuilderImpl {
             let Some(LiteralValue::String(value)) = t.as_literal_type().value.get() else {
                 panic!("string literal type without a string value");
             };
-            add_approximate_length(self, value.len() + 2);
+            add_approximate_length(self, stringutil::js_string_wire_len(value) + 2);
             let lit = self.new_string_literal(c, value);
             self.e.add_emit_flags(lit, EmitFlags::NoAsciiEscaping);
             return Some(self.f.new_literal_type_node(lit));
@@ -3027,46 +3030,42 @@ impl NodeBuilderImpl {
         symbol: Option<P<Symbol>>,
     ) -> P<Node> {
         let id = self.f.new_identifier(self.f.alloc_text(text));
-        if let Some(symbol) = symbol {
-            self.id_to_symbol.borrow_mut().insert(id, symbol);
+        if let (Some(id_to_symbol), Some(symbol)) = (self.id_to_symbol, symbol) {
+            id_to_symbol.borrow_mut().insert(id, symbol);
         }
         id
     }
 
-    // nodebuilderimpl.go:3651
-    pub(crate) fn create_access_expression(&self, node: P<Node>) -> P<Node> {
-        if ast::is_qualified_name(node) {
-            let qualified_name = node.as_qualified_name();
-            let left = self.create_access_expression(qualified_name.left);
-            self.f.new_property_access_expression(
-                left,
-                None, /*questionDotToken*/
-                self.f.deep_clone_node(Some(qualified_name.right)).unwrap(),
-                NodeFlags::None,
-            )
-        } else if ast::is_identifier(node)
-            || ast::is_property_access_expression(node)
-            || ast::is_expression_with_type_arguments(node)
+    // nodebuilderimpl.go:3727
+    pub(crate) fn set_display_type_arguments_if_any(
+        &self,
+        node: P<Node>,
+        type_arguments: Option<P<NodeList>>,
+    ) {
+        if let Some(type_arguments) = type_arguments
+            && !type_arguments.nodes().is_empty()
         {
-            self.f.deep_clone_node(Some(node)).unwrap()
-        } else {
-            panic!("unexpected access node kind: {}", node.kind_string());
+            self.e.set_display_type_arguments(node, type_arguments);
         }
     }
 
-    // nodebuilderimpl.go:3662
-    pub(crate) fn create_expression_with_type_arguments(
+    // nodebuilderimpl.go:3736
+    // referenceTypeArguments returns typeArguments for a reference to name. A list
+    // with type parameter declarations is recorded as display type arguments of
+    // name's last identifier, and the reference gets no type arguments.
+    pub(crate) fn reference_type_arguments(
         &self,
-        _c: &mut Checker,
-        expr: P<Node>,
+        name: P<Node>,
         type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
-        match type_arguments {
-            None => return expr,
-            Some(type_arguments) if type_arguments.nodes().is_empty() => return expr,
-            _ => {}
+    ) -> Option<P<NodeList>> {
+        let Some(list) = type_arguments else {
+            return type_arguments;
+        };
+        if !list.nodes().iter().any(|&n| ast::is_type_parameter_declaration(n)) {
+            return type_arguments;
         }
-        self.f.new_expression_with_type_arguments(expr, type_arguments)
+        self.e.set_display_type_arguments(get_last_identifier(name), list);
+        None
     }
 
     // nodebuilderimpl.go:3669

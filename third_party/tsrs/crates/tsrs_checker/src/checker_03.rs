@@ -380,8 +380,10 @@ impl Checker {
                 result
                     .object_flags
                     .set(result.object_flags.get_lazy() | ObjectFlags::MembersResolved);
-                result.as_object_type().set_members(resolved.members());
-                result.as_object_type().set_properties(resolved.properties());
+                let members = self.get_members(t);
+                result.as_object_type().set_members(members);
+                let properties = self.get_properties(t);
+                result.as_object_type().set_properties(properties);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {
@@ -1284,6 +1286,10 @@ impl Checker {
             // run subsequent checks only if first set succeeded
             if self.check_inherited_properties_are_identical(t, error_node) {
                 for &base_type in self.get_base_types(t) {
+                    let mut message = &diagnostics::INTERFACE_0_INCORRECTLY_EXTENDS_INTERFACE_1;
+                    if base_type.flags().intersects(TypeFlags::TypeParameter) {
+                        message = &diagnostics::INTERFACE_0_CANNOT_EXTEND_TYPE_PARAMETER_1;
+                    }
                     let base_with_this = self.get_type_with_this_argument(
                         base_type,
                         t.as_interface_type().this_type.get(),
@@ -1293,7 +1299,7 @@ impl Checker {
                         type_with_this,
                         base_with_this,
                         error_node,
-                        Some(&diagnostics::INTERFACE_0_INCORRECTLY_EXTENDS_INTERFACE_1),
+                        Some(message),
                     );
                 }
                 self.check_index_constraints(t, symbol /*isStaticIndex*/, false);
@@ -2690,6 +2696,10 @@ impl Checker {
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
                 self.renamed_binding_elements_in_types.push(node);
+                // Still resolve the type like the end of this function does for every other declaration,
+                // so implicit any errors are reported by checking instead of by whatever asks for the type later
+                let symbol = self.get_symbol_of_declaration(node).unwrap();
+                self.get_type_of_symbol(symbol);
                 return;
             }
             if is_object_binding_pattern(node.parent().unwrap())
@@ -3453,7 +3463,7 @@ impl Checker {
             }
             no_cache = true;
         }
-        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
+        let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node);
         if !no_cache {
             self.iteration_types_cache.insert(key, result);
         }
@@ -3461,28 +3471,19 @@ impl Checker {
     }
 
     // checker.go:6457
-    #[expect(
-        clippy::only_used_in_recursion,
-        reason = "The pinned Go function also carries these parameters through recursion without otherwise reading them."
-    )]
     fn get_iteration_types_of_iterable_worker(
         &mut self,
         t: P<Type>,
         use_: IterationUse,
         error_node: Option<P<Node>>,
-        no_cache: bool,
     ) -> IterationTypes {
         if t.flags().intersects(TypeFlags::Union) {
             let mut all_iteration_types: Vec<IterationTypes> = Vec::with_capacity(t.types().len());
             all_iteration_types = match t.types().iter().try_fold(
                 all_iteration_types,
                 |mut all_iteration_types, &constituent| {
-                    let iteration_types = self.get_iteration_types_of_iterable_worker(
-                        constituent,
-                        use_,
-                        None,
-                        no_cache,
-                    );
+                    let iteration_types =
+                        self.get_iteration_types_of_iterable_worker(constituent, use_, None);
                     if !iteration_types.has_types() {
                         if let Some(error_node) = error_node {
                             self.add_deferred_diagnostic(move |c| {

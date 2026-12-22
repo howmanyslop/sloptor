@@ -1107,6 +1107,7 @@ pub(crate) fn compile_project_source_files_flat(
 		let marked_transforming = std::sync::atomic::AtomicBool::new(false);
 		let worker_sink: Mutex<Vec<(Vec<FusedWorkerEntry>, u64, u64)>> = Mutex::new(Vec::new());
 		let ran_stealing = program.for_each_checker_group_stealing_with_state(
+			&context,
 			source_files,
 			|| FusedWorkerState {
 				multi: MultiState::new(),

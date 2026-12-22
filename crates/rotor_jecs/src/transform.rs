@@ -510,9 +510,9 @@ impl State<'_> {
 			paths.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
 			'files: for path in paths {
 				let mut keys: Vec<_> = modules[path].iter().collect();
-				keys.sort_unstable_by_key(|(key, _)| (key.name, key.mode));
+				keys.sort_unstable_by_key(|(key, _)| (key.name(), key.mode));
 				for (key, resolved) in keys {
-					if key.name == package_name && resolved.is_resolved() {
+					if key.name() == package_name && resolved.is_resolved() {
 						resolved_file_name = resolved.resolved_file_name;
 						break 'files;
 					}
