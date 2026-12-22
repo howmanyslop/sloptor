@@ -40,6 +40,8 @@ export interface ResolveRivalsOptions {
 	readonly rbxtscRsPath: string | undefined;
 	readonly rbxtsRsPath: string | undefined;
 	readonly reuse: boolean;
+	/** How sloptor was resolved, so fast mode times the same binary. */
+	readonly sloptor: ResolveSloptorOptions;
 }
 
 interface RunOptions {
@@ -135,6 +137,17 @@ export async function resolveSloptorAsync(options: ResolveSloptorOptions): Promi
 		getCommand: (directory, checkers) =>
 			`${quoteForHyperfine(binary)} build -p ${quoteForHyperfine(directory)} --checkers ${checkers}`,
 		version: await runAsync(binary, ["--version"]),
+	};
+}
+
+async function resolveSloptorFastAsync({ sloptor }: ResolveRivalsOptions): Promise<BenchmarkTool> {
+	// The baseline has already been built, so don't build it twice.
+	const { getCommand, version } = await resolveSloptorAsync({ ...sloptor, build: false });
+
+	return {
+		name: "sloptor-fast",
+		getCommand: (directory, checkers) => `${getCommand(directory, checkers)} --fast`,
+		version,
 	};
 }
 
@@ -329,6 +342,7 @@ const RIVAL_RESOLVERS: Readonly<Record<Rival, (options: ResolveRivalsOptions) =>
 	rbxtsc: resolveRbxtscAsync,
 	"rbxtsc-rs": resolveRbxtscRsAsync,
 	rbxtsgo: resolveRbxtsgoAsync,
+	"sloptor-fast": resolveSloptorFastAsync,
 };
 
 export async function resolveRivalsAsync(
