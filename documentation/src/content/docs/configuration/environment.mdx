@@ -23,6 +23,7 @@ Keep the files in the same directory as your `tsconfig.json`. `NODE_ENV` itself 
 | `ROTOR_SIDECAR_PATH`       | Overrides the transformer sidecar location for repository development and tests   |
 | `ROTOR_MAX_BUILDS`         | Concurrent builds sharing the machine; `0` disables the build-slot queue          |
 | `RAYON_NUM_THREADS`        | Checker worker threads. Overrides the per-build share. `GOMAXPROCS` is a fallback |
+| `TSRS_FAST`                | `1` turns on tsrs fast mode when `--fast` and `--no-fast` are not given           |
 
 Without a write override, sloptor uses 8 output-write workers. Positive fractional overrides round down. Sloptor skips values it can't parse and uses the next setting or the default. `UV_THREADPOOL_SIZE` can still change the Node sidecar's libuv pool, but it doesn't change sloptor's write workers.
 

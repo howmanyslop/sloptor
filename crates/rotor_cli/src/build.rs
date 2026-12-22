@@ -34,6 +34,8 @@ pub struct BuildArgs {
 	pub builders: Option<i64>,
 	pub checkers: Option<i64>,
 	pub single_threaded: Option<bool>,
+	/// tsrs fast mode; `None` leaves `TSRS_FAST` in charge.
+	pub fast: Option<bool>,
 	pub json: bool,
 	/// Where `--timings` writes its report; empty when it was not given.
 	pub timings: String,
@@ -90,6 +92,7 @@ pub fn collect(command: BuildCommand) -> Result<BuildArgs, Failure> {
 		builders: command.builders.map(Positive::get),
 		checkers: command.checkers.map(Positive::get),
 		single_threaded: either(command.single_threaded, command.no_single_threaded),
+		fast: either(command.fast, command.no_fast),
 		json: command.json,
 		timings: command.timings.unwrap_or_default(),
 		max_errors: command.max_errors.map_or(50, NonNegative::get),
@@ -227,6 +230,9 @@ pub fn run(command: BuildCommand, streams: &mut Streams) -> Result<(), Failure> 
 
 /// `runBuildBody`: config resolution, the merge, and the styled or `--json` build.
 fn run_body(args: &BuildArgs, streams: &mut Streams) -> Result<(), Failure> {
+	if let Some(fast) = args.fast {
+		rotor_tsrs::tscore::fast::set_enabled(fast);
+	}
 	let project_path = if args.build_path.is_empty() {
 		&args.project
 	} else {
@@ -747,6 +753,7 @@ mod tests {
 		assert_eq!(got.builders, None);
 		assert_eq!(got.checkers, None);
 		assert_eq!(got.single_threaded, None);
+		assert_eq!(got.fast, None);
 		assert_eq!(got.timings, "");
 	}
 
@@ -790,7 +797,7 @@ mod tests {
 	#[test]
 	fn every_tri_state_boolean_has_a_negation() {
 		type Read = fn(&BuildArgs) -> Option<bool>;
-		let negations: [(&str, Read); 12] = [
+		let negations: [(&str, Read); 13] = [
 			("watch", |args| args.opts.watch),
 			("use-polling", |args| args.opts.use_polling),
 			("verbose", |args| args.opts.verbose),
@@ -803,6 +810,7 @@ mod tests {
 			("luau", |args| args.opts.luau),
 			("luau-types", |args| args.opts.luau_types),
 			("single-threaded", |args| args.single_threaded),
+			("fast", |args| args.fast),
 		];
 		for (name, read) in negations {
 			let extra: &[&str] = if name == "use-polling" { &["--watch"] } else { &[] };

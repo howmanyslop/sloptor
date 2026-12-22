@@ -28,6 +28,7 @@ Environment:
   RBXTSC_WRITE_CONCURRENCY            output-write worker override (max 256)
   ROTOR_WRITE_WORKERS                 rotor-specific output-write worker override
   UV_THREADPOOL_SIZE                  Node sidecar libuv pool size (not the output writers)
+  TSRS_FAST                           1 turns on tsrs fast mode when --fast is not given
 
 Exit codes:
   0    success, help and --version
@@ -508,6 +509,20 @@ pub struct BuildCommand {
 	#[usage(long = "no-single-threaded", hide, overrides("--single-threaded"))]
 	pub no_single_threaded: bool,
 
+	/// Experimental: tsrs fast mode, a faster checker that may differ from tsgo (default: off)
+	#[usage(
+		long,
+		require_equals,
+		default_missing = "true",
+		value_name = "BOOL",
+		overrides("--no-fast"),
+		help_heading = "Runtime"
+	)]
+	pub fast: Option<bool>,
+	/// Check with tsgo-compatible tsrs
+	#[usage(long = "no-fast", hide, overrides("--fast"))]
+	pub no_fast: bool,
+
 	/// Write aggregate one-shot build timings as JSON (not with --watch)
 	#[usage(long, value_name = "PATH", value_hint = ValueHint::FilePath, help_heading = "Advanced")]
 	pub timings: Option<String>,
@@ -531,6 +546,19 @@ pub struct CheckCommand {
 	/// Checkers per project (default: 4)
 	#[usage(long, value_name = "N", allow_negative_numbers)]
 	pub checkers: Option<Positive>,
+
+	/// Experimental: tsrs fast mode, a faster checker that may differ from tsgo (default: off)
+	#[usage(
+		long,
+		require_equals,
+		default_missing = "true",
+		value_name = "BOOL",
+		overrides("--no-fast")
+	)]
+	pub fast: Option<bool>,
+	/// Check with tsgo-compatible tsrs
+	#[usage(long = "no-fast", hide, overrides("--fast"))]
+	pub no_fast: bool,
 }
 
 /// `sloptor diagnostics`
