@@ -468,11 +468,11 @@ pub fn transform_property_call_expression_inner(
 			let args = state.ast.list_from(args);
 			state.ast.call(callee, args)
 		} else if rotor_luau::is_valid_identifier(name) {
-			// a Luau keyword name needs a property access with an explicit self argument
 			let base = convert_to_indexable_expression(&mut state.ast, base_expression);
 			let args = state.ast.list_from(args);
 			state.ast.method_call(name, base, args)
 		} else {
+			// a Luau keyword name needs a property access with an explicit self argument
 			base_expression = state.push_to_var_if_complex(base_expression, "");
 			args.insert(0, base_expression);
 			let base = convert_to_indexable_expression(&mut state.ast, base_expression);
@@ -595,8 +595,8 @@ pub fn transform_element_call_expression_inner(
 /// Rotor extension: the Luau id of the class whose `private` method `object.name(...)` calls, so
 /// the call can be `Class.name(object, ...)`. A subclass cannot override a `private` method, so
 /// the declaration decides which function runs. `None` keeps the method call: the member is not a
-/// `private` method of one class, a class decorator can replace that class, or the class id is not
-/// visible at `object`.
+/// `private` method of one class, it has no body, a class decorator can replace that class, the
+/// class can run more than once, or the class id is not visible at `object`.
 fn private_method_class(state: &mut State<'_>, object: P<Node>, name: &str) -> Option<NodeId> {
 	let object_type = state.get_type(object);
 	let object_type = state.ck().get_non_nullable_type(object_type);
@@ -609,10 +609,25 @@ fn private_method_class(state: &mut State<'_>, object: P<Node>, name: &str) -> O
 				&& tsast::is_method_declaration(declaration)
 				&& tsast::has_syntactic_modifier(declaration, ModifierFlags::Private)
 		});
-	if !is_private_method || tsast::has_decorators(class) || !is_class_id_visible(state, object, class) {
+	if !is_private_method
+		|| !declarations.iter().any(|declaration| declaration.body().is_some())
+		|| tsast::has_decorators(class)
+		|| can_run_more_than_once(class)
+		|| !is_class_id_visible(state, object, class)
+	{
 		return None;
 	}
 	state.class_identifier_map.get(&class).copied()
+}
+
+/// Whether `class` can make several class tables, which share one TypeScript type.
+fn can_run_more_than_once(class: P<Node>) -> bool {
+	tsast::find_ancestor(class.parent(), |node| {
+		tsast::is_function_like(node)
+			|| tsast::is_iteration_statement(node, false)
+			|| (tsast::is_property_declaration(node) && !tsast::has_static_modifier(node))
+	})
+	.is_some()
 }
 
 /// Whether `node` runs inside a member of `class`, where no other value hides the class id.
@@ -644,8 +659,8 @@ fn is_class_id_visible(state: &mut State<'_>, node: P<Node>, class: P<Node>) -> 
 	false
 }
 
-/// Whether the name of `class` means `class` at `location`. An unnamed class has a generated id,
-/// which nothing hides.
+/// Whether the name of `class` means `class` at `location`. The id of an unnamed
+/// class is no name a TypeScript binding can have.
 fn class_name_resolves(state: &mut State<'_>, location: P<Node>, class: P<Node>) -> bool {
 	let Some(name) = class.name() else {
 		return true;

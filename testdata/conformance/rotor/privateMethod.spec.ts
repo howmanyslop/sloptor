@@ -148,6 +148,40 @@ class Decorated {
 	}
 }
 
+class Assigned {
+	private bar?(x: number): number;
+	constructor() {
+		this.bar = function (this: Assigned, x: number) {
+			return x + 1;
+		};
+	}
+	baz() {
+		return this.bar!(1);
+	}
+}
+
+function makeTagged(tag: string) {
+	return class Tagged {
+		same(other: Tagged) {
+			return other.id();
+		}
+		private id() {
+			return tag;
+		}
+	};
+}
+
+class Base {}
+
+function mixTag<T extends new (...args: Array<any>) => object>(base: T, tag: string, tags: Array<string>) {
+	return class Mixed extends base {
+		readonly size = this.push();
+		private push() {
+			return tags.push(tag);
+		}
+	};
+}
+
 export = () => {
 	it("should call on self, another instance and a subclass instance", () => {
 		const counter = new Counter();
@@ -207,6 +241,23 @@ export = () => {
 
 	it("should call the method of an unnamed class expression", () => {
 		expect(new Unnamed().call()).to.equal("unnamed");
+	});
+
+	it("should call the function assigned to an optional method", () => {
+		expect(new Assigned().baz()).to.equal(2);
+	});
+
+	it("should call the method of the receiver's class when a factory makes several classes", () => {
+		const first = new (makeTagged("a"))();
+		const second = new (makeTagged("b"))();
+		expect(first.same(second)).to.equal("b");
+		expect(second.same(first)).to.equal("a");
+	});
+
+	it("should call the method that the receiver finds when a mixin is applied twice", () => {
+		const tags = new Array<string>();
+		new (mixTag(mixTag(Base, "inner", tags), "outer", tags))();
+		expect(tags.join(",")).to.equal("outer,outer");
 	});
 
 	it("should call the method that a method decorator installs", () => {

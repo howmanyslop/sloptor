@@ -61,8 +61,10 @@ The `private` method calls in issue #281 are also an intentional byte-parity
 exception: inside its class, a call to a `private` method names the class, so
 `this.bar(1)` compiles to `Foo.bar(self, 1)` where rbxtsc writes `self:bar(1)`.
 The method call stays when another value hides the class name, when the class has
-a decorator, and in a decorator, heritage clause, or computed member name of the
-class. Public and `protected` methods retain their existing output.
+a decorator, when the class is in a function, a loop, or an instance property,
+when the method has no body, and in a decorator, heritage clause, or computed
+member name of the class. Public and `protected` methods retain their existing
+output.
 
 ## Working on the documentation
 

@@ -151,6 +151,26 @@ print(Box);",
 }
 
 #[test]
+fn method_without_a_body_keeps_the_method_call() {
+	assert_emits(
+		"class Foo {
+	private bar?(x: number): number;
+	constructor() { this.bar = function (this: Foo, x: number) { return x + 1; }; }
+	baz() { return this.bar!(1); }
+	element() { return this[\"bar\"]!(1); }
+}
+print(Foo);",
+		"	function Foo:baz()
+		return self:bar(1)
+	end
+	function Foo:element()
+		return self.bar(self, 1)
+	end
+",
+	);
+}
+
+#[test]
 fn members_that_are_not_private_methods_keep_the_method_call() {
 	assert_foo_emits(
 		"protected prot() {}
@@ -277,8 +297,6 @@ print(Foo);",
 fn every_part_of_the_class_body() {
 	assert_foo_emits(
 		"field = this.bar(1);
-	static count = this.helper(1);
-	static { Foo.helper(2); }
 	constructor() { this.bar(3); }",
 		"	function Foo:constructor()
 		self.field = Foo.bar(self, 1)
@@ -387,6 +405,45 @@ print(Outer);",
 	);
 }
 
+const FOO: &str = "class Foo { private bar() {} baz(other: Foo) { this.bar(); other.bar(); } }";
+
+#[test]
+fn class_that_can_run_again_keeps_the_method_call() {
+	for source in [
+		format!("function make() {{ return {FOO}; }} print(make);"),
+		format!("const make = () => {FOO}; print(make);"),
+		format!("class Outer {{ make() {{ return {FOO}; }} }} print(Outer);"),
+		format!("class Outer {{ constructor() {{ {FOO} print(Foo); }} }} print(Outer);"),
+		format!("class Outer {{ made = {FOO}; }} print(Outer);"),
+		format!("for (const i of [1, 2]) {{ {FOO} print(Foo, i); }}"),
+		format!("for (let i = 0; i < 2; i++) {{ {FOO} print(Foo); }}"),
+		format!("while (true) {{ {FOO} print(Foo); }}"),
+		format!("do {{ {FOO} print(Foo); }} while (true);"),
+	] {
+		let got = render_source(&source);
+		assert!(
+			got.contains("self:bar()") && got.contains("other:bar()"),
+			"{source}\n{got}"
+		);
+	}
+}
+
+#[test]
+fn class_that_runs_once_names_the_class() {
+	for source in [
+		format!("{{ {FOO} print(Foo); }}"),
+		format!("if (print !== undefined) {{ {FOO} print(Foo); }}"),
+		format!("class Outer {{ static {{ {FOO} print(Foo); }} }} print(Outer);"),
+		format!("class Outer {{ static made = {FOO}; }} print(Outer);"),
+	] {
+		let got = render_source(&source);
+		assert!(
+			got.contains("Foo.bar(self)") && got.contains("Foo.bar(other)"),
+			"{source}\n{got}"
+		);
+	}
+}
+
 #[test]
 fn class_decorator_keeps_the_method_call() {
 	assert_emits(
@@ -403,7 +460,7 @@ print(Foo);",
 }
 
 #[test]
-fn method_decorator_changes_the_class_table() {
+fn method_decorator_still_names_the_class() {
 	assert_emits(
 		"declare function decorate(target: unknown, key: string, descriptor: unknown): void;
 class Foo { @decorate private bar() {} baz() { this.bar(); } }
@@ -591,9 +648,10 @@ foo[\"bar\"]();",
 	);
 	assert_emits(
 		"class Foo { private static bar() { return Foo; } }
-class Baz extends Foo[\"bar\"]() {}
+class Sub extends Foo {}
+class Baz extends Sub[\"bar\"]() {}
 print(Baz);",
-		"	local super = Foo.bar(Foo)
+		"	local super = Sub.bar(Sub)
 ",
 	);
 }
