@@ -21,6 +21,7 @@ mod loops;
 mod nodemodulespath;
 mod operators;
 mod optionalchain;
+mod privatemethod;
 mod refwalker;
 mod runtimelib;
 mod selectsymlinkpath;
@@ -166,6 +167,7 @@ fn with_source_file<R: Send>(
 		"module": "commonjs",
 		"moduleResolution": "Node",
 		"noLib": true,
+		"experimentalDecorators": true,
 		"moduleDetection": "force",
 		"strict": true,
 		"target": "ESNext",

@@ -57,6 +57,13 @@ while Rotor compiles both, in blocks and in `for` and `for-of` heads, to
 `x[Symbol.dispose]()` on an Instance or an RBXScriptConnection compiles to
 `x:Destroy()` or `x:Disconnect()`.
 
+The `private` method calls in issue #281 are also an intentional byte-parity
+exception: inside its class, a call to a `private` method names the class, so
+`this.bar(1)` compiles to `Foo.bar(self, 1)` where rbxtsc writes `self:bar(1)`.
+The method call stays when another value hides the class name, when the class has
+a decorator, and in a decorator, heritage clause, or computed member name of the
+class. Public and `protected` methods retain their existing output.
+
 ## Working on the documentation
 
 The site is an Astro Starlight package in [`documentation/`](https://github.com/howmanyslop/sloptor/blob/main/documentation/). The command reference is generated from the CLI by `sloptor gen-docs`, which the docs `dev`, `check`, and `build` scripts run first:
@@ -90,6 +97,6 @@ Trusted publishing needs a one-time setup: on npmjs.com, add this repository and
 
 ## Ground rules
 
-- **Byte-parity is law**: except for the documented try-exit, switch, logical assignment, and `using` corrections above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
+- **Byte-parity is law**: except for the documented try-exit, switch, logical assignment, `using`, and `private` method call exceptions above, everything that compiles must be byte-identical to `rbxtsc` 3.0.0. Never silently emit different output — fail loudly with a "not yet supported" diagnostic instead.
 - `third_party/tsrs` is a generated mirror — never edit it by hand; re-vendor with `mise run tsrs:mirror`.
 - `mise run rust:check` must be clean before commits.

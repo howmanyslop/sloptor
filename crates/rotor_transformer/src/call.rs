@@ -4,7 +4,7 @@
 //! `util/wrapReturnIfLuaTuple.ts` and `util/arrayBindingPatternContainsHoists.ts`.
 
 use rotor_luau::{Array, BinaryExpression, IfExpression, Map, ParenthesizedExpression, Set, UnaryExpression};
-use rotor_tsrs::ast as tsast;
+use rotor_tsrs::ast::{self as tsast, ModifierFlags, SymbolFlags};
 use rotor_tsrs::checker::SignatureKind;
 use rotor_tsrs::types::TypeCheck;
 
@@ -17,6 +17,7 @@ use crate::ensureorder::ensure_transform_order;
 use crate::exports::is_symbol_mutable;
 use crate::ismethod::{is_method, is_method_from_type};
 use crate::prelude::*;
+use crate::shared::find_constructor;
 use crate::spreadhelpers::array_like_expression_contains_spread;
 use crate::statements::check_variable_hoist;
 use crate::types::{
@@ -461,8 +462,13 @@ pub fn transform_property_call_expression_inner(
 	state.prereq_list(prereqs);
 
 	let call_expression = if is_method(state, expression) {
-		// a Luau keyword name needs a property access with an explicit self argument
-		if rotor_luau::is_valid_identifier(name) {
+		if let Some(class_id) = private_method_class(state, property_access.expression, name) {
+			args.insert(0, base_expression);
+			let callee = state.ast.property_access(class_id, name);
+			let args = state.ast.list_from(args);
+			state.ast.call(callee, args)
+		} else if rotor_luau::is_valid_identifier(name) {
+			// a Luau keyword name needs a property access with an explicit self argument
 			let base = convert_to_indexable_expression(&mut state.ast, base_expression);
 			let args = state.ast.list_from(args);
 			state.ast.method_call(name, base, args)
@@ -563,8 +569,16 @@ pub fn transform_element_call_expression_inner(
 	state.prereq_list(prereqs);
 
 	if is_method(state, expression) {
-		base_expression = state.push_to_var_if_complex(base_expression, "");
+		let class_id = if tsast::is_string_literal(argument_expression) {
+			private_method_class(state, element_access.expression, argument_expression.text())
+		} else {
+			None
+		};
+		if class_id.is_none() {
+			base_expression = state.push_to_var_if_complex(base_expression, "");
+		}
 		args.insert(0, base_expression);
+		base_expression = class_id.unwrap_or(base_expression);
 	}
 
 	let base = convert_to_indexable_expression(&mut state.ast, base_expression);
@@ -576,6 +590,70 @@ pub fn transform_element_call_expression_inner(
 	let call_expression = state.ast.call(callee, args);
 
 	wrap_return_if_lua_tuple(state, node, call_expression)
+}
+
+/// Rotor extension: the Luau id of the class whose `private` method `object.name(...)` calls, so
+/// the call can be `Class.name(object, ...)`. A subclass cannot override a `private` method, so
+/// the declaration decides which function runs. `None` keeps the method call: the member is not a
+/// `private` method of one class, a class decorator can replace that class, or the class id is not
+/// visible at `object`.
+fn private_method_class(state: &mut State<'_>, object: P<Node>, name: &str) -> Option<NodeId> {
+	let object_type = state.get_type(object);
+	let object_type = state.ck().get_non_nullable_type(object_type);
+	let method = state.ck().get_property_of_type(object_type, name)?;
+	let declarations = method.declarations();
+	let class = declarations.first()?.parent()?;
+	let is_private_method = tsast::is_class_like(class)
+		&& declarations.iter().all(|&declaration| {
+			declaration.parent() == Some(class)
+				&& tsast::is_method_declaration(declaration)
+				&& tsast::has_syntactic_modifier(declaration, ModifierFlags::Private)
+		});
+	if !is_private_method || tsast::has_decorators(class) || !is_class_id_visible(state, object, class) {
+		return None;
+	}
+	state.class_identifier_map.get(&class).copied()
+}
+
+/// Whether `node` runs inside a member of `class`, where no other value hides the class id.
+fn is_class_id_visible(state: &mut State<'_>, node: P<Node>, class: P<Node>) -> bool {
+	let mut child = node;
+	while let Some(parent) = child.parent() {
+		let runs_outside_members = match child.kind() {
+			Kind::Decorator | Kind::HeritageClause => tsast::find_ancestor(parent, tsast::is_class_like) == Some(class),
+			Kind::ComputedPropertyName => parent.parent() == Some(class),
+			_ => false,
+		};
+		if runs_outside_members {
+			return false;
+		}
+		// Property initializers compile into the constructor, so its parameters and locals hide
+		// the class there, though TypeScript does not see them.
+		if tsast::is_property_declaration(child)
+			&& !tsast::has_static_modifier(child)
+			&& let Some(constructor_body) = find_constructor(parent).and_then(|constructor| constructor.body())
+			&& !class_name_resolves(state, constructor_body, class)
+		{
+			return false;
+		}
+		if parent == class {
+			return class_name_resolves(state, node, class);
+		}
+		child = parent;
+	}
+	false
+}
+
+/// Whether the name of `class` means `class` at `location`. An unnamed class has a generated id,
+/// which nothing hides.
+fn class_name_resolves(state: &mut State<'_>, location: P<Node>, class: P<Node>) -> bool {
+	let Some(name) = class.name() else {
+		return true;
+	};
+	state
+		.ck()
+		.resolve_name(name.text(), Some(location), SymbolFlags::Value, false)
+		.is_some_and(|symbol| symbol.declarations().contains(&class))
 }
 
 /// What `object[Symbol.dispose]` reaches on a Roblox type, where the dispose key does not exist

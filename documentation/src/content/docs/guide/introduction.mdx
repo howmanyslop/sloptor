@@ -57,6 +57,8 @@ It also **natively typechecks and watches real rbxts projects**.
 
 `using` and `await using` compile in blocks, function bodies, `case` blocks, and `for` and `for-of` heads as a sloptor extension. A `for` head resource is disposed once, after the loop; a `for-of` value is disposed at the end of its iteration. They aren't supported at the top level of a file. A cancelled `async` function doesn't dispose its resources, as a cancelled Promise also skips `finally` blocks. `using part = new Instance("Part")` destroys the part, and an `RBXScriptConnection` is disconnected.
 
+Inside its class, a call to a `private` method names the class: `this.bar(1)` in class `Foo` compiles to `Foo.bar(self, 1)`, where rbxtsc writes `self:bar(1)`. A subclass can't override a `private` method, so the same function runs without a lookup through the instance. If you replace a `private` method on one instance, such as with a mock, these calls don't use the replacement. The method call stays when a local hides the class name or when the class has a decorator.
+
 Install `@rbxts/sloptor-types` as `@rbxts/compiler-types` to get the declarations `using` needs (`Disposable`, `AsyncDisposable` and `Symbol.dispose`) and the TypeScript 6 iteration arity:
 
 ```json
