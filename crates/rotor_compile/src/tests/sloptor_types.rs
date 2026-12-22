@@ -99,13 +99,7 @@ fn in_memory_arity_rewrite_leaves_package_files_unchanged() {
 
 /// The output of `source` in one type mode with `compiler_types` as `@rbxts/compiler-types`.
 fn compile_types(source: &str, compiler_types: &Path, mode: &str) -> String {
-	let temp = Temp::new();
-	copy_dir(Path::new(&testdata("sloptor_types_model")), &temp.join(""));
-	copy_dir(compiler_types, &temp.join("node_modules/@rbxts/compiler-types"));
-	copy_dir(
-		&Path::new(&fixture_project_dir()).join("node_modules/@rbxts/types"),
-		&temp.join("node_modules/@rbxts/types"),
-	);
+	let temp = model_project(compiler_types);
 	temp.write("src/main.ts", source);
 	temp.write("rotor.toml", format!("{mode} = true\n"));
 	let files = expect_compiled(large_stack(|| compile_project(&temp.dir())));
