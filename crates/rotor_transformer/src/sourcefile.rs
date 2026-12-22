@@ -102,7 +102,10 @@ pub fn prepend_header(state: &mut State<'_>, statements: Statements) {
 	}
 
 	let hoisted = if state.is_luau_typed {
-		luau_types::luau_hoisted_type_statements(state)
+		let hoisted = luau_types::luau_hoisted_type_statements(state);
+		let native = luau_types::declare_native_aliases(state);
+		state.ast.list_push_list(hoisted, native);
+		hoisted
 	} else {
 		luau_types::native_hoisted_type_statements(state)
 	};

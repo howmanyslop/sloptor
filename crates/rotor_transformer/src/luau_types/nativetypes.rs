@@ -14,6 +14,7 @@ use rotor_tsrs::ast::{self as tsast, Kind as TsKind, ModifierFlags, SymbolFlags}
 use rotor_tsrs::scanner;
 
 use super::luautypes::{TypeContext, TypePosition, native_types};
+use super::nativetypes_alias::track_signature_annotation;
 use crate::prelude::*;
 
 /// `nativeTypeNumber`
@@ -110,7 +111,7 @@ pub fn get_native_parameter_type(state: &mut State<'_>, parameter_node: P<Node>)
 	if parameter.question_token().is_some() || parameter_node.initializer().is_some() {
 		node = state.ast.optional_type(node);
 	}
-	Some(node)
+	Some(track_signature_annotation(state, node))
 }
 
 /// `getNativeReturnType`: the annotation for a function's return, `None` outside `--!native`
@@ -124,7 +125,7 @@ pub fn get_native_return_type(state: &mut State<'_>, node: P<Node>) -> Option<No
 	let mut builder = native_types(state);
 	let pack = builder.build_return_pack(Some(return_type), TypeContext::at(TypePosition::Return, Some(node)));
 	let (annotation, _, _) = builder.native_policy(pack, NativePosition::Return, 0);
-	annotation
+	annotation.map(|annotation| track_signature_annotation(state, annotation))
 }
 
 fn is_generator_function(node: P<Node>) -> bool {

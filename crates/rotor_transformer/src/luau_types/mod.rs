@@ -93,6 +93,12 @@ pub fn native_hoisted_type_statements(state: &mut State<'_>) -> Statements {
 	nativetypes_alias::native_hoisted_type_statements(state)
 }
 
+/// With `luauTypes` on, the `type` statements that only the `//!native` signatures use. Call it
+/// after [`luau_hoisted_type_statements`].
+pub fn declare_native_aliases(state: &mut State<'_>) -> Statements {
+	nativetypes_alias::declare_native_aliases(state)
+}
+
 /// `luauRefinedCondition` (`luautypes_emit.go`): the condition temp itself without `luauTypes`.
 pub fn luau_refined_condition(state: &mut State<'_>, node: P<Node>, condition_id: NodeId) -> NodeId {
 	luautypes_emit::luau_refined_condition(state, node, condition_id)
