@@ -421,6 +421,67 @@ fn native_files_annotate_recursive_generic_cache() {
 	);
 }
 
+/// Each generic method returns a new instantiation, so an exact-type cycle check never stops.
+#[test]
+fn native_files_stop_generics_that_recurse_through_signatures() {
+	let got = render_native("src/nativerecursion.ts");
+	require_contains(
+		&got,
+		&[
+			"local function twoMethods(x: { a: <R>(f: (value: number) -> R) -> { [any]: any }, b: <R>(f: (value: number) -> R) -> { [any]: any } }): ()\n",
+			"local function twoCallbacks(x: { f: (a: (...any) -> ...any, b: (...any) -> ...any) -> (...any) -> ...any }): ()\n",
+			"local function classValue(x: { new: () -> { a: { [any]: any }, b: { [any]: any } }, s: number }): ()\n",
+		],
+	);
+}
+
+/// Native code reads data fields, so they stay typed down to the native depth.
+#[test]
+fn native_files_keep_the_fields_of_recursive_generic_data() {
+	let got = render_native("src/nativerecursion.ts");
+	let mut branching = "{ [any]: any }".to_owned();
+	for value in [
+		"{ [any]: any }",
+		"{ { [any]: any } }",
+		"{ { number } }",
+		"{ number }",
+		"number",
+	] {
+		branching = format!("{{ v: {value}, a: {branching}, b: {branching} }}");
+	}
+	require_contains(
+		&got,
+		&[
+			"local function linearData(x: { v: number, a: { v: { number }, a: { v: { { number } }, a: { v: { { [any]: any } }, a: { v: { [any]: any }, a: { [any]: any } } } } } }): ()\n",
+			"type Anonymous_1 = { v: number, n: { v: \"b\", n: { v: number, n: { v: \"d\", n: { v: number, n: { v: \"f\", n: Anonymous_1 } } } } } }\n",
+			"local function rotation(x: Anonymous_1): ()\n",
+			&format!("local function branchingData(x: {branching}): ()\n"),
+		],
+	);
+}
+
+/// A generic that is its own type argument is not recursive, and its unnamed members share
+/// their symbols with those of the inner instantiation. A conditional that resolves to a
+/// literal is recursive with nothing but such a symbol.
+#[test]
+fn native_files_tell_nested_generics_from_recursive_ones() {
+	let got = render_native("src/nativerecursion.ts");
+	let inner = "{ v: number, get: () -> number, map: (f: (v: number) -> number) -> () }";
+	let mut resolved = "{ [any]: any }".to_owned();
+	for value in ["{ [any]: any }", "{ number }", "number"] {
+		resolved = format!("{{ v: {value}, a: () -> {resolved}, b: () -> {resolved} }}");
+	}
+	require_contains(
+		&got,
+		&[
+			&format!(
+				"local function nestedBoxes(x: {{ v: {inner}, get: () -> {inner}, map: (f: (v: {inner}) -> {inner}) -> () }}): ()\n"
+			),
+			&format!("local function resolvedConditional(x: {resolved}): ()\n"),
+		],
+	);
+}
+
 #[test]
 fn files_without_native_directive_are_not_annotated() {
 	let got = render_native("src/nonative.ts");
