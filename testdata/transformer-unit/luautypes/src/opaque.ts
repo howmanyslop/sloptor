@@ -326,11 +326,11 @@ export interface Walker extends Folder {
 	Next?: Walker;
 }
 
-export function mappedOwnMethods(a: Omit<Walker, "Name">, b: Partial<Walker>, c: Readonly<Walker>): void {
+export function mappedOwnMethods(a: Omit<Walker, "Name">, b: Partial<Walker>, c: Readonly<Walker>, d: Walker): void {
 	a.go(1);
 	a.onStop("end");
 	c.go(2);
-	c.follow(c as Walker).go(3);
+	c.follow(d).go(3);
 }
 
 // Luau cannot read an index signature through an intersection with a class.

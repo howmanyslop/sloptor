@@ -15,10 +15,16 @@ type function __Omit(T: type, K: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		if readable and (parameters.head or {})[1] ~= class then
-			return value
-		end
 		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -97,10 +103,16 @@ type function __Readonly(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		if readable and (parameters.head or {})[1] ~= class then
-			return value
-		end
 		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -176,10 +188,16 @@ type function __Partial(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		if readable and (parameters.head or {})[1] ~= class then
-			return value
-		end
 		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -256,10 +274,16 @@ type function __Pick(T: type, K: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		if readable and (parameters.head or {})[1] ~= class then
-			return value
-		end
 		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -365,10 +389,16 @@ type function __Required(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		if readable and (parameters.head or {})[1] ~= class then
-			return value
-		end
 		local result = types.copy(value)
+		if readable then
+			local head = parameters.head or {}
+			if head[1] ~= class then
+				return value
+			end
+			head[1] = types.any
+			result:setparameters(head, parameters.tail)
+			return result
+		end
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -741,11 +771,11 @@ export type Walker = Folder & {
 	onStop: (reason: string) -> (),
 	Next: Walker?,
 }
-local function mappedOwnMethods(a: __Omit<Walker, "Name">, b: __Partial<Walker>, c: __Readonly<Walker>): ()
+local function mappedOwnMethods(a: __Omit<Walker, "Name">, b: __Partial<Walker>, c: __Readonly<Walker>, d: Walker): ()
 	a:go(1)
 	a.onStop("end")
 	c:go(2)
-	c:follow(c):go(3)
+	c:follow(d):go(3)
 end
 -- Luau cannot read an index signature through an intersection with a class.
 export type Bag = any

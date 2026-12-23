@@ -375,6 +375,7 @@ local function mappedCalls(
 		return player.Name
 	end
 	remote:InvokeServer(1, "x")
+	remote:InvokeServer(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
 	return isFolder, child, parent, deep, extra
 end
 local function realInstances(folder: Folder, part: Part, deep: DeepRig, remote: RemoteFunction)
@@ -392,6 +393,8 @@ local function ownMethods(
 )
 	ownMethods(walker, deepWalker, walker, deepWalker)
 	mapped:go(1)
+	mapped:go("x") -- error
+	deep:go("x") -- error
 	mapped.onStop("end")
 	mapped.onStop(1) -- error
 	local next: Walker = mapped:follow(walker)

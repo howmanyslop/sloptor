@@ -507,8 +507,8 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 		HELPER_METHOD => {
 			// A method takes the class as its first parameter, so a call on the mapped table would
 			// fail. A callback has no such parameter and stays. Luau cannot read the parameters
-			// that follow `self` in a class declaration ("unsupported type pack type"), so the
-			// subtype test finds how many there are, and each one becomes `any`.
+			// that follow `self` in a class declaration ("unsupported type pack type"): the
+			// subtype test then finds how many there are, and each one becomes `any`.
 			let value = ast.id("value");
 			let class = ast.id("class");
 			let item = ast.id("item");
@@ -536,19 +536,29 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 			let reader = ast.function_expression(no_parameters, false, reader_body);
 			let call = tf_call_id(ast, "pcall", [reader]);
 			let local_parameters = tf_local_pair(ast, ["readable", "parameters"], call);
+			let copy = tf_types_call(ast, "copy", [value]);
+			let local_result = tf_local(ast, "result", copy);
+
 			let read_head = tf_prop(ast, parameters, "head");
 			let empty = tf_map(ast, []);
 			let known = tf_or(ast, read_head, empty);
-			let known = ast.parenthesized(known);
+			let local_head = tf_local(ast, "head", known);
 			let one = ast.num(1.0);
-			let receiver = tf_index(ast, known, one);
+			let receiver = tf_index(ast, head, one);
 			let other = ast.binary(receiver, BinaryOperator::NotEqual, class);
-			let condition = tf_and(ast, readable, other);
 			let ret = tf_return(ast, value);
 			let then = tf_stmts(ast, [ret]);
-			let callback = tf_if(ast, condition, then, None);
-			let copy = tf_types_call(ast, "copy", [value]);
-			let local_result = tf_local(ast, "result", copy);
+			let callback = tf_if(ast, other, then, None);
+			let one = ast.num(1.0);
+			let receiver = tf_index(ast, head, one);
+			let any = tf_types(ast, "any");
+			let set_receiver = tf_set(ast, receiver, any);
+			let tail = tf_prop(ast, parameters, "tail");
+			let set = tf_method(ast, result, "setparameters", [head, tail]);
+			let set = tf_call_statement(ast, set);
+			let ret = tf_return(ast, result);
+			let then = tf_stmts(ast, [local_head, callback, set_receiver, set, ret]);
+			let precise = tf_if(ast, readable, then, None);
 
 			let probe = ast.id("probe");
 			let any = tf_types(ast, "any");
@@ -583,8 +593,8 @@ fn type_function_helper(ast: &mut Ast, name: &str) -> NodeId {
 					overload,
 					guard,
 					local_parameters,
-					callback,
 					local_result,
+					precise,
 					local_head,
 					local_probe,
 					count,

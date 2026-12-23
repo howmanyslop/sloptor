@@ -349,13 +349,12 @@ and one wrong table.
   takes its class as `self`, so a call on the table would fail; the `method` helper makes `self`
   `any`. It tells a method from a callback by that first parameter. Luau's type functions cannot
   read the parameters that follow `self` in a class declaration (`parameters()` raises
-  "unsupported type pack type"), and only a method has them in that form. The helper finds the
-  number of parameters with `issubtypeof` and makes each one `any`; the returns stay exact. A
-  method of an interface over a class takes the whole intersection as `self`, and gets the same
-  change. So Luau does not check these arguments, and an overload that takes more arguments also
-  matches a call that
-  leaves them out. `__Required` keeps the members of a class as they are: none is optional, and
-  `Parent` can be `nil`.
+  "unsupported type pack type"), and only a method has them in that form. The helper then finds
+  their number with `issubtypeof` and makes each one `any`; the returns stay exact. So Luau does
+  not check these arguments, and an overload that takes more arguments also matches a call that
+  leaves them out. A method of an interface over a class takes the whole intersection as `self`:
+  only that parameter becomes `any`. `__Required` keeps the members of a class as they are: none is
+  optional, and `Parent` can be `nil`.
 - A nil check on a member whose type is the interface itself (`Next?: Rig` on `Rig extends Folder`)
   gives a false error in the new solver; a local copy of the member avoids it.
 - Call sites: a complete translation keeps the call-site spelling at every use, closed
