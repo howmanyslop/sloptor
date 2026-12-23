@@ -37,6 +37,7 @@ use crate::incremental_manifest::{
 use crate::incremental_salt::{incremental_salt_with_flamework, output_manifest_path};
 use crate::incremental_signature::{
 	PluginGlobOrigins, changed_source_paths, narrow_selection_by_declaration_signature, recovered_input_paths,
+	unrecorded_input_paths,
 };
 use crate::macrodecl::source_uses_macros;
 use crate::outputwriter::OutputWriter;
@@ -360,10 +361,17 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	}
 	if incremental && !opts.force_reemit {
 		selected_files = select_incremental_source_files(&source_files, &current_manifest, previous_manifest.as_ref());
-		let recovered = recovered_input_paths(&dir, &path_translator, &previous_outputs, &previous_presence);
+		let mut recovered = recovered_input_paths(&dir, &path_translator, &previous_outputs, &previous_presence);
 		let previous = previous_manifest
 			.as_ref()
 			.filter(|previous| previous.salt == current_manifest.salt);
+		if previous.is_some() {
+			recovered.extend(unrecorded_input_paths(
+				&source_files,
+				&source_output_paths,
+				&previous_outputs,
+			));
+		}
 		let changed = previous.map_or_default(|previous| changed_source_paths(&current_manifest, previous));
 		let plugin_globs = if !(changed.is_empty() && recovered.is_empty())
 			&& project_uses_legacy_flamework_transformer(Some(&program.command_line()))
@@ -392,7 +400,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				selected_files = narrowed;
 				signature_declarations = Some(declarations);
 			}
-			None if !previous_outputs.is_empty() => {
+			None if previous.is_some() => {
 				let mut selected_paths: HashSet<String> = selected_files
 					.iter()
 					.map(|file| normalize_source_file_path(file.file_name()))

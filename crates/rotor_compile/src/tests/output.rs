@@ -339,6 +339,53 @@ fn build_project_hash_match_recreates_missing_output() {
 	assert!(output_path.exists(), "recreated output missing");
 }
 
+/// Moves `source` off the disk after the program has read it, builds, and moves it back unchanged.
+fn build_while_source_is_gone(temp: &Temp, source: &str) {
+	let path = temp.join(source);
+	let away = temp.join("away.ts");
+	let (from, to) = (path.clone(), away.clone());
+	build(
+		&temp.dir(),
+		&ProjectOptions {
+			on_compile_start: Some(Arc::new(move || fs::rename(&from, &to).expect("the source moves away"))),
+			..ProjectOptions::default()
+		},
+	);
+	fs::rename(&away, &path).expect("the source moves back");
+}
+
+#[test]
+fn source_gone_during_a_build_gets_its_output_back() {
+	let temp = write_project("@scope/source-gone-fixture", "");
+	enable_incremental_builds(&temp);
+	temp.write("src/extra.ts", "export const extra = 1;\n");
+	temp.write("src/touched.ts", "export const touched = 1;\n");
+	build(&temp.dir(), &ProjectOptions::default());
+
+	temp.write("src/touched.ts", "export const touched = 2;\n");
+	build_while_source_is_gone(&temp, "src/extra.ts");
+	let output_path = temp.join("out/extra.luau");
+	assert!(
+		!output_path.exists(),
+		"cleanup kept the output of a source that is gone"
+	);
+
+	let result = build(&temp.dir(), &ProjectOptions::default());
+	assert_eq!(
+		result.emitted_files,
+		[output_path.to_string_lossy().into_owned()],
+		"emitted files"
+	);
+	assert!(output_path.exists(), "recreated output missing");
+
+	let result = build(&temp.dir(), &ProjectOptions::default());
+	assert!(
+		result.emitted_files.is_empty(),
+		"emitted files: {:?}",
+		result.emitted_files
+	);
+}
+
 #[test]
 fn build_project_lua_extension() {
 	let temp = write_project("@scope/lua-ext-fixture", "");

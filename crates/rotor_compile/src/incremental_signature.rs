@@ -325,3 +325,20 @@ pub(crate) fn recovered_input_paths(
 	}
 	recovered
 }
+
+/// The sources whose output the previous build did not record, so they rebuild. Cleanup removes the
+/// output of a source that leaves the disk during a build, while the manifest keeps the source's
+/// hash: when the source comes back unchanged, only the missing record shows it has no output.
+/// `output_paths` are the outputs of `source_files`, in order.
+pub(crate) fn unrecorded_input_paths(
+	source_files: &[P<SourceFile>],
+	output_paths: &[String],
+	previous_outputs: &std::collections::BTreeMap<String, String>,
+) -> HashSet<String> {
+	source_files
+		.iter()
+		.zip(output_paths)
+		.filter(|(_, output_path)| !previous_outputs.contains_key(*output_path))
+		.map(|(file, _)| normalize_source_file_path(file.file_name()))
+		.collect()
+}
