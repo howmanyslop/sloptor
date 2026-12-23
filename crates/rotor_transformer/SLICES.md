@@ -43,6 +43,7 @@ Helpers several modules call live in core rather than with their Go file:
 
 The macro registration tables in `macros/mod.rs` keep Go's table order, because `macromanager`
 iterates them. `sourcemap.go`'s `RenderWithSourceMap` is `State::render_with_source_map`.
+`luau_types/luautypes_opaque.rs` has no Go file: it finds the types whose value need not be a table.
 
 Go tests are ported with their expected strings verbatim: the core's in `src/tests/`, each module's
 in `src/<module>/tests.rs` or `src/<module>/tests/`.

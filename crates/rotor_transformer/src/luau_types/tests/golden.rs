@@ -133,6 +133,11 @@ fn luau_types_golden_locals() {
 }
 
 #[test]
+fn luau_types_golden_opaque() {
+	check_golden("src/opaque.ts");
+}
+
+#[test]
 fn luau_types_golden_primitives() {
 	check_golden("src/primitives.ts");
 }
@@ -176,6 +181,7 @@ fn luau_types_golden_fixture_set() {
 		"src/imports.ts",
 		"src/lib/shapes.ts",
 		"src/locals.ts",
+		"src/opaque.ts",
 		"src/primitives.ts",
 		"src/privatemethods.ts",
 		"src/roblox.ts",

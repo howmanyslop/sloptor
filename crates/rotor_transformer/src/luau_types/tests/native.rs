@@ -744,3 +744,92 @@ fn visit_native(
 		_ => {}
 	}
 }
+
+/// Interfaces over userdata, callables with members, `object`, and types every value satisfies:
+/// no parameter tag and no `type` statement.
+#[test]
+fn native_files_leave_opaque_values_unannotated() {
+	let got = render_native("src/nativeopaque.ts");
+	require_contains(
+		&got,
+		&[
+			"local function rig(value): number\n",
+			"local function deepRig(value): number\n",
+			"local function numberSlot(value, slot): number\n",
+			"local function combined(value): string\n",
+			"local function datatypes(spot, link, hit, path): string\n",
+			"local function mapped(a, b, c, d, e): number\n",
+			"local function callable(fn): number\n",
+			"local function callables(a, b, c): number\n",
+			"local function anyObject(value): boolean\n",
+			"local function globalObject(value): boolean\n",
+			"local function anyDefined(value): boolean\n",
+			"local function anyEmpty(value): boolean\n",
+			"local function emptyInterfaces(a, b): boolean\n",
+			"local function keyed(value): boolean\n",
+			"local function aliases(a, b, c): number\n",
+			"local function optional(a, b, c, d): boolean\n",
+			"local function maybe(a, b, c, d): boolean\n",
+			"local function unions(a, b, c): boolean\n",
+			"local function arrays(a: { any }, b: { any }, c: { any }, d: { any }): number\n",
+			"local function fields(holder: { a: any, b: any, c: any, d: any, e: any }): number\n",
+			"local function constrained<T, U>(value: T, other: U): T\n",
+			"local function returnsRig(value)\n",
+			"local function returnsObject(value: () -> number)\n",
+			"local function returnsDefined()\n",
+			"local function opaqueIntersections(a, b): number\n",
+		],
+	);
+	for name in [
+		"Rig",
+		"DeepRig",
+		"Slot",
+		"NumberSlot",
+		"TaggedPart",
+		"Combined",
+		"Spot",
+		"Link",
+		"Hit",
+		"Path",
+		"Callable",
+		"Dispatcher",
+		"Marked",
+		"Empty",
+		"EmptyChild",
+		"Keyed",
+		"AnyObject",
+		"AnyDefined",
+		"RigAlias",
+		"CallableLiteral",
+		"OmitFolder",
+		"ReadonlyRig",
+		"PartialFolder",
+		"OmitRig",
+	] {
+		for start in [format!("type {name} ="), format!("type {name}<")] {
+			assert!(!got.contains(&start), "{name} must have no type statement:\n{got}");
+		}
+	}
+}
+
+/// The neighbours of the opaque types whose values are tables or plain functions.
+#[test]
+fn native_files_keep_types_next_to_opaque_values() {
+	let got = render_native("src/nativeopaque.ts");
+	require_contains(
+		&got,
+		&[
+			"type Plain = { a: number }\n",
+			"type PlainChild = { b: string, a: number }\n",
+			"type Request = { Retries: number, Url: any, ",
+			"type Agent = { Label: string, ",
+			"local function plain(a: Plain, b: PlainChild, c: Request, d: Agent): number\n",
+			"local function plainCallables(a: (x: number) -> number, b: (...any) -> ...any): number\n",
+			"local function mappedTables(a: Picked, b: Branded, c: { _nominal_Branded: \"Branded\", a: number }): number\n",
+			"local function symbolCallables(a: () -> number, b: (x: number) -> number): number\n",
+			"local function collections(a: { Plain }, b: { [string]: Plain }, c): number\n",
+			"local function intersections(a: Plain, b: Plain, c: Plain, d): number\n",
+			"local function literalBrand(a, b: string): number\n",
+		],
+	);
+}

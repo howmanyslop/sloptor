@@ -148,7 +148,9 @@ Sloptor follows table types into nested members, so `Map<string, number[]>` beco
 
 - `boolean`, plus string and boolean literals such as `there: "there"` and `flag: false`. `true | false` is just `boolean`, and `true | false | undefined` is `boolean?`.
 - function types
-- Roblox types by name from a fixed allowlist, such as `CFrame`, `Color3`, `TweenInfo`, and `Vector3`, plus interfaces that extend `Instance`
+- Roblox types by name from a fixed allowlist, such as `CFrame`, `Color3`, `TweenInfo`, and `Vector3`, plus the Roblox classes
+
+A type whose value need not be a table is `any` in a nested position and gets no `type` alias. These are your own interfaces that extend a Roblox class, a Roblox datatype, or `Function`, mapped types over a Roblox class such as `Omit<Folder, "Name">`, callable types that also have named members, `object`, `defined`, `{}`, and interfaces without members or with only symbol keys.
 
 Sloptor writes callable types out in full too:
 
@@ -168,7 +170,7 @@ Luau tags top-level parameters, so their policy is narrower. Sloptor annotates o
 - function types
 - the function's own generics
 
-It leaves these unannotated: `boolean` and boolean literals, Roblox datatypes and `Instance`s, class instances, unions that mix a table with a non-table, and a bare generic from an enclosing function. The last case matters, because Luau only tags a bare generic name as `any` when the annotated function declares that generic. Luau tags an outer function's generic as userdata, and the native entry guard would fail on every call.
+It leaves these unannotated: `boolean` and boolean literals, Roblox datatypes and `Instance`s, class instances, the types above whose value need not be a table, unions that mix a table with a non-table, and a bare generic from an enclosing function. The last case matters, because Luau only tags a bare generic name as `any` when the annotated function declares that generic. Luau tags an outer function's generic as userdata, and the native entry guard would fail on every call.
 
 A parameter that callers may omit becomes optional. A `?` marker, a default value, or `undefined` in the type all emit `T?` and cost one extra nil check in native code. `self`, `this`, rest parameters, and destructured parameters stay unannotated, as do async functions and generators. An overloaded callable passed as a parameter keeps the `(...any) -> ...any` fallback, and the argument still gets an entry guard.
 
@@ -326,6 +328,9 @@ What changed, line by line:
 - A class becomes a structural instance alias and a class table initialized on its declaration line. The alias leaves out `constructor` and re-lists inherited members, with an explicit `self` on every method. `new` takes the parameters of the constructor and builds `self` through `(setmetatable({}, Counter) :: any) :: Counter`. It then calls `Counter.constructor(self, ...) or self`. Every method is a dot-form function with an annotated `self`. Class generics appear again on every function, such as `function Box.get<T>(self: Box<T>): T`, and statics take `self: typeof(Counter)`. The colon form never appears. A colon-form `self` is an inferred table unrelated to the alias, and `self.nope` passes without an error.
 - A string enum is a union alias plus a `read` map. A numeric enum is `number` plus the inverse-indexed table. A `const enum` is the alias alone.
 - A generic alias whose body is a mapped, conditional, or template literal type becomes a Luau `type function`. It computes the same type at analysis time. `Partial2<T>`, `T extends (infer U)[] ? U : T`, and ``{ [K in T as `on${K}`]: () => void }`` all translate this way. `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`, `Exclude`, `Extract`, `NonNullable`, `ReturnType`, and `Parameters` used with a free type parameter go through a hoisted prelude such as `__Partial<T>`. Used with concrete arguments, they expand to the exact resolved type.
+- An interface that extends a Roblox class, a Roblox datatype, or `Function` becomes an intersection of its bases and its own members: `interface Rig extends Folder { Extra: number }` is `Folder & { Extra: number }`. A callable type that also has members becomes `((x: number) -> number) & { tag: number }`.
+- `Partial`, `Required`, `Readonly`, `Pick`, and `Omit` over a Roblox class, or over an interface that extends one, call the prelude, as in `__Omit<Folder, "Name">`. A real `Folder` is accepted there, and you can call the methods that are left.
+- `object`, `defined`, `{}`, and an interface without members or with only symbol keys become `unknown`. In an intersection they add nothing, so `object & Foo` is `Foo`.
 
 ### Luau's new solver
 
@@ -337,6 +342,8 @@ Luau can't say everything TypeScript can. Sloptor records each substitution belo
 
 - A tuple used as a value type, `[A, B]`, becomes `{ A | B }` and loses its positions, because Luau has packs only in parameter and return positions. A rest parameter typed by a tuple or a bare type parameter becomes `...any`.
 - Number literal types such as `1 | 2` and numeric enum members become `number`, because Luau has no number singletons. Template literal types become `string`, `bigint` becomes `number`, and `symbol` becomes `any`.
+- A custom mapped type over a Roblox class, such as `{ [K in keyof Folder]: boolean }`, becomes `any`. So does an interface that extends a Roblox type without a Luau name, or a Roblox class with an index signature. The parameters of a method on `Omit<Folder, "Name">` become `any`, because Luau's type functions can't read them.
+- For `interface Rig extends Folder { Next?: Rig }`, a nil check on the member `rig.Next` gives a false error in Luau's new solver; a local copy of the member avoids it.
 - `LuaTuple<[A, B?]>` becomes `(A, B?)`. A Luau pack requires every element, so a short return must pass `undefined` explicitly. `LuaTuple<...> | undefined` becomes `...any`, and a `LuaTuple` outside a return position becomes `any`.
 - Sloptor drops generic constraints, because Luau has no `extends`. On class instances, it drops `readonly` and exposes private members, because the constructor writes through `self`.
 - Sloptor emits a type function only for what the translator can express. These constructs make the whole alias `any` under a loss comment:
