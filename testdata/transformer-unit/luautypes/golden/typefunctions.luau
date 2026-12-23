@@ -14,16 +14,10 @@ type function __Partial(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		local result = types.copy(value)
-		if readable then
-			local head = parameters.head or {}
-			if head[1] ~= class then
-				return value
-			end
-			head[1] = types.any
-			result:setparameters(head, parameters.tail)
-			return result
+		if readable and (parameters.head or {})[1] ~= class then
+			return value
 		end
+		local result = types.copy(value)
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -39,30 +33,33 @@ type function __Partial(T: type)
 		end
 		return result
 	end
-	local function members(value: type): type
-		if not value:is("class") and not value:is("extern") then
+	local function members(value: type, owner: type?): type
+		if not owner and not value:is("class") and not value:is("extern") then
 			return value
 		end
-		local result = types.newtable()
+		local result = if owner then types.copy(value) else types.newtable()
 		local class: type? = value
 		while class do
 			for key, prop in class:properties() do
-				if not result:readproperty(key) then
+				if owner or not result:readproperty(key) then
 					if prop.read then
-						result:setreadproperty(key, (method(prop.read, class)))
+						result:setreadproperty(key, (method(prop.read, owner or class)))
 					end
 					if prop.write then
-						result:setwriteproperty(key, (method(prop.write, class)))
+						result:setwriteproperty(key, (method(prop.write, owner or class)))
 					end
 				end
 			end
-			class = class:readparent()
+			class = if owner then nil else class:readparent()
 		end
 		return result
 	end
 	if T:is("intersection") then
 		local parts = {}
 		for _, item in T:components() do
+			if item:is("table") then
+				item = (members(item, T))
+			end
 			table.insert(parts, (__Partial(item)))
 		end
 		return types.intersectionof(table.unpack(parts))
@@ -97,16 +94,10 @@ type function __Readonly(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		local result = types.copy(value)
-		if readable then
-			local head = parameters.head or {}
-			if head[1] ~= class then
-				return value
-			end
-			head[1] = types.any
-			result:setparameters(head, parameters.tail)
-			return result
+		if readable and (parameters.head or {})[1] ~= class then
+			return value
 		end
+		local result = types.copy(value)
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -122,30 +113,33 @@ type function __Readonly(T: type)
 		end
 		return result
 	end
-	local function members(value: type): type
-		if not value:is("class") and not value:is("extern") then
+	local function members(value: type, owner: type?): type
+		if not owner and not value:is("class") and not value:is("extern") then
 			return value
 		end
-		local result = types.newtable()
+		local result = if owner then types.copy(value) else types.newtable()
 		local class: type? = value
 		while class do
 			for key, prop in class:properties() do
-				if not result:readproperty(key) then
+				if owner or not result:readproperty(key) then
 					if prop.read then
-						result:setreadproperty(key, (method(prop.read, class)))
+						result:setreadproperty(key, (method(prop.read, owner or class)))
 					end
 					if prop.write then
-						result:setwriteproperty(key, (method(prop.write, class)))
+						result:setwriteproperty(key, (method(prop.write, owner or class)))
 					end
 				end
 			end
-			class = class:readparent()
+			class = if owner then nil else class:readparent()
 		end
 		return result
 	end
 	if T:is("intersection") then
 		local parts = {}
 		for _, item in T:components() do
+			if item:is("table") then
+				item = (members(item, T))
+			end
 			table.insert(parts, (__Readonly(item)))
 		end
 		return types.intersectionof(table.unpack(parts))
@@ -206,16 +200,10 @@ type function __Required(T: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		local result = types.copy(value)
-		if readable then
-			local head = parameters.head or {}
-			if head[1] ~= class then
-				return value
-			end
-			head[1] = types.any
-			result:setparameters(head, parameters.tail)
-			return result
+		if readable and (parameters.head or {})[1] ~= class then
+			return value
 		end
+		local result = types.copy(value)
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -231,30 +219,33 @@ type function __Required(T: type)
 		end
 		return result
 	end
-	local function members(value: type): type
-		if not value:is("class") and not value:is("extern") then
+	local function members(value: type, owner: type?): type
+		if not owner and not value:is("class") and not value:is("extern") then
 			return value
 		end
-		local result = types.newtable()
+		local result = if owner then types.copy(value) else types.newtable()
 		local class: type? = value
 		while class do
 			for key, prop in class:properties() do
-				if not result:readproperty(key) then
+				if owner or not result:readproperty(key) then
 					if prop.read then
-						result:setreadproperty(key, (method(prop.read, class)))
+						result:setreadproperty(key, (method(prop.read, owner or class)))
 					end
 					if prop.write then
-						result:setwriteproperty(key, (method(prop.write, class)))
+						result:setwriteproperty(key, (method(prop.write, owner or class)))
 					end
 				end
 			end
-			class = class:readparent()
+			class = if owner then nil else class:readparent()
 		end
 		return result
 	end
 	if T:is("intersection") then
 		local parts = {}
 		for _, item in T:components() do
+			if item:is("table") then
+				item = (members(item, T))
+			end
 			table.insert(parts, (__Required(item)))
 		end
 		return types.intersectionof(table.unpack(parts))
@@ -288,16 +279,10 @@ type function __Pick(T: type, K: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		local result = types.copy(value)
-		if readable then
-			local head = parameters.head or {}
-			if head[1] ~= class then
-				return value
-			end
-			head[1] = types.any
-			result:setparameters(head, parameters.tail)
-			return result
+		if readable and (parameters.head or {})[1] ~= class then
+			return value
 		end
+		local result = types.copy(value)
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -313,30 +298,33 @@ type function __Pick(T: type, K: type)
 		end
 		return result
 	end
-	local function members(value: type): type
-		if not value:is("class") and not value:is("extern") then
+	local function members(value: type, owner: type?): type
+		if not owner and not value:is("class") and not value:is("extern") then
 			return value
 		end
-		local result = types.newtable()
+		local result = if owner then types.copy(value) else types.newtable()
 		local class: type? = value
 		while class do
 			for key, prop in class:properties() do
-				if not result:readproperty(key) then
+				if owner or not result:readproperty(key) then
 					if prop.read then
-						result:setreadproperty(key, (method(prop.read, class)))
+						result:setreadproperty(key, (method(prop.read, owner or class)))
 					end
 					if prop.write then
-						result:setwriteproperty(key, (method(prop.write, class)))
+						result:setwriteproperty(key, (method(prop.write, owner or class)))
 					end
 				end
 			end
-			class = class:readparent()
+			class = if owner then nil else class:readparent()
 		end
 		return result
 	end
 	if T:is("intersection") then
 		local parts = {}
 		for _, item in T:components() do
+			if item:is("table") then
+				item = (members(item, T))
+			end
 			table.insert(parts, (__Pick(item, K)))
 		end
 		return types.intersectionof(table.unpack(parts))
@@ -373,16 +361,10 @@ type function __Omit(T: type, K: type)
 		local readable, parameters = pcall(function()
 			return value:parameters()
 		end)
-		local result = types.copy(value)
-		if readable then
-			local head = parameters.head or {}
-			if head[1] ~= class then
-				return value
-			end
-			head[1] = types.any
-			result:setparameters(head, parameters.tail)
-			return result
+		if readable and (parameters.head or {})[1] ~= class then
+			return value
 		end
+		local result = types.copy(value)
 		local head = { types.any }
 		local probe = { class }
 		for _ = 1, 10 do
@@ -398,30 +380,33 @@ type function __Omit(T: type, K: type)
 		end
 		return result
 	end
-	local function members(value: type): type
-		if not value:is("class") and not value:is("extern") then
+	local function members(value: type, owner: type?): type
+		if not owner and not value:is("class") and not value:is("extern") then
 			return value
 		end
-		local result = types.newtable()
+		local result = if owner then types.copy(value) else types.newtable()
 		local class: type? = value
 		while class do
 			for key, prop in class:properties() do
-				if not result:readproperty(key) then
+				if owner or not result:readproperty(key) then
 					if prop.read then
-						result:setreadproperty(key, (method(prop.read, class)))
+						result:setreadproperty(key, (method(prop.read, owner or class)))
 					end
 					if prop.write then
-						result:setwriteproperty(key, (method(prop.write, class)))
+						result:setwriteproperty(key, (method(prop.write, owner or class)))
 					end
 				end
 			end
-			class = class:readparent()
+			class = if owner then nil else class:readparent()
 		end
 		return result
 	end
 	if T:is("intersection") then
 		local parts = {}
 		for _, item in T:components() do
+			if item:is("table") then
+				item = (members(item, T))
+			end
 			table.insert(parts, (__Omit(item, K)))
 		end
 		return types.intersectionof(table.unpack(parts))

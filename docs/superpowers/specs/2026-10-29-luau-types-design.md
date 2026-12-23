@@ -106,10 +106,11 @@ Pinned by `luautypes_builder_test.go` over `testdata/luautypes/src/*.ts`.
 | template literal | `string` | TemplateLiteral |
 | `symbol`, symbol-keyed members | `any`; the member is skipped | SymbolKey |
 | `object`, `{}`, `defined`, an interface without members or with only symbol keys | `unknown`: functions, userdata and, for all but `object`, primitives satisfy them; a union with one of them written in place is `unknown` | |
-| an interface that extends a Roblox class or datatype or `Function` | its bases and a table of its own members, `Folder & { Extra: number }`; `any` when Luau cannot name a base | Unspellable for `any` |
+| an interface that extends a Roblox class or datatype or `Function` | its bases and a table of its own members, `Folder & { Extra: number }`; `any` when Luau cannot name a base, or with an index signature over a Roblox type (`Folder & { [string]: unknown }` has no readable key) | Unspellable for `any` |
 | a callable with named members or an index signature | its call signatures and a table, `((x: number) -> number) & { tag: number }` | |
 | `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">` | |
 | any other mapped type over a Roblox class | `any` | Unspellable |
+| a mapped type whose keys depend on a free type parameter, `{ [P in K]: T[P] }` | `any` | |
 | `A \| B` | `TypeUnion`, members deduped structurally (`Array<number> \| number[]` is `{ number }`), optional over a union parenthesized `(string \| number)?`, a function member parenthesized `string \| ((n: number) -> string)` | |
 | `A & B` | an intersection of tables, function types and Roblox types (members that every object satisfies dropped), `Folder & { Extra: number }`, overloads `((n: number) -> string) & ((s: string) -> number)`, also inside an alias; anything else, a branded primitive for one, is `any` | Unspellable |
 | interface, object type | `TypeTable`; `readonly` is `read`; optional members `T?`; non-identifier and keyword keys quoted (`["kebab-case"]`, `["1"]`, `["end"]`); a method takes `self: <the alias>` and a function-typed property takes no `self`; an optional method is `((self: Shape) -> ())?`; a written `this` parameter is its type; the polymorphic `this` is the alias | |
@@ -348,11 +349,15 @@ and one wrong table.
   takes its class as `self`, so a call on the table would fail; the `method` helper makes `self`
   `any`. It tells a method from a callback by that first parameter. Luau's type functions cannot
   read the parameters that follow `self` in a class declaration (`parameters()` raises
-  "unsupported type pack type"), and only a method has them in that form. The helper then finds
-  their number with `issubtypeof` and makes each one `any`; the returns stay exact. So Luau does
-  not check these arguments, and an overload that takes more arguments also matches a call that
+  "unsupported type pack type"), and only a method has them in that form. The helper finds the
+  number of parameters with `issubtypeof` and makes each one `any`; the returns stay exact. A
+  method of an interface over a class takes the whole intersection as `self`, and gets the same
+  change. So Luau does not check these arguments, and an overload that takes more arguments also
+  matches a call that
   leaves them out. `__Required` keeps the members of a class as they are: none is optional, and
   `Parent` can be `nil`.
+- A nil check on a member whose type is the interface itself (`Next?: Rig` on `Rig extends Folder`)
+  gives a false error in the new solver; a local copy of the member avoids it.
 - Call sites: a complete translation keeps the call-site spelling at every use, closed
   arguments included (`partial: Partial2<Config>`, `handlers(): Handlers<"click" | "hover">`),
   except where a return annotation comes from the signature's resolved type (`first(values: {

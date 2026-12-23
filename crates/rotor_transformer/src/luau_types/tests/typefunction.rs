@@ -512,6 +512,9 @@ fn assert_partial_prelude(blocks: &HashMap<String, String>) {
 	let source = "\tif T:is(\"intersection\") then\n\
 		\t\tlocal parts = {}\n\
 		\t\tfor _, item in T:components() do\n\
+		\t\t\tif item:is(\"table\") then\n\
+		\t\t\t\titem = (members(item, T))\n\
+		\t\t\tend\n\
 		\t\t\ttable.insert(parts, (__Partial(item)))\n\
 		\t\tend\n\
 		\t\treturn types.intersectionof(table.unpack(parts))\n\

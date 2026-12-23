@@ -201,10 +201,6 @@ fn luau_types_builder_tables() {
 /// A value that need not be a table: its bases and members as an intersection, a call of the
 /// prelude for a mapped Roblox type, `unknown` for a type that every value satisfies.
 #[test]
-#[expect(
-	clippy::redundant_closure_for_method_calls,
-	reason = "the method path is not general over the fixture's lifetimes"
-)]
 fn luau_types_builder_opaque() {
 	with_fixture("src/opaque.ts", |fixture| {
 		run_type_cases(
@@ -223,6 +219,7 @@ fn luau_types_builder_opaque() {
 				case("objectOption", "unknown", &[]),
 				case("functionInterface", "CallableFunction", &[]),
 				case("pureFunction", "((...any) -> ...any) & ((x: number) -> number)", &[]),
+				case("indexedInstance", "any", &[L::Unspellable]),
 				case("instanceAndTable", "Folder & { Extra: number }", &[]),
 				case("instanceAndUnknownName", "any", &[L::Unspellable]),
 				case("functionAndTable", "((x: number) -> number) & { tag: number }", &[]),
@@ -254,6 +251,17 @@ fn luau_types_builder_opaque() {
 				fixture.text(node)
 			},
 		);
+	});
+}
+
+/// The `type` statements of the same types.
+#[test]
+#[expect(
+	clippy::redundant_closure_for_method_calls,
+	reason = "the method path is not general over the fixture's lifetimes"
+)]
+fn luau_types_builder_opaque_aliases() {
+	with_fixture("src/opaque.ts", |fixture| {
 		run_type_cases(
 			fixture,
 			&[
@@ -264,6 +272,9 @@ fn luau_types_builder_opaque() {
 				case("Combined", "type Combined = TaggedPart & { Extra: number }", &[]),
 				case("Hit", "type Hit = RaycastResult & { Label: string, Note: string }", &[]),
 				case("Mixed", "type Mixed = Folder & Plain", &[]),
+				case("Bag", "type Bag = any", &[L::Unspellable]),
+				case("StrictOmit", "type StrictOmit<T, K> = any", &[L::ConstraintDropped]),
+				case("StrictPartial", "type StrictPartial<T> = __Partial<T>", &[]),
 				case("Path", "type Path_2 = any", &[L::Unspellable]),
 				case(
 					"Callable",
@@ -276,7 +287,7 @@ fn luau_types_builder_opaque() {
 					&[],
 				),
 				case("Marked", "type Marked = ((...any) -> ...any) & { mark: number }", &[]),
-				case("Keyed", "type Keyed = unknown", &[]),
+				case("Keyed", "type Keyed = unknown", &[L::SymbolKey]),
 				case(
 					"Chain",
 					"type Chain = Part & { next: Chain?, links: { Chain }, follow: (self: Chain, distance: number) -> Chain }",

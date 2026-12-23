@@ -300,6 +300,48 @@ export type OnlyObjects<T> = T extends object ? T : never;
 
 export type Present<T> = { [K in keyof T]: T[K] & {} };
 
+// The members of a mapped type are not known while its parameter is free.
+export type StrictOmit<T, K extends keyof T> = Omit<T, K>;
+
+export type StrictPartial<T> = Partial<T>;
+
+export function genericMapped<T extends PlainChild>(
+	a: { [K in keyof T]: T[K] },
+	b: { readonly [P in keyof T]?: T[P] },
+	c: StrictOmit<T, "a">,
+	d: StrictPartial<T>,
+): unknown {
+	return [a.a, b.a, c.b, d];
+}
+
+export function pickSome<T, K extends keyof T>(value: { readonly [P in K]?: T[P] }): StrictOmit<T, K> {
+	return value as never;
+}
+
+// A method of the interface itself takes any `self` after a helper too.
+export interface Walker extends Folder {
+	go(distance: number): void;
+	follow(target: Walker): Walker;
+	onStop: (reason: string) => void;
+	Next?: Walker;
+}
+
+export function mappedOwnMethods(a: Omit<Walker, "Name">, b: Partial<Walker>, c: Readonly<Walker>): void {
+	a.go(1);
+	a.onStop("end");
+	c.go(2);
+	c.follow(c as Walker).go(3);
+}
+
+// Luau cannot read an index signature through an intersection with a class.
+export interface Bag extends Folder {
+	[key: string]: unknown;
+}
+
+export function bag(value: Bag): unknown {
+	return value.anything;
+}
+
 export interface Values {
 	rig: Rig;
 	deepRig: DeepRig;
@@ -377,6 +419,7 @@ export declare const pureFunction: Function & ((x: number) => number);
 export declare const instanceAndTable: Folder & { Extra: number };
 export declare const instanceAndUnknownName: CatalogSearchParams & { Extra: number };
 export declare const functionAndTable: ((x: number) => number) & { tag: number };
+export declare const indexedInstance: Folder & { [key: string]: unknown };
 export declare const indexedCallable: { (x: number): number; [key: string]: unknown };
 export declare const methodCallable: { (x: number): number; reset(): void };
 export declare const recursiveCallable: { (x: number): number; self: typeof recursiveCallable };

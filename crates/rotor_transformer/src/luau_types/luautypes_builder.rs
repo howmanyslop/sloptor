@@ -11,7 +11,8 @@ use rotor_luau::{
 };
 use rotor_tsrs::ast::{self as tsast, CheckFlags, ModifierFlags, SymbolFlags};
 use rotor_tsrs::checker::{
-	ElementFlags, IndexInfo, LiteralValue, Signature, TypeFlags, get_declaration_modifier_flags_from_symbol,
+	ElementFlags, IndexInfo, LiteralValue, ObjectFlags, Signature, TypeFlags,
+	get_declaration_modifier_flags_from_symbol,
 };
 use rotor_tsrs::types::TypeCheck;
 
@@ -21,7 +22,8 @@ use super::luautypes::{
 };
 use super::luautypes_alias::{alias_declaration_of_symbol, alias_placement_for, is_luau_exported_type};
 use super::luautypes_opaque::{
-	EVERY_OBJECT_REASON, accepts_every_object, callable_has_members, is_brand_member, is_opaque_value, is_own_member,
+	EVERY_OBJECT_REASON, INDEXED_USERDATA_REASON, accepts_every_object, callable_has_members, is_brand_member,
+	is_indexed_userdata, is_opaque_value, is_own_member,
 };
 use super::nativetypes::{
 	NATIVE_TYPE_BOOLEAN, NATIVE_TYPE_MAX_DEPTH, NATIVE_TYPE_NIL, NATIVE_TYPE_NUMBER, NATIVE_TYPE_STRING,
@@ -290,6 +292,10 @@ impl Builder<'_, '_> {
 				continue;
 			}
 			members.push(built);
+		}
+		if exact && is_indexed_userdata(self.s, t) {
+			let node = self.opaque(t, ctx, INDEXED_USERDATA_REASON);
+			return self.finish(node, outer_generic);
 		}
 		let tables = members.iter().all(|member| member.kind == NativeTypeKind::Table);
 		let objects = tables || (exact && members.iter().copied().all(is_object_spelling));
@@ -723,6 +729,16 @@ impl Builder<'_, '_> {
 		reference
 	}
 
+	/// A reference to `t`'s synthesized alias, once that has its body.
+	fn finished_anonymous(&mut self, t: P<Type>) -> Option<BuiltType> {
+		let entry = self.b().anonymous.get(&t).copied()?;
+		if self.b().entry(entry).building {
+			return None;
+		}
+		let reference = self.anonymous_reference(entry);
+		Some(self.finish(reference, false))
+	}
+
 	/// `finishAnonymousAlias`: installs `table` as the body of `t`'s synthesized alias when one
 	/// was registered while `table` was being built, and returns the reference that stands for
 	/// `t` from now on; otherwise `table`.
@@ -860,6 +876,9 @@ impl Builder<'_, '_> {
 		if !construct_signatures.is_empty() {
 			return self.expand(t, any_table, |builder| builder.build_class_value(t, ctx));
 		}
+		if let Some(reference) = self.finished_anonymous(t) {
+			return reference;
+		}
 		if !self.s.ck().get_call_signatures(t).is_empty() {
 			if callable_has_members(self.s, t) {
 				if self.spelling() == Spelling::Default {
@@ -880,12 +899,6 @@ impl Builder<'_, '_> {
 			let node = self.opaque(t, ctx, "the value is userdata or a function, not a table");
 			return self.finish(node, false);
 		}
-		if let Some(&entry) = self.b().anonymous.get(&t)
-			&& !self.b().entry(entry).building
-		{
-			let reference = self.anonymous_reference(entry);
-			return self.finish(reference, false);
-		}
 		self.expand(t, any_table, |builder| builder.build_object_table(t, ctx))
 	}
 
@@ -893,12 +906,6 @@ impl Builder<'_, '_> {
 	/// the bases when one of them is opaque, the call signatures, and a table of the members that
 	/// no base has. `any` when a base has no spelling, and for a mapped type over userdata.
 	fn build_composite(&mut self, t: P<Type>, ctx: TypeContext) -> BuiltType {
-		if let Some(&entry) = self.b().anonymous.get(&t)
-			&& !self.b().entry(entry).building
-		{
-			let reference = self.anonymous_reference(entry);
-			return self.finish(reference, false);
-		}
 		if self.b().stack.contains(&t) {
 			let entry = self.anonymous_alias(t);
 			let reference = self.anonymous_reference(entry);
@@ -916,6 +923,10 @@ impl Builder<'_, '_> {
 				let node = self.opaque(t, ctx, "a mapped type over userdata has no Luau spelling");
 				return self.finish(node, false);
 			};
+			if is_indexed_userdata(self.s, t) {
+				let node = self.opaque(t, ctx, INDEXED_USERDATA_REASON);
+				return self.finish(node, false);
+			}
 			own_members = Some(interface);
 			for &base in self.s.ck().get_base_types(t) {
 				// The call signatures say more than `Function`, and `unknown` adds nothing.
@@ -969,8 +980,14 @@ impl Builder<'_, '_> {
 		};
 		if self.is_empty_table(table) {
 			// `{}`, declared or not, admits primitives too, and Luau cannot name symbol keys:
-			// nothing says that the value is a table.
-			let node = self.every_value();
+			// nothing says that the value is a table. A mapped type over a free type parameter
+			// has members, but they are not known here.
+			let generic = t.object_flags().intersects(ObjectFlags::Mapped) && self.type_has_free_variables(Some(t));
+			let node = if generic {
+				any_type(self.ast())
+			} else {
+				self.every_value()
+			};
 			return self.finish(node, false);
 		}
 		if let Some(symbol) = t.symbol()
@@ -1186,11 +1203,8 @@ impl Builder<'_, '_> {
 		if let Some(node) = self.spell_class_value(t) {
 			return self.finish(node, false);
 		}
-		if let Some(&entry) = self.b().anonymous.get(&t)
-			&& !self.b().entry(entry).building
-		{
-			let reference = self.anonymous_reference(entry);
-			return self.finish(reference, false);
+		if let Some(reference) = self.finished_anonymous(t) {
+			return reference;
 		}
 		let Some(table) = self.build_table(t, ctx) else {
 			// A static typed as its own class value: a cycle through the anonymous class value

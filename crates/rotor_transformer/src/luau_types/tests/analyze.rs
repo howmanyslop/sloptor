@@ -384,6 +384,22 @@ end
 local function required(rigValue: __Required<Rig>): Instance?
 	return rigValue.Parent
 end
+local function ownMethods(
+	mapped: __Omit<Walker, "Name">,
+	deep: __Omit<Walker & { Deep: string }, "Name">,
+	walker: Walker,
+	deepWalker: Walker & { Deep: string }
+)
+	ownMethods(walker, deepWalker, walker, deepWalker)
+	mapped:go(1)
+	mapped.onStop("end")
+	mapped.onStop(1) -- error
+	local next: Walker = mapped:follow(walker)
+	local bad: string = mapped:follow(walker) -- error
+	deep:go(1)
+	mapped:Missing() -- error
+	return next, bad, deep.Deep
+end
 local function badMapped(
 	noName: OmitFolder,
 	noRigName: __Omit<DeepRig, "Name">,

@@ -17,6 +17,9 @@ const NOMINAL_MEMBER_PREFIX: &str = "_nominal_";
 /// The loss reason for `object` and `Object` in native code.
 pub const EVERY_OBJECT_REASON: &str = "functions and userdata are objects too, and Luau has no type for all of them";
 
+/// The loss reason for [`is_indexed_userdata`].
+pub const INDEXED_USERDATA_REASON: &str = "Luau cannot read an indexer through an intersection with a class";
+
 /// An object type whose value is userdata or a function. Either it has the marker member of a
 /// Roblox userdata type, inherited and mapped members included, or it is an interface that
 /// extends, at any depth, the global `Function` or a Roblox type that Luau can name: some of
@@ -29,6 +32,11 @@ pub fn is_opaque_value(state: &mut State<'_>, t: P<Type>) -> bool {
 pub fn is_userdata(state: &mut State<'_>, t: P<Type>) -> bool {
 	!t.is_union()
 		&& (has_roblox_marker(state, t) || is_roblox_type(state, t) || extends_opaque_base(state, t, is_roblox_type))
+}
+
+/// A Roblox type with an index signature, such as `Folder & { [key: string]: unknown }`.
+pub fn is_indexed_userdata(state: &mut State<'_>, t: P<Type>) -> bool {
+	!state.ck().get_index_infos_of_type(t).is_empty() && is_userdata(state, t)
 }
 
 fn has_roblox_marker(state: &mut State<'_>, t: P<Type>) -> bool {
