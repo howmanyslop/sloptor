@@ -1,11 +1,14 @@
 ---
-import { BENCHMARK_RESULTS, getFailedProjects, getReport } from "$data/benchmark-results";
+import { BENCHMARK_RESULTS, getFailedProjects, getReport, HAS_FAST_MODE } from "$data/benchmark-results";
 
 const { checkers, hyperfine, machine, warmup } = BENCHMARK_RESULTS;
 const { runs } = getReport("cold");
 const hardware = `${machine.cpu}, ${machine.cores} cores, ${machine.memoryGiB} GB, timed with ${hyperfine}.`;
 const procedure = `Each command ran ${runs} times after ${warmup} warm-ups, and the tables show medians. A cold build deletes out/, include/, and .rotor before every run. A one-file edit changes a single leaf source file before every run. A no-op rebuild leaves every file alone between runs.`;
 const flags = `sloptor, rbxtsgo, and rbxts-rs get --checkers ${checkers}, rbxtsc-rs gets -j ${checkers}, and rbxtsc has no such flag.`;
+const fastMode = HAS_FAST_MODE
+	? " sloptor-fast is the same binary with --fast, the experimental tsrs fast mode, which can differ from tsgo in rare cases. Plain sloptor runs with it off."
+	: "";
 const rbxtscRsFailed = getFailedProjects("cold", "rbxtsc-rs");
 const rbxtsRsFailed = getFailedProjects("cold", "rbxts-rs");
 const failureNotes = [
@@ -25,5 +28,5 @@ const scope =
 
 <div class="footnote-band reveal not-content">
 	<p class="footnote-label">{"How it was measured"}</p>
-	<p class="footnote-text">{`${hardware} ${procedure} ${flags}${failureNotes} ${scope}`}</p>
+	<p class="footnote-text">{`${hardware} ${procedure} ${flags}${fastMode}${failureNotes} ${scope}`}</p>
 </div>

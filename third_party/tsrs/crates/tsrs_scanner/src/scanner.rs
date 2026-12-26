@@ -99,50 +99,6 @@ macro_rules! keywords {
     };
 }
 
-// Go `textToKeyword` is a map. The port looks keywords up in a perfect hash over the first two bytes, the last
-// byte and the length (every keyword has at least two bytes); KEYWORD_HASH_MUL was searched for the current
-// keyword list, and the table is built at compile time, which fails if two keywords collide.
-const KEYWORD_HASH_MUL: u32 = 0xae85_26c7;
-const NO_KEYWORD: u8 = u8::MAX;
-
-#[inline]
-const fn keyword_hash(b: &[u8]) -> usize {
-    let key = b[0] as u32
-        | ((b[1] as u32) << 8)
-        | ((b[b.len() - 1] as u32) << 16)
-        | ((b.len() as u32) << 24);
-    (key.wrapping_mul(KEYWORD_HASH_MUL) >> 24) as usize
-}
-
-static KEYWORD_TABLE: [u8; 256] = {
-    let mut table = [NO_KEYWORD; 256];
-    let mut i = 0;
-    while i < KEYWORDS.len() {
-        let h = keyword_hash(KEYWORDS[i].0.as_bytes());
-        assert!(table[h] == NO_KEYWORD, "keyword hash collision: search a new KEYWORD_HASH_MUL");
-        table[h] = i as u8;
-        i += 1;
-    }
-    table
-};
-
-/// Go `textToKeyword[s]` (zero value `KindUnknown` when absent).
-#[inline]
-pub(crate) fn text_to_keyword(s: &str) -> Kind {
-    let b = s.as_bytes();
-    if b.len() < 2 {
-        return Kind::Unknown;
-    }
-    let i = KEYWORD_TABLE[keyword_hash(b)];
-    if i != NO_KEYWORD {
-        let (text, kind) = KEYWORDS[i as usize];
-        if text.as_bytes() == b {
-            return kind;
-        }
-    }
-    Kind::Unknown
-}
-
 keywords! {
     "abstract" => AbstractKeyword,
     "accessor" => AccessorKeyword,
@@ -176,7 +132,6 @@ keywords! {
     "function" => FunctionKeyword,
     "get" => GetKeyword,
     "if" => IfKeyword,
-    "immediate" => ImmediateKeyword,
     "implements" => ImplementsKeyword,
     "import" => ImportKeyword,
     "in" => InKeyword,
@@ -230,6 +185,70 @@ keywords! {
     "async" => AsyncKeyword,
     "await" => AwaitKeyword,
     "of" => OfKeyword,
+}
+
+const MIN_KEYWORD_LENGTH: usize = 2;
+const MAX_KEYWORD_LENGTH: usize = 11;
+
+#[derive(Clone, Copy)]
+struct KeywordEntry {
+    text: &'static str,
+    kind: Kind,
+}
+
+/// `KEYWORD_HASH_MULTIPLIER` gives `keyword_hash` no collisions over `TEXT_TO_KEYWORD`. If the keyword set changes,
+/// search odd multipliers upwards from `0x9E3779B1` for a new one.
+const KEYWORD_HASH_MULTIPLIER: u32 = 0x9E68_67BF;
+
+/// `KEYWORD_TABLE` is a perfect hash of `TEXT_TO_KEYWORD`, indexed by `keyword_hash`, so a lookup is one hash plus one
+/// comparison. Go builds it at package init and panics on a bad keyword or a collision; here both checks fail the
+/// build.
+static KEYWORD_TABLE: [KeywordEntry; 256] = {
+    let mut table = [KeywordEntry { text: "", kind: Kind::Unknown }; 256];
+    let mut i = 0;
+    while i < KEYWORDS.len() {
+        let (text, kind) = KEYWORDS[i];
+        let b = text.as_bytes();
+        assert!(
+            b.len() >= MIN_KEYWORD_LENGTH
+                && b.len() <= MAX_KEYWORD_LENGTH
+                && b[0] >= b'a'
+                && b[0] <= b'z',
+            "a keyword is outside the bounds checked by lookup_keyword"
+        );
+        let entry = &mut table[keyword_hash(text, KEYWORD_HASH_MULTIPLIER) as usize];
+        assert!(entry.text.is_empty(), "KEYWORD_HASH_MULTIPLIER collides on two keywords");
+        *entry = KeywordEntry { text, kind };
+        i += 1;
+    }
+    table
+};
+
+/// `keyword_hash` requires `s.len() >= 2`.
+#[inline]
+const fn keyword_hash(s: &str, multiplier: u32) -> u8 {
+    let s = s.as_bytes();
+    let x = s.len() as u32
+        | ((s[0] as u32) << 8)
+        | ((s[1] as u32) << 16)
+        | ((s[s.len() - 1] as u32) << 24);
+    (x.wrapping_mul(multiplier) >> 24) as u8
+}
+
+#[inline]
+pub fn lookup_keyword(str: &str) -> Kind {
+    let b = str.as_bytes();
+    if b.len() >= MIN_KEYWORD_LENGTH
+        && b.len() <= MAX_KEYWORD_LENGTH
+        && b[0] >= b'a'
+        && b[0] <= b'z'
+    {
+        let entry = &KEYWORD_TABLE[keyword_hash(str, KEYWORD_HASH_MULTIPLIER) as usize];
+        if entry.text == str {
+            return entry.kind;
+        }
+    }
+    Kind::Unknown
 }
 
 static TEXT_TO_PUNCTUATION: &[(&str, Kind)] = &[
@@ -336,10 +355,6 @@ pub struct Scanner {
     skip_trivia: bool,
     pub(crate) state: ScannerState,
     comment_directives: Vec<CommentDirective>,
-
-    number_cache: FxHashMap<&'static str, &'static str>,
-    hex_number_cache: FxHashMap<&'static str, &'static str>,
-    hex_digit_cache: FxHashMap<&'static str, &'static str>,
 }
 
 // Like Oxc's byte handlers, dispatch out of the token loop so simple tokens do not
@@ -394,16 +409,16 @@ static BYTE_HANDLERS: [ByteHandler; 256] = {
 
 const RUNE_SELF: Rune = 0x80;
 
-/// `[A-Za-z0-9_$]` by byte.
-static ASCII_IDENTIFIER_PART: [bool; 256] = {
-    let mut t = [false; 256];
+/// `IS_ASCII_IDENTIFIER_PART` reports whether a byte is `[A-Za-z0-9_$]`, with one load instead of a chain of range
+/// checks.
+static IS_ASCII_IDENTIFIER_PART: [bool; 256] = {
+    let mut table = [false; 256];
     let mut b = 0;
-    while b < 128 {
-        let c = b as u8;
-        t[b] = c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
+    while b < table.len() {
+        table[b] = matches!(b as u8, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$');
         b += 1;
     }
-    t
+    table
 };
 
 static ASCII_JSDOC_COMMENT_TEXT: [[bool; 256]; 2] = {
@@ -536,33 +551,11 @@ impl Scanner {
     }
 
     pub fn reset(&mut self) {
-        let mut number_cache = std::mem::take(&mut self.number_cache);
-        let mut hex_number_cache = std::mem::take(&mut self.hex_number_cache);
-        let mut hex_digit_cache = std::mem::take(&mut self.hex_digit_cache);
-        number_cache.clear();
-        hex_number_cache.clear();
-        hex_digit_cache.clear();
         *self = Scanner::default_scanner();
-        self.number_cache = number_cache;
-        self.hex_number_cache = hex_number_cache;
-        self.hex_digit_cache = hex_digit_cache;
     }
 
     pub fn text(&self) -> &'static str {
         self.text
-    }
-
-    /// A number cache entry outlives a rolled-back parse (notes/mem-recycle.md): pin the arena unless both strings are
-    /// slices of the source text (or empty), which no rewind can discard. Lazily parsed declaration-file member lists
-    /// are discarded by a rewind too (notes/mem-lazy-dts-members.md), and most numbers are source slices.
-    fn pin_unless_source(&self, key: &str, value: &str) {
-        let in_text = |s: &str| {
-            let (p, t) = (s.as_ptr() as usize, self.text.as_ptr() as usize);
-            s.is_empty() || (p >= t && p + s.len() <= t + self.text.len())
-        };
-        if !in_text(key) || !in_text(value) {
-            tsrs_core::arena_pin();
-        }
     }
 
     pub fn token(&self) -> Kind {
@@ -589,6 +582,11 @@ impl Scanner {
         &self.text[self.state.token_start as usize..self.state.pos as usize]
     }
 
+    /// Returns the token value as valid UTF-8. Cooked strings and template parts
+    /// escape both unpaired UTF-16 surrogates and literal U+FDD0..=U+FDEF characters.
+    /// To recover their JS value, advance by the byte count returned by
+    /// [`stringutil::decode_js_string_rune`]. A result above U+FFFF contributes
+    /// [`stringutil::code_point_to_surrogate_pair`], every other result one code unit.
     pub fn token_value(&self) -> &'static str {
         self.state.token_value
     }
@@ -816,6 +814,8 @@ impl Scanner {
         self.state.pos += i as u32;
     }
 
+    /// Go `s.scanASCIIWhile(func(b byte) bool { return isASCIIIdentifierPart[b] })`, in 32-byte batches: the table is
+    /// false for every byte from 0x80, so no byte needs a separate ASCII test, and a full batch needs no end test.
     #[inline]
     fn scan_ascii_identifier_parts(&mut self) {
         let text = &self.text.as_bytes()[self.state.pos as usize..self.end as usize];
@@ -823,7 +823,7 @@ impl Scanner {
         let mut scanned = 0;
         for batch in batches {
             for (i, &byte) in batch.iter().enumerate() {
-                if !ASCII_IDENTIFIER_PART[byte as usize] {
+                if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
                     self.state.pos += (scanned + i) as u32;
                     return;
                 }
@@ -831,7 +831,7 @@ impl Scanner {
             scanned += batch.len();
         }
         for &byte in tail {
-            if !ASCII_IDENTIFIER_PART[byte as usize] {
+            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
                 break;
             }
             scanned += 1;
@@ -1287,24 +1287,13 @@ impl Scanner {
                 if self.char_at(1) == Some(b'X') || self.char_at(1) == Some(b'x') {
                     let start = self.state.pos;
                     self.state.pos += 2;
-                    let mut digits = self.scan_hex_digits(1, true, true);
-                    if digits.is_empty() {
+                    let digits = self.scan_hex_digits(1, true, true);
+                    self.state.token_value = if digits.is_empty() {
                         self.error(&diagnostics::HEXADECIMAL_DIGIT_EXPECTED);
-                        digits = "0";
-                    }
-                    let raw_text = self.slice(start, self.state.pos);
-                    if raw_text.starts_with("0x") && &raw_text[2..] == digits {
-                        self.state.token_value = raw_text;
-                    } else if let Some(&cached_value) = self.hex_number_cache.get(digits) {
-                        self.state.token_value = cached_value;
+                        "0x0"
                     } else {
-                        let mut value = ArenaStringBuilder::with_capacity(2 + digits.len());
-                        value.push_str("0x");
-                        value.push_str(digits);
-                        self.state.token_value = value.into_str();
-                        self.pin_unless_source(digits, self.state.token_value);
-                        self.hex_number_cache.insert(digits, self.state.token_value);
-                    }
+                        Self::canonical_hex_number(self.slice(start, self.state.pos), digits)
+                    };
                     self.state.token_flags |= TokenFlags::HexSpecifier;
                     break 'digit self.scan_big_int_suffix();
                 }
@@ -2056,7 +2045,10 @@ impl Scanner {
 
     // Scans a JSX identifier; these differ from normal identifiers in that they allow dashes
     pub fn scan_jsx_identifier(&mut self) -> Kind {
-        if token_is_identifier_or_keyword(self.state.token) {
+        // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+        if self.state.token != Kind::PrivateIdentifier
+            && token_is_identifier_or_keyword(self.state.token)
+        {
             // An identifier or keyword has already been parsed - check for a `-` or a single instance of `:` and then append it and
             // everything after it to the token
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token
@@ -2347,6 +2339,14 @@ impl Scanner {
         None
     }
 
+    fn cooked_text(&self, start: u32, end: u32) -> &'static str {
+        // Keep unescaped literals as source slices. Only literal noncharacters need quoting.
+        match stringutil::encode_js_string(self.slice(start, end)) {
+            Cow::Borrowed(text) => text,
+            Cow::Owned(value) => alloc_str(&value),
+        }
+    }
+
     fn scan_string(&mut self, jsx_attribute_string: bool) -> &'static str {
         let quote = self.char().expect("scan_string starts at a quote");
         if quote == b'\'' {
@@ -2368,7 +2368,7 @@ impl Scanner {
         if self.char() == Some(quote) {
             let end = self.state.pos;
             self.state.pos += 1;
-            return if start == end { "" } else { self.slice(start, end) };
+            return if start == end { "" } else { self.cooked_text(start, end) };
         }
         self.scan_string_slow(quote, start, table)
     }
@@ -2405,7 +2405,7 @@ impl Scanner {
             .map_or(16, |offset| (self.state.pos - start) as usize + offset);
         let mut sb = ArenaStringBuilder::with_capacity(capacity);
         loop {
-            sb.push_str(self.slice(start, self.state.pos));
+            sb.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
             let Some(ch) = self.char() else {
                 self.state.token_flags |= TokenFlags::Unterminated;
                 self.error(&diagnostics::UNTERMINATED_STRING_LITERAL);
@@ -2473,7 +2473,7 @@ impl Scanner {
                 let so_far = (self.state.pos - start) as usize;
                 let buf = parts
                     .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
-                buf.push_str(self.slice(start, self.state.pos));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 let flags = EscapeSequenceScanningFlags::String
                     | if should_emit_invalid_escape_error {
                         EscapeSequenceScanningFlags::ReportErrors
@@ -2491,7 +2491,7 @@ impl Scanner {
                 let so_far = (self.state.pos - start) as usize;
                 let buf = parts
                     .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
-                buf.push_str(self.slice(start, self.state.pos));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 self.state.pos += 1;
                 if self.char() == Some(b'\n') {
                     self.state.pos += 1;
@@ -2512,9 +2512,9 @@ impl Scanner {
         end: u32,
     ) {
         self.state.token_value = match parts.take() {
-            None => self.slice(start, end),
+            None => self.cooked_text(start, end),
             Some(mut buf) => {
-                buf.push_str(self.slice(start, end));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, end)));
                 buf.into_str()
             }
         };
@@ -2657,7 +2657,7 @@ impl Scanner {
                         self.state.pos = saved_pos;
                     }
                 }
-                // Lone surrogate: encode as CESU-8 so it survives losslessly. In a
+                // Preserve lone surrogates in the cooked value. In a
                 // non-unicode regex this also lets scanClassRanges compare it numerically.
                 Cow::Owned(stringutil::encode_js_string_rune(code_point))
             }
@@ -2711,7 +2711,7 @@ impl Scanner {
                     // Single ASCII characters are always slices of the text.
                     return Cow::Borrowed(self.slice(self.state.pos - 1, self.state.pos));
                 }
-                Cow::Owned(rune_string(ch))
+                Cow::Owned(stringutil::encode_js_string_rune(ch))
             }
         }
     }
@@ -3099,33 +3099,22 @@ impl Scanner {
         if digit_count < min_count {
             return "";
         }
-        let digits = self.slice(start, self.state.pos);
-        let has_separator = memchr::memchr(b'_', digits.as_bytes()).is_some();
-        let has_uppercase = digits.bytes().any(|b| b.is_ascii_uppercase());
-        if !has_separator && !has_uppercase {
-            return digits;
+        self.slice(start, self.state.pos)
+    }
+
+    /// `0x` and the `digits` of the literal `raw` in lowercase without separators, reusing `raw` when it is already
+    /// canonical. Go caches this and `canonical_number` per file; here a canonical literal is its source slice, and a
+    /// cached string would have to pin the arena against a rolled-back parse (notes/perf-scanner-numeric-identity.md).
+    fn canonical_hex_number(raw: &'static str, digits: &str) -> &'static str {
+        if raw.starts_with("0x") && !digits.bytes().any(|b| b == b'_' || b.is_ascii_uppercase()) {
+            return raw;
         }
-        if let Some(&cached) = self.hex_digit_cache.get(digits) {
-            cached
-        } else {
-            let original = digits;
-            let has_separator = self.state.token_flags.intersects(TokenFlags::ContainsSeparator);
-            let has_uppercase = digits.bytes().any(|b| b.is_ascii_uppercase());
-            let digits = if has_separator || has_uppercase {
-                let mut result = ArenaStringBuilder::with_capacity(digits.len());
-                for byte in digits.bytes() {
-                    if byte != b'_' {
-                        result.push(byte.to_ascii_lowercase() as char);
-                    }
-                }
-                result.into_str()
-            } else {
-                digits
-            };
-            self.pin_unless_source(original, digits);
-            self.hex_digit_cache.insert(original, digits);
-            digits
+        let mut value = ArenaStringBuilder::with_capacity(raw.len());
+        value.push_str("0x");
+        for byte in digits.bytes().filter(|&b| b != b'_') {
+            value.push(byte.to_ascii_lowercase() as char);
         }
+        value.into_str()
     }
 
     fn scan_binary_or_octal_digits(&mut self, base: u8, prefix: &str) -> (&'static str, bool) {
@@ -3190,17 +3179,7 @@ impl Scanner {
             self.state.pos += 1;
             return Kind::BigIntLiteral;
         }
-        if let Some(&cached) = self.number_cache.get(self.state.token_value) {
-            self.state.token_value = cached;
-        } else {
-            let original = self.state.token_value;
-            let token_value = Self::canonical_number(original);
-            if token_value != original {
-                self.pin_unless_source(original, token_value);
-                self.number_cache.insert(original, token_value);
-            }
-            self.state.token_value = token_value;
-        }
+        self.state.token_value = Self::canonical_number(self.state.token_value);
         Kind::NumericLiteral
     }
 
@@ -3258,12 +3237,9 @@ fn has_jsdoc_tag(text: &[u8], tags: &[&str]) -> bool {
 
 #[inline]
 pub fn get_identifier_token(str: &str) -> Kind {
-    let b = str.as_bytes();
-    if b.len() >= 2 && b.len() <= 12 && b[0] >= b'a' && b[0] <= b'z' {
-        let keyword = text_to_keyword(str);
-        if keyword != Kind::Unknown {
-            return keyword;
-        }
+    let keyword = lookup_keyword(str);
+    if keyword != Kind::Unknown {
+        return keyword;
     }
     Kind::Identifier
 }
@@ -3393,13 +3369,20 @@ pub fn skip_trivia_ex(text: &str, pos: u32, options: Option<&SkipTriviaOptions>)
                     }
                     if bytes[(pos + 1) as usize] == b'*' {
                         pos += 2;
-                        while pos < text_len {
-                            if bytes[pos as usize] == b'*' && (pos + 1 < text_len) && bytes[(pos + 1) as usize] == b'/' {
-                                pos += 2;
-                                break;
+                        if bytes.len() == text_len as usize {
+                            let rest = &bytes[pos as usize..];
+                            pos = memchr::memmem::find(rest, b"*/")
+                                .map_or(text_len, |offset| pos + offset as u32 + 2);
+                        } else {
+                            // A wrapped source length can fall inside a UTF-8 character.
+                            while pos < text_len {
+                                if bytes[pos as usize] == b'*' && (pos + 1 < text_len) && bytes[(pos + 1) as usize] == b'/' {
+                                    pos += 2;
+                                    break;
+                                }
+                                let (_, size) = decode_rune(&bytes[pos as usize..]);
+                                pos += size as u32;
                             }
-                            let (_, size) = decode_rune(&bytes[pos as usize..]);
-                            pos += size as u32;
                         }
                         can_consume_star = false;
                         continue;
@@ -3443,7 +3426,7 @@ pub fn skip_trivia_ex(text: &str, pos: u32, options: Option<&SkipTriviaOptions>)
 const MERGE_CONFLICT_MARKER_LENGTH: u32 = "<<<<<<<".len() as u32;
 const MAX_ASCII_CHARACTER: u8 = 127;
 
-fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
+pub fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
     let bytes = text.as_bytes();
     let len = bytes.len() as u32;
 
@@ -3457,8 +3440,8 @@ fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
     // Conflict markers must be at the start of a line.
     let mut at_line_start =
         pos == 0 || stringutil::is_line_break(u32::from(bytes[(pos - 1) as usize]));
-    if !at_line_start && pos >= 2 {
-        let (prev, _) = decode_last_rune(&bytes[..(pos - 2) as usize]);
+    if !at_line_start && bytes[(pos - 1) as usize] > MAX_ASCII_CHARACTER {
+        let (prev, _) = decode_last_rune(&bytes[..pos as usize]);
         at_line_start = stringutil::is_line_break(prev);
     }
     if at_line_start {
@@ -3550,6 +3533,48 @@ pub fn get_shebang(text: &str) -> &str {
 
     let end = scan_shebang_trivia(text, 0);
     &text[..end as usize]
+}
+
+// GetStringLiteralSourceOffset returns the offset in contents, the source text
+// between the delimiters of a string or no-substitution template literal, at
+// which the first valueOffset bytes of the literal's value end. It returns None
+// if that point is inside an escape sequence or past the end of the value.
+// scanner.go:2562
+pub fn get_string_literal_source_offset(
+    contents: &'static str,
+    value_offset: usize,
+    is_template: bool,
+) -> Option<usize> {
+    let mut s = Scanner::new();
+    s.set_text(contents);
+    let mut value = 0;
+    while value < value_offset && (s.state.pos as usize) < contents.len() {
+        if contents.as_bytes()[s.state.pos as usize] == b'\\' {
+            value += s
+                .scan_escape_sequence(
+                    EscapeSequenceScanningFlags::String | EscapeSequenceScanningFlags::ReportErrors,
+                )
+                .len();
+        } else if contents.as_bytes()[s.state.pos as usize] == 0xEF {
+            let (r, size) = decode_rune(&contents.as_bytes()[s.state.pos as usize..]);
+            s.state.pos += size as u32;
+            value += stringutil::encode_js_string_rune(r).len();
+        } else if is_template && contents.as_bytes()[s.state.pos as usize] == b'\r' {
+            // Template values normalize CR and CRLF to LF.
+            s.state.pos += 1;
+            if s.char() == Some(b'\n') {
+                s.state.pos += 1;
+            }
+            value += 1;
+        } else {
+            s.state.pos += 1;
+            value += 1;
+        }
+    }
+    if value != value_offset {
+        return None;
+    }
+    Some(s.state.pos as usize)
 }
 
 pub fn get_scanner_for_source_file(source_file: P<SourceFile>, pos: u32) -> Scanner {

@@ -105,7 +105,7 @@
 				}
 			],
 			"hard_tabs": true,
-			"language_servers": ["!knip", "astro-language-server", "biome", "..."]
+			"language_servers": ["!fallow", "!knip", "astro-language-server", "biome", "..."]
 		},
 		"CSS": {
 			"code_actions_on_format": {
@@ -122,7 +122,7 @@
 				}
 			],
 			"hard_tabs": true,
-			"language_servers": ["!knip", "eslint", "biome", "oxfmt", "..."],
+			"language_servers": ["!fallow", "!knip", "eslint", "biome", "oxfmt", "..."],
 			"prettier": { "allowed": false },
 			"tab_size": 4
 		},
@@ -134,6 +134,7 @@
 			"format_on_save": "on",
 			"hard_tabs": true,
 			"language_servers": [
+				"!fallow",
 				"!knip",
 				"biome",
 				"dependi",
@@ -157,6 +158,7 @@
 			"hard_tabs": true,
 			"language_servers": [
 				"!knip",
+				"!fallow",
 				"biome",
 				"dependi",
 				"deputy",
@@ -172,6 +174,7 @@
 		},
 		"JavaScript": {
 			"language_servers": [
+				"!fallow",
 				"!deno",
 				"!effect-tsgo",
 				"!graphql",
@@ -185,6 +188,7 @@
 		"MDX": {
 			"format_on_save": "on",
 			"language_servers": [
+				"!fallow",
 				"!knip",
 				"oxfmt",
 				"rumdl",
@@ -203,7 +207,7 @@
 				"language_server": { "name": "rumdl" }
 			},
 			"hard_tabs": true,
-			"language_servers": ["!knip", "codebook", "harper-ls", "rumdl", "wakatime", "vale"],
+			"language_servers": ["!fallow", "!knip", "codebook", "harper-ls", "rumdl", "wakatime", "vale"],
 			"prettier": { "allowed": false },
 			"show_whitespaces": "none",
 			"soft_wrap": "editor_width",
@@ -226,7 +230,7 @@
 		},
 		"Rust": {
 			"format_on_save": "on",
-			"language_servers": ["!knip", "rust-analyzer", "..."]
+			"language_servers": ["!fallow", "!knip", "rust-analyzer", "..."]
 		},
 		"Shell Script": {
 			"format_on_save": "on",
@@ -238,6 +242,7 @@
 			},
 			"hard_tabs": true,
 			"language_servers": [
+				"!fallow",
 				"!knip",
 				"bash-language-server",
 				"wakatime",
@@ -252,6 +257,7 @@
 			"format_on_save": "on",
 			"hard_tabs": true,
 			"language_servers": [
+				"!fallow",
 				"!knip",
 				"dependi",
 				"deputy",
@@ -304,6 +310,7 @@
 				"!sloptor",
 				"!typescript-language-server",
 				"!vtsls",
+				"!fallow",
 				"..."
 			],
 			"prettier": { "allowed": false },
@@ -314,6 +321,7 @@
 			"hard_tabs": false,
 			"language_servers": [
 				"!knip",
+				"!fallow",
 				"dependi",
 				"eslint",
 				"json-language-server",

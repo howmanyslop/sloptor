@@ -6,6 +6,7 @@
 use std::io::Write;
 
 use tsrs_ast::{Diagnostic, SourceFile, SourceFileLike, new_compiler_diagnostic};
+use tsrs_core::context::Context;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, TextRange};
 use tsrs_diagnostics::{self as diagnostics, Category};
@@ -419,6 +420,17 @@ fn write_with_style_and_reset(output: &mut dyn Write, text: &str, format_style: 
     w!(output, "{}", RESET_ESCAPE_SEQUENCE);
 }
 
+// diagnosticwriter.go:27 `formatFileNameRelativeTo`: the absolute name when the relative path would start with a root
+// (a first segment such as `^` or `c:`).
+fn format_file_name_relative_to(file_name: &str, options: &ComparePathsOptions) -> String {
+    tspath::relative_path_from_path(
+        &options.current_directory,
+        file_name,
+        options.use_case_sensitive_file_names,
+    )
+    .unwrap_or_else(|| file_name.to_string())
+}
+
 fn write_location(
     output: &mut dyn Write,
     file: &FileLike,
@@ -429,9 +441,7 @@ fn write_location(
     let (first_line, first_char) =
         tsrs_scanner::get_ecma_line_and_utf16_character_of_position(file, pos);
     let relative_file_name = match format_opts {
-        Some(opts) => {
-            tspath::convert_to_relative_path(file.file_name(), &opts.compare_paths_options)
-        }
+        Some(opts) => format_file_name_relative_to(file.file_name(), &opts.compare_paths_options),
         None => file.file_name().to_string(),
     };
 
@@ -592,7 +602,7 @@ fn pretty_path_for_file_error(
         && tspath::path_is_absolute(&format_opts.compare_paths_options.current_directory)
     {
         file_name =
-            tspath::convert_to_relative_path(file.file_name(), &format_opts.compare_paths_options);
+            format_file_name_relative_to(file.file_name(), &format_opts.compare_paths_options);
     }
     format!("{}{}:{}{}", file_name, FOREGROUND_COLOR_ESCAPE_GREY, line + 1, RESET_ESCAPE_SEQUENCE)
 }
@@ -609,7 +619,7 @@ pub fn write_format_diagnostic(
         );
         let file_name = file.file_name();
         let relative_file_name =
-            tspath::convert_to_relative_path(file_name, &format_opts.compare_paths_options);
+            format_file_name_relative_to(file_name, &format_opts.compare_paths_options);
         w!(output, "{}({},{}): ", relative_file_name, line + 1, character + 1);
     }
 
@@ -635,7 +645,9 @@ const PARALLEL_FORMAT_CHUNK: usize = 2048;
 /// `single_threaded` keeps the loop. The CLI reports after the parallel check, so formatting thousands of diagnostics
 /// (line maps, relative file names, messages) one at a time on the main thread was the serial tail of the run.
 /// `format` only reads the diagnostics and their files (a line map is built once, under its file's region lock).
+/// Once `ctx` is cancelled no diagnostic is formatted or written (Go checks it before reporting each one).
 pub fn format_diagnostics_in_order(
+    ctx: &Context,
     diagnostics: &[P<Diagnostic>],
     single_threaded: bool,
     format: &(dyn Fn(&mut Vec<u8>, P<Diagnostic>) + Sync),
@@ -646,6 +658,9 @@ pub fn format_diagnostics_in_order(
     if single_threaded || diagnostics.len() < PARALLEL_FORMAT_MIN {
         let mut out = Vec::new();
         for &diagnostic in diagnostics {
+            if ctx.is_canceled() {
+                return;
+            }
             out.clear();
             format(&mut out, diagnostic);
             write(&out);
@@ -654,18 +669,24 @@ pub fn format_diagnostics_in_order(
     }
     let pool = crate::program::worker_pool();
     for chunk in diagnostics.chunks(PARALLEL_FORMAT_CHUNK) {
-        let formatted: Vec<Vec<u8>> = pool.install(|| {
+        let formatted: Vec<Option<Vec<u8>>> = pool.install(|| {
             chunk
                 .par_iter()
                 .map(|&diagnostic| {
+                    if ctx.is_canceled() {
+                        return None;
+                    }
                     let mut out = Vec::new();
                     format(&mut out, diagnostic);
-                    out
+                    Some(out)
                 })
                 .collect()
         });
         for out in &formatted {
-            write(out);
+            match out {
+                Some(out) if !ctx.is_canceled() => write(out),
+                _ => return,
+            }
         }
     }
 }

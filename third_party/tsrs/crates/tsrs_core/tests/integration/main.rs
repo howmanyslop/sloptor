@@ -21,6 +21,7 @@ mod glob {
 }
 mod gocompat_test;
 mod goslices_test;
+mod isolated;
 mod jsnum {
     mod big_test;
     mod jsnum_test;
@@ -55,4 +56,5 @@ mod tspath {
     mod extension_test;
     mod extensionrewrite_test;
     mod path_test;
+    mod typed_paths_test;
 }

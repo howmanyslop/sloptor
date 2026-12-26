@@ -43,6 +43,7 @@ export interface ChartRow {
 	readonly rbxtsgo: number | undefined;
 	readonly size: string;
 	readonly sloptor: number;
+	readonly "sloptor-fast": number | undefined;
 }
 
 export interface Average {
@@ -132,6 +133,7 @@ export function getRows(scenario: ScenarioName, metric: Metric): Array<ChartRow>
 			rbxtsgo: getRatio("rbxtsgo"),
 			size: label.size,
 			sloptor: 1,
+			"sloptor-fast": getRatio("sloptor-fast"),
 		};
 	});
 }

@@ -1,79 +1,91 @@
 diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/checkerpool.rs
-index 8e0428c1..c400b29c 100644
+index 7b15f865..a22506f0 100644
 --- a/crates/tsrs_compiler/src/checkerpool.rs
 +++ b/crates/tsrs_compiler/src/checkerpool.rs
-@@ -804,7 +804,7 @@ impl CheckerPoolImpl {
-         // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
-         let checker_count: i64 = if program.single_threaded() {
-             1
--        } else if let Some(c) = program.options().checkers {
-+        } else if let Some(c) = program.opts.checker_count.or(program.options().checkers) {
-             c
-         } else {
-             default_checker_count(program)
+@@ -859,7 +859,7 @@ impl CheckerPoolImpl {
+             // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
+             let checker_count: i64 = if program.single_threaded() {
+                 1
+-            } else if let Some(c) = program.options().checkers {
++            } else if let Some(c) = program.opts.checker_count.or(program.options().checkers) {
+                 c
+             } else if program.build_checkers {
+                 fast_build_checkers(available_parallelism(), checked_file_count(program))
 diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
-index a82cd0e2..4b51e8c9 100644
+index e2bf6856..89160432 100644
 --- a/crates/tsrs_compiler/src/program.rs
 +++ b/crates/tsrs_compiler/src/program.rs
-@@ -83,6 +83,8 @@ pub struct ProgramOptions {
-     /// tsrs-only: `reuse_program` may replace a file that has synthetic imports (JSX runtime, import helpers) when
-     /// its new version needs the same ones. Off, an edit of such a file is Go's full rebuild.
-     pub reuse_synthetic_imports: bool,
+@@ -109,6 +109,8 @@ pub struct ProgramOptions {
+     /// one after another, most of a few hundred files, and waking every worker for each small round cost more than
+     /// it gained.
+     pub size_load_pool: bool,
 +    /// rotor: the built-in pool's checker count, over the `checkers` option (Go `ProgramOptions.CheckerCount`).
 +    pub checker_count: Option<i64>,
  }
-
+ 
  impl ProgramOptions {
-@@ -104,6 +106,7 @@ impl ProgramOptions {
-             checker_diagnostic_regions: false,
-             regions: None,
-             reuse_synthetic_imports: false,
+@@ -135,6 +137,7 @@ impl ProgramOptions {
+             build_checkers: false,
+             work_stealing: true,
+             size_load_pool: false,
 +            checker_count: None,
          }
      }
-
-@@ -131,6 +134,7 @@ impl ProgramOptions {
-             checker_diagnostic_regions: false,
-             regions: config.regions.map(|_| Arc::default()),
-             reuse_synthetic_imports: false,
+ 
+@@ -167,6 +170,7 @@ impl ProgramOptions {
+             build_checkers: false,
+             work_stealing: true,
+             size_load_pool: config.size_load_pool,
 +            checker_count: config.checker_count,
          }
      }
-
-@@ -143,6 +147,7 @@ impl ProgramOptions {
-             project_name: self.project_name.clone(),
-             skip_module_resolution: self.skip_module_resolution,
+ 
+@@ -181,6 +185,7 @@ impl ProgramOptions {
              regions: self.regions.clone(),
+             borrow_import_names: self.borrow_import_names && self.regions.is_none(),
+             size_load_pool: self.size_load_pool,
 +            checker_count: self.checker_count,
          }
      }
  }
-@@ -156,6 +161,7 @@ pub struct ProgramConfig {
-     project_name: String,
-     pub(crate) skip_module_resolution: bool,
+@@ -196,6 +201,7 @@ pub struct ProgramConfig {
      pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
+     pub(crate) size_load_pool: bool,
+     pub(crate) borrow_import_names: bool,
 +    pub(crate) checker_count: Option<i64>,
  }
-
+ 
  impl ProgramConfig {
-@@ -691,7 +697,23 @@ impl Program {
+@@ -778,11 +784,35 @@ impl Program {
+         new_host: Arc<dyn CompilerHost>,
          create_checker_pool: Option<CreateCheckerPool>,
          create_module_resolver: Option<CreateModuleResolver>,
-     ) -> (&'static Program, Option<P<SourceFile>>, bool) {
--        let (result, new_file, reused) = self.reuse_program(
-+        self.update_program_with_checkers(changed_file_path, new_host, create_checker_pool, create_module_resolver, None)
++    ) -> (Result<&'static Program, ContextError>, Option<P<SourceFile>>, bool) {
++        self.update_program_with_checkers(
++            ctx,
++            changed_file_path,
++            new_host,
++            create_checker_pool,
++            create_module_resolver,
++            None,
++        )
 +    }
 +
 +    /// rotor: `update_program` whose result's built-in pool has `checker_count` checkers when set
 +    /// (Go `UpdateProgramFilesWithCheckers`).
 +    pub fn update_program_with_checkers(
 +        &'static self,
++        ctx: &Context,
 +        changed_file_path: &Path,
 +        new_host: Arc<dyn CompilerHost>,
 +        create_checker_pool: Option<CreateCheckerPool>,
 +        create_module_resolver: Option<CreateModuleResolver>,
 +        checker_count: Option<i64>,
-+    ) -> (&'static Program, Option<P<SourceFile>>, bool) {
+     ) -> (Result<&'static Program, ContextError>, Option<P<SourceFile>>, bool) {
+         if let Some(err) = ctx.err() {
+             return (Err(err), None, false);
+         }
+-        let (result, new_file, reused) = self.reuse_program(
 +        let mut config = self.opts.clone();
 +        config.checker_count = checker_count.or(config.checker_count);
 +        let (result, new_file, reused) = self.reuse_program_with(
@@ -81,8 +93,8 @@ index a82cd0e2..4b51e8c9 100644
              changed_file_path,
              Arc::clone(&new_host),
              create_checker_pool.clone(),
-@@ -701,7 +723,7 @@ impl Program {
-             (result.unwrap(), new_file, true)
+@@ -792,7 +822,7 @@ impl Program {
+             (Ok(result.unwrap()), new_file, true)
          } else {
              let mut opts = ProgramOptions::from_config(
 -                self.opts.clone(),
@@ -90,13 +102,19 @@ index a82cd0e2..4b51e8c9 100644
                  new_host,
                  create_checker_pool,
                  create_module_resolver,
-@@ -724,6 +746,17 @@ impl Program {
+@@ -816,6 +846,23 @@ impl Program {
          changed_file_path: &Path,
          new_host: Arc<dyn CompilerHost>,
          create_checker_pool: Option<CreateCheckerPool>,
 +        create_module_resolver: Option<CreateModuleResolver>,
 +    ) -> (Option<&'static Program>, Option<P<SourceFile>>, bool) {
-+        self.reuse_program_with(self.opts.clone(), changed_file_path, new_host, create_checker_pool, create_module_resolver)
++        self.reuse_program_with(
++            self.opts.clone(),
++            changed_file_path,
++            new_host,
++            create_checker_pool,
++            create_module_resolver,
++        )
 +    }
 +
 +    fn reuse_program_with(
@@ -108,9 +126,9 @@ index a82cd0e2..4b51e8c9 100644
          _create_module_resolver: Option<CreateModuleResolver>,
      ) -> (Option<&'static Program>, Option<P<SourceFile>>, bool) {
          let old_file = self.files_by_path[changed_file_path];
-@@ -810,7 +843,7 @@ impl Program {
-             }
-         }
+@@ -889,7 +936,7 @@ impl Program {
+             self.resolution_data.clone_data()
+         };
          let mut result = Program {
 -            opts: self.opts.clone(),
 +            opts: config,

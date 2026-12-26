@@ -1,4 +1,5 @@
 diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/checkerpool.rs
+index a22506f0..73f30ee4 100644
 --- a/crates/tsrs_compiler/src/checkerpool.rs
 +++ b/crates/tsrs_compiler/src/checkerpool.rs
 @@ -279,7 +279,9 @@ fn checker_thread(
@@ -9,10 +10,10 @@ diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/
 +// rotor: the second field is the id of the slot's current checker, readable while another thread holds the slot
 +// (`for_each_checker_parallel_holding`).
 +struct CheckerSlot(Mutex<SlotChecker>, std::sync::atomic::AtomicU32);
-
+ 
  // tsrs-only (notes/mem-recycle-checkers.md): a checker of the built-in pool and, when the type-check pass may retire
  // checkers (`max_memory`), the region that holds everything it allocates. The region is the allocation target
-@@ -891,7 +893,8 @@ impl CheckerPoolImpl {
+@@ -962,7 +964,8 @@ impl CheckerPoolImpl {
                      if shared && i == 0 {
                          crate::sharedgraph::note_fresh_checker(&c.checker);
                      }
@@ -22,10 +23,10 @@ diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/
                  });
                  let checkers: &'static [CheckerSlot] = Box::leak(
                      slots
-@@ -967,6 +970,57 @@ impl CheckerPoolImpl {
+@@ -1051,6 +1054,57 @@ impl CheckerPoolImpl {
          run_work_group(self.single_threaded, state.checkers.len(), run);
      }
-
+ 
 +    /// rotor: the pool's checker count, creating the checkers as Go's first `ForEachCheckerParallel` does.
 +    pub(crate) fn checker_count(&self) -> usize {
 +        self.create_checkers().checkers.len()
@@ -80,26 +81,34 @@ diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/
      // checkerpool.go:464
      pub(crate) fn get_global_diagnostics(&self) -> Vec<P<Diagnostic>> {
          let state = self.create_checkers();
-@@ -1193,6 +1247,7 @@ impl CheckerPoolImpl {
+@@ -1399,6 +1453,9 @@ impl CheckerPoolImpl {
                  {
                      drop(scope);
                      self.retire_checker(state, &mut guard);
-+                    state.checkers[checker_idx].1.store(guard.checker.id, std::sync::atomic::Ordering::Relaxed);
++                    state.checkers[checker_idx]
++                        .1
++                        .store(guard.checker.id, std::sync::atomic::Ordering::Relaxed);
                      scope = guard.enter();
                      crate::sharedgraph::enter_checker(&guard);
                  }
 diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
+index 72368914..978f7377 100644
 --- a/crates/tsrs_compiler/src/program.rs
 +++ b/crates/tsrs_compiler/src/program.rs
-@@ -1205,6 +1205,18 @@ impl Program {
+@@ -1381,6 +1381,23 @@ impl Program {
          }
      }
-
+ 
 +    /// rotor: `for_each_checker_parallel` while the caller holds `held`, such as the checker `get_type_checker` locked:
 +    /// that checker's task runs on the calling thread with `held`, the others on their own threads, each waiting for
 +    /// its checker. Returns the built-in pool's checker count, 0 (calling `cb` for nothing) without one.
-+    pub fn for_each_checker_parallel_holding(&self, held: &mut Checker, cb: impl Fn(usize, &mut Checker) + Sync) -> usize {
-+        self.compiler_checker_pool().map_or(0, |pool| pool.for_each_checker_parallel_holding(held, cb))
++    pub fn for_each_checker_parallel_holding(
++        &self,
++        held: &mut Checker,
++        cb: impl Fn(usize, &mut Checker) + Sync,
++    ) -> usize {
++        self.compiler_checker_pool()
++            .map_or(0, |pool| pool.for_each_checker_parallel_holding(held, cb))
 +    }
 +
 +    /// rotor: the built-in pool's checker count (Go counts the groups of a `ForEachCheckerParallel`), 0 without one.

@@ -85,13 +85,13 @@ do
 	end
 end
 export type Puppy = {
+	tricks: number,
+	speak: (self: Animal) -> string,
+	both: (self: Dog) -> string,
 	secret: number,
 	tag: string?,
 	name: string,
 	toString: (self: Animal) -> string,
-	tricks: number,
-	speak: (self: Animal) -> string,
-	both: (self: Dog) -> string,
 }
 local super = Dog
 local Puppy = setmetatable({}, {

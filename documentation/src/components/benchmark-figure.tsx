@@ -1,5 +1,5 @@
 import { METRIC_NAMES, METRICS } from "$data/benchmark-metrics";
-import { SCENARIO_LABELS, SCENARIO_NAMES } from "$data/benchmark-results";
+import { HAS_FAST_MODE, RIVAL_NAMES, SCENARIO_LABELS, SCENARIO_NAMES } from "$data/benchmark-results";
 
 import { BenchmarkChart } from "./benchmark-chart";
 import { SegmentedControl } from "./segmented-control";
@@ -36,7 +36,7 @@ export function BenchmarkFigure({
 	rows,
 	scenario,
 }: Readonly<BenchmarkFigureProperties>): ReactNode {
-	const description = `Bar chart of how many times as much ${METRICS[metricName].noun} rbxtsgo, rbxtsc-rs, rbxts-rs, and rbxtsc need as sloptor on each of ${rows.length} projects, on a log scale. A tool that failed a project has no bar there. The table below lists every value.`;
+	const description = `Bar chart of how many times as much ${METRICS[metricName].noun} ${RIVAL_NAMES.join(", ")} need as sloptor on each of ${rows.length} projects, on a log scale. A tool that failed a project has no bar there. The table below lists every value.`;
 
 	return (
 		<div className="note-body">
@@ -56,6 +56,7 @@ export function BenchmarkFigure({
 			</div>
 			<ul className="figure-legend">
 				<li className="legend-item legend-item--sloptor">{"sloptor, 1×"}</li>
+				{HAS_FAST_MODE && <li className="legend-item legend-item--sloptor-fast">{"sloptor-fast"}</li>}
 				<li className="legend-item legend-item--rbxtsgo">{"rbxtsgo"}</li>
 				<li className="legend-item legend-item--rbxtsc-rs">{"rbxtsc-rs"}</li>
 				<li className="legend-item legend-item--rbxts-rs">{"rbxts-rs"}</li>

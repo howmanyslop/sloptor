@@ -319,7 +319,7 @@ impl<'c> TypeChecker<'c> {
 	/// falls back to.
 	pub fn get_type_of_assignment_pattern(&mut self, expression: P<Node>) -> P<Type> {
 		self.checker
-			.get_type_of_assignment_pattern(expression)
+			.get_type_of_assignment_pattern_exported(expression)
 			.unwrap_or(self.checker.error_type)
 	}
 

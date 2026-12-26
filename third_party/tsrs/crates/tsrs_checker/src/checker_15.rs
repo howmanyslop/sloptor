@@ -807,20 +807,26 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
-        if t.flags().intersects(TypeFlags::Union)
-            && let Some(result) = self.contextual_property_type_of_large_union(t, name, name_type)
-        {
+        if !t.flags().intersects(TypeFlags::Union) {
+            // Handle non-union types directly to avoid allocating a closure for mapTypeEx.
+            // tsrs: a Rust closure allocates nothing; this skips map_type_ex's out-of-line worker and its dyn call.
+            if t.flags().intersects(TypeFlags::Never) {
+                return Some(t);
+            }
+            return self.get_type_of_property_of_contextual_type_worker(t, name, name_type);
+        }
+        if let Some(result) = self.contextual_property_type_of_large_union(t, name, name_type) {
             return result;
         }
         self.map_type_ex(
             t,
-            |c, t| c.contextual_property_type_of_constituent(t, name, name_type),
+            |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
             true, /*noReductions*/
         )
     }
 
-    /// The `mapType` callback of `getTypeOfPropertyOfContextualType`.
-    fn contextual_property_type_of_constituent(
+    // checker.go:31580
+    fn get_type_of_property_of_contextual_type_worker(
         &mut self,
         t: P<Type>,
         name: &str,
@@ -828,6 +834,9 @@ impl Checker {
     ) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut types: Vec<P<Type>> = Vec::new();
+            // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
+            let mut index_info_candidates: smallvec::SmallVec<[P<Type>; 4]> =
+                smallvec::SmallVec::new();
             let mut ignore_index_infos = false;
             for &constituent_type in t.types() {
                 if !constituent_type.flags().intersects(TypeFlags::Object) {
@@ -849,26 +858,19 @@ impl Checker {
                 let property_type =
                     self.get_type_of_concrete_property_of_contextual_type(constituent_type, name);
                 if property_type.is_none() {
+                    if !ignore_index_infos {
+                        index_info_candidates.push(constituent_type);
+                    }
                     continue;
                 }
                 ignore_index_infos = true;
+                index_info_candidates.clear();
                 self.append_contextual_property_type_constituent(&mut types, property_type);
             }
-            // Go collects the index info candidates (the constituents above without the property) and drops them at
-            // the first constituent with it, so they are used only when no constituent has it: all of them, in order.
-            if !ignore_index_infos {
-                for &candidate in t.types() {
-                    if !candidate.flags().intersects(TypeFlags::Object)
-                        || self.is_generic_mapped_type(candidate)
-                            && self.get_mapped_type_name_type_kind(candidate)
-                                != MappedTypeNameTypeKind::Remapping
-                    {
-                        continue;
-                    }
-                    let index_info_type = self
-                        .get_type_from_index_infos_of_contextual_type(candidate, name, name_type);
-                    self.append_contextual_property_type_constituent(&mut types, index_info_type);
-                }
+            for candidate in index_info_candidates {
+                let index_info_type =
+                    self.get_type_from_index_infos_of_contextual_type(candidate, name, name_type);
+                self.append_contextual_property_type_constituent(&mut types, index_info_type);
             }
             if types.is_empty() {
                 return None;
@@ -954,11 +956,11 @@ impl Checker {
             if s.flags().intersects(TypeFlags::Union) {
                 self.map_type_ex(
                     s,
-                    |c, t| c.contextual_property_type_of_constituent(t, name, name_type),
+                    |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
                     true, /*noReductions*/
                 )
             } else {
-                self.contextual_property_type_of_constituent(s, name, name_type)
+                self.get_type_of_property_of_contextual_type_worker(s, name, name_type)
             }
         }));
         let result = if mapped_types.is_empty() {
@@ -976,7 +978,7 @@ impl Checker {
             && t.object_flags_lazy() & (ObjectFlags::MembersResolved | ObjectFlags::Mapped)
                 == ObjectFlags::MembersResolved
             && !is_tuple_type(t)
-            && t.as_structured_type().members().is_none_or(|m| m.lookup_hashed(key).is_none())
+            && peek_member_hashed(t, key) == Some(None)
             && self.index_infos_of_structured_type(t).is_empty()
             && !self.may_be_augment_member(key)
     }
@@ -1060,7 +1062,10 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
-        if is_tuple_type(t) && is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
+        if is_tuple_type(t)
+            && jsnum::is_numeric_literal_name(name)
+            && jsnum::from_string(name).0 >= 0.0
+        {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
                 t.target_tuple_type().fixed_length.get(),
@@ -1241,7 +1246,7 @@ impl Checker {
             }));
             let mut discriminant_members = Vec::new();
             discriminant_members.extend(
-                self.get_properties_of_type(contextual_type).iter().copied().filter(|&s| {
+                self.get_layout_properties_of_type(contextual_type).iter().copied().filter(|&s| {
                     let node_members = node.symbol().unwrap().members();
                     s.flags().intersects(SymbolFlags::Optional)
                         && node_members.is_none_or(|m| m.lookup(s.name()).is_none())
@@ -1360,7 +1365,7 @@ impl Checker {
                     // the 'boolean' type from the contextual type such that contextually typed boolean
                     // literals actually end up widening to 'boolean' (see #48363).
                     let t = self.instantiate_instantiable_types(contextual_type, return_mapper);
-                    if !t.flags().intersects(TypeFlags::AnyOrUnknown) {
+                    if !t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Never) {
                         if t.flags().intersects(TypeFlags::Union)
                             && contains_type(self, t.types(), self.regular_false_type)
                             && contains_type(self, t.types(), self.regular_true_type)
@@ -1763,13 +1768,11 @@ impl Checker {
         }
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        !self.signatures_of_structured_type(t, SignatureKind::Call).is_empty()
-            || !self.signatures_of_structured_type(t, SignatureKind::Construct).is_empty()
-            || {
-                let global_function_type = self.global_function_type;
-                self.get_member_of_structured_type(t, "bind").is_some()
-                    && self.is_type_subtype_of(t, global_function_type)
-            }
+        let resolved = self.resolve_structured_type_members(t);
+        !resolved.signatures().is_empty() || {
+            let global_function_type = self.global_function_type;
+            self.get_member(t, "bind").is_some() && self.is_type_subtype_of(t, global_function_type)
+        }
     }
 
     // checker.go:31639
@@ -2245,7 +2248,7 @@ impl Checker {
         // parameter type 'T extends string | undefined' with a contextual type 'string', we substitute
         // 'string | undefined' to give control flow analysis the opportunity to narrow to type 'string'.
         let substitute_constraints = !check_mode.intersects(CheckMode::Inferential)
-            && some_type(self, t, super::checker::Checker::is_generic_type_with_union_constraint)
+            && self.some_generic_type_with_union_constraint(t)
             && (self.is_constraint_position(t, reference)
                 || self.has_contextual_type_with_no_generic_types(reference, check_mode));
         if substitute_constraints {
@@ -2265,8 +2268,7 @@ impl Checker {
         if Self::is_no_infer_type(t) {
             t = t.as_substitution_type().base_type.get().unwrap();
         }
-        let position_read =
-            some_type(self, t, super::checker::Checker::is_generic_type_with_union_constraint);
+        let position_read = self.some_generic_type_with_union_constraint(t);
         let substitute_constraints = position_read
             && (self.is_constraint_position(t, reference)
                 || self.has_contextual_type_with_no_generic_types(reference, CheckMode::Normal));
@@ -2301,6 +2303,23 @@ impl Checker {
                     );
                     self.is_generic_index_type(index_type)
                 })
+    }
+
+    /// `someType(t, isGenericTypeWithUnionConstraint)`. tsrs: a union of primitives has no instantiable or
+    /// intersection constituent, and the others are skipped by their flags before the call.
+    #[inline]
+    fn some_generic_type_with_union_constraint(&mut self, t: P<Type>) -> bool {
+        const GENERIC_OR_INTERSECTION: TypeFlags =
+            TypeFlags::Instantiable.union(TypeFlags::Intersection);
+        if t.flags().intersects(TypeFlags::Union) {
+            return !t.object_flags().intersects(ObjectFlags::PrimitiveUnion)
+                && t.types().iter().any(|&t| {
+                    t.flags().intersects(GENERIC_OR_INTERSECTION)
+                        && self.is_generic_type_with_union_constraint(t)
+                });
+        }
+        t.flags().intersects(GENERIC_OR_INTERSECTION)
+            && self.is_generic_type_with_union_constraint(t)
     }
 
     // checker.go:32008
@@ -2479,7 +2498,7 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if meta_prop.keyword_token == Kind::ImportKeyword && node.text() == "meta" {
                     let import_meta_type = self.get_global_import_meta_expression_type();
-                    return import_meta_type.as_object_type().members()?.lookup("meta");
+                    return self.get_member(import_meta_type, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return None;

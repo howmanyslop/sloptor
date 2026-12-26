@@ -1,8 +1,8 @@
 diff --git a/crates/tsrs_compiler/src/checkerpool.rs b/crates/tsrs_compiler/src/checkerpool.rs
-index 9c0aea2c..8c2da4c9 100644
+index 73f30ee4..e1266df3 100644
 --- a/crates/tsrs_compiler/src/checkerpool.rs
 +++ b/crates/tsrs_compiler/src/checkerpool.rs
-@@ -39,16 +39,25 @@ pub struct CheckerHandle {
+@@ -39,16 +39,28 @@ pub struct CheckerHandle {
  enum CheckerHandleKind {
      // The built-in pool's checkers live behind a mutex per checker (Go `locks[i]`).
      // The scope makes the checker's region (`SlotChecker::region`) the allocation target while the handle is held.
@@ -14,7 +14,11 @@ index 9c0aea2c..8c2da4c9 100644
 +        live: &'static std::sync::atomic::AtomicUsize,
 +    },
      // A checker owned by an external pool, which tracks exclusivity itself (Go project pool's `heldBy`).
-     External { checker: NonNull<Checker>, release: Option<Box<dyn FnOnce()>> },
+-    External { checker: NonNull<Checker>, release: Option<Box<dyn FnOnce()>> },
++    External {
++        checker: NonNull<Checker>,
++        release: Option<Box<dyn FnOnce()>>,
++    },
  }
  
  impl CheckerHandle {
@@ -31,7 +35,7 @@ index 9c0aea2c..8c2da4c9 100644
      }
  
      /// Hands out a checker owned by a pool outside this crate; `release` runs when the handle is dropped.
-@@ -72,7 +81,7 @@ impl std::ops::Deref for CheckerHandle {
+@@ -72,7 +84,7 @@ impl std::ops::Deref for CheckerHandle {
      type Target = Checker;
      fn deref(&self) -> &Checker {
          match &self.kind {
@@ -40,7 +44,7 @@ index 9c0aea2c..8c2da4c9 100644
              // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
              CheckerHandleKind::External { checker, .. } => unsafe { checker.as_ref() },
          }
-@@ -82,7 +91,7 @@ impl std::ops::Deref for CheckerHandle {
+@@ -82,7 +94,7 @@ impl std::ops::Deref for CheckerHandle {
  impl std::ops::DerefMut for CheckerHandle {
      fn deref_mut(&mut self) -> &mut Checker {
          match &mut self.kind {
@@ -49,7 +53,7 @@ index 9c0aea2c..8c2da4c9 100644
              // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
              CheckerHandleKind::External { checker, .. } => unsafe { checker.as_mut() },
          }
-@@ -91,10 +100,15 @@ impl std::ops::DerefMut for CheckerHandle {
+@@ -91,10 +103,15 @@ impl std::ops::DerefMut for CheckerHandle {
  
  impl Drop for CheckerHandle {
      fn drop(&mut self) {
@@ -69,7 +73,7 @@ index 9c0aea2c..8c2da4c9 100644
          }
      }
  }
-@@ -290,8 +304,9 @@ struct CheckerSlot(Mutex<SlotChecker>, std::sync::atomic::AtomicU32);
+@@ -290,8 +307,9 @@ struct CheckerSlot(Mutex<SlotChecker>, std::sync::atomic::AtomicU32);
  // With `ProgramOptions::checker_diagnostic_regions` (watch mode), the diagnostics the checker makes go to a second region of the slot
  // (`arena::Region::route_diagnostics`), freed with the program like the checker's: the snapshot that keeps some of
  // them copies those (tsrs_incremental `Program::copy_diagnostics`).
@@ -80,16 +84,20 @@ index 9c0aea2c..8c2da4c9 100644
      region: Option<tsrs_core::arena::Region>,
      diagnostics: Option<tsrs_core::arena::Region>,
  }
-@@ -306,7 +321,7 @@ pub struct CheckerScope {
+@@ -306,7 +324,11 @@ pub struct CheckerScope {
  impl SlotChecker {
      fn new(program: &'static Program, in_region: bool) -> SlotChecker {
          if !in_region {
 -            return SlotChecker { checker: new_checker(program), region: None, diagnostics: None };
-+            return SlotChecker { checker: Some(new_checker(program)), region: None, diagnostics: None };
++            return SlotChecker {
++                checker: Some(new_checker(program)),
++                region: None,
++                diagnostics: None,
++            };
          }
          let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-         let diagnostics = program
-@@ -318,7 +333,7 @@ impl SlotChecker {
+         tsrs_core::memsplit::register_region("checker", &region);
+@@ -319,7 +341,7 @@ impl SlotChecker {
              let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
              new_checker(program)
          };
@@ -98,7 +106,7 @@ index 9c0aea2c..8c2da4c9 100644
      }
  
      // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
-@@ -335,7 +350,7 @@ impl SlotChecker {
+@@ -336,7 +358,7 @@ impl SlotChecker {
              let fork = crate::sharedgraph::fresh_fork();
              fork.unwrap_or_else(|| new_checker(program))
          };
@@ -107,7 +115,7 @@ index 9c0aea2c..8c2da4c9 100644
      }
  
      // Makes the checker's region the allocation target (and the thread's scratch region, so that lazily filled
-@@ -349,6 +364,27 @@ impl SlotChecker {
+@@ -350,6 +372,29 @@ impl SlotChecker {
          })
      }
  
@@ -116,7 +124,9 @@ index 9c0aea2c..8c2da4c9 100644
 +    }
 +
 +    fn checker_mut(&mut self) -> &mut Checker {
-+        self.checker.as_deref_mut().expect("rotor: a released checker was used (`release_checkers`)")
++        self.checker
++            .as_deref_mut()
++            .expect("rotor: a released checker was used (`release_checkers`)")
 +    }
 +
 +    // rotor: drops the checker, then its region, as `CheckerPoolImpl::retire_checker` does. The diagnostics region
@@ -135,7 +145,7 @@ index 9c0aea2c..8c2da4c9 100644
      // Bytes of arena the checker holds (its region's chunks), 0 without a region.
      fn region_bytes(&self) -> usize {
          self.region.as_ref().map_or(0, tsrs_core::arena::Region::allocated_bytes)
-@@ -358,13 +394,13 @@ impl SlotChecker {
+@@ -359,13 +404,13 @@ impl SlotChecker {
  impl std::ops::Deref for SlotChecker {
      type Target = Checker;
      fn deref(&self) -> &Checker {
@@ -151,7 +161,7 @@ index 9c0aea2c..8c2da4c9 100644
      }
  }
  
-@@ -476,6 +512,13 @@ impl Drop for PoolState {
+@@ -487,6 +532,13 @@ impl Drop for PoolState {
          unsafe {
              drop(Box::from_raw(std::ptr::from_ref::<[CheckerSlot]>(self.checkers).cast_mut()));
          };
@@ -165,7 +175,7 @@ index 9c0aea2c..8c2da4c9 100644
      }
  }
  
-@@ -484,6 +527,8 @@ pub struct PoolState {
+@@ -495,6 +547,8 @@ pub struct PoolState {
      shared_graph: bool,
      // Leaked like the program that owns the pool, so a handle can hold a checker's lock without borrowing the pool.
      checkers: &'static [CheckerSlot],
@@ -174,24 +184,24 @@ index 9c0aea2c..8c2da4c9 100644
      // Program file index of each file.
      file_indices: FxHashMap<P<SourceFile>, usize>,
      // The checker that runs each program file: the static assignment until stealing moves a file to the checker that
-@@ -580,6 +625,8 @@ pub struct CheckerPoolImpl {
-     state: OnceLock<PoolState>,
-     // tsrs-only: the file assignment of the pool of the program this one reuses (`inherited_associations`).
+@@ -615,6 +669,8 @@ pub struct CheckerPoolImpl {
+     // tsrs-only: the file assignment of the pool of the program this one reuses (`inherited_associations`), and its
+     // deep files: the import graph is the same.
      pub inherited_associations: Option<Vec<usize>>,
 +    // rotor: `release_checkers` ran; any later request for a checker panics.
 +    released: std::sync::atomic::AtomicBool,
+     inherited_deep: Vec<u32>,
+     associations: Option<Vec<usize>>, // from ProgramFactories.AssignCheckers, if set
  }
- 
- /*
-@@ -823,6 +870,7 @@ impl CheckerPoolImpl {
-             single_threaded: program.single_threaded() || checker_count == 1,
-             state: OnceLock::new(),
+@@ -884,6 +940,7 @@ impl CheckerPoolImpl {
              inherited_associations,
+             inherited_deep,
+             associations,
 +            released: std::sync::atomic::AtomicBool::new(false),
          }
      }
  
-@@ -834,7 +882,7 @@ impl CheckerPoolImpl {
+@@ -895,7 +952,7 @@ impl CheckerPoolImpl {
              return self.get_checker_for_file_exclusive(file);
          }
          let state = self.create_checkers();
@@ -200,12 +210,15 @@ index 9c0aea2c..8c2da4c9 100644
      }
  
      // checkerpool.go:346
-@@ -850,19 +898,23 @@ impl CheckerPoolImpl {
-     pub(crate) fn get_checker_for_file_exclusive(&self, file: P<SourceFile>) -> CheckerHandle {
+@@ -912,19 +969,26 @@ impl CheckerPoolImpl {
          let state = self.create_checkers();
-         let idx = state.owner_of(file).expect("a file of the program");
--        CheckerHandle::locked(state.checkers[idx].0.lock().unwrap())
-+        CheckerHandle::locked(state.checkers[idx].0.lock().unwrap(), state.live_handles)
+         let i = *state.file_indices.get(&file).expect("a file of the program");
+         state.touch(i);
+-        CheckerHandle::locked(state.checkers[state.owner_at(i)].0.lock().unwrap())
++        CheckerHandle::locked(
++            state.checkers[state.owner_at(i)].0.lock().unwrap(),
++            state.live_handles,
++        )
      }
  
      // checkerpool.go:362
@@ -226,9 +239,9 @@ index 9c0aea2c..8c2da4c9 100644
          self.state.get_or_init(|| {
              if tsrs_core::ptr::shared_check::enabled() {
                  // Debug aid: bind up front so every parser/binder allocation is recorded as shared.
-@@ -891,9 +943,9 @@ impl CheckerPoolImpl {
-                 run_work_group(self.single_threaded, self.checker_count, |i| {
-                     let c = SlotChecker::new(program, recycle || program.checker_regions);
+@@ -962,9 +1026,9 @@ impl CheckerPoolImpl {
+                         recycle || program.checker_regions || checker_regions_forced(),
+                     );
                      if shared && i == 0 {
 -                        crate::sharedgraph::note_fresh_checker(&c.checker);
 +                        crate::sharedgraph::note_fresh_checker(c.checker());
@@ -238,15 +251,15 @@ index 9c0aea2c..8c2da4c9 100644
                      *slots[i].lock().unwrap() = Some(CheckerSlot(Mutex::new(c), id));
                  });
                  let checkers: &'static [CheckerSlot] = Box::leak(
-@@ -940,6 +992,7 @@ impl CheckerPoolImpl {
+@@ -1021,6 +1085,7 @@ impl CheckerPoolImpl {
              PoolState {
                  shared_graph: shared,
                  checkers,
 +                live_handles: Box::leak(Box::new(std::sync::atomic::AtomicUsize::new(0))),
                  file_indices,
                  owners,
-                 associations: associations_for_reuse,
-@@ -956,6 +1009,27 @@ impl CheckerPoolImpl {
+                 touched,
+@@ -1040,6 +1105,27 @@ impl CheckerPoolImpl {
          self.create_checkers()
      }
  
@@ -274,7 +287,7 @@ index 9c0aea2c..8c2da4c9 100644
      // checkerpool.go:451
      // Runs `cb` for each checker in the pool concurrently, locking and unlocking checker mutexes as it goes,
      // making it safe to call `forEachCheckerParallel` from many threads simultaneously.
-@@ -1163,7 +1237,7 @@ impl CheckerPoolImpl {
+@@ -1361,7 +1447,7 @@ impl CheckerPoolImpl {
              // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
              if allow_steal && state.shared_graph && !state.recycle {
                  let _region = guard.enter();
@@ -283,7 +296,7 @@ index 9c0aea2c..8c2da4c9 100644
              }
              let mut scope = guard.enter();
              crate::sharedgraph::enter_checker(&guard);
-@@ -1235,7 +1309,7 @@ impl CheckerPoolImpl {
+@@ -1441,7 +1527,7 @@ impl CheckerPoolImpl {
                  }
                  let switch_to_fork = recycle
                      && state.shared_graph
@@ -292,26 +305,29 @@ index 9c0aea2c..8c2da4c9 100644
                      && crate::sharedgraph::try_base().is_some();
                  if switch_to_fork
                      || recycle
-@@ -1247,7 +1321,7 @@ impl CheckerPoolImpl {
-                 {
-                     drop(scope);
+@@ -1455,7 +1541,7 @@ impl CheckerPoolImpl {
                      self.retire_checker(state, &mut guard);
--                    state.checkers[checker_idx].1.store(guard.checker.id, std::sync::atomic::Ordering::Relaxed);
-+                    state.checkers[checker_idx].1.store(guard.checker().id, std::sync::atomic::Ordering::Relaxed);
+                     state.checkers[checker_idx]
+                         .1
+-                        .store(guard.checker.id, std::sync::atomic::Ordering::Relaxed);
++                        .store(guard.checker().id, std::sync::atomic::Ordering::Relaxed);
                      scope = guard.enter();
                      crate::sharedgraph::enter_checker(&guard);
                  }
-@@ -1298,15 +1372,15 @@ impl CheckerPoolImpl {
+@@ -1506,17 +1592,17 @@ impl CheckerPoolImpl {
          {
              let _scope = old.enter();
              // Making the replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
 -            crate::sharedgraph::enter_checker(&old.checker);
 -            let globals = old.checker.get_global_diagnostics();
+-            let cross_file = old.checker.take_cross_file_diagnostics();
 +            crate::sharedgraph::enter_checker(old.checker());
 +            let globals = old.checker_mut().get_global_diagnostics();
++            let cross_file = old.checker_mut().take_cross_file_diagnostics();
              let mut retired = state.retired.lock().unwrap();
              retired.count += 1;
              retired.global_diagnostics.extend(globals);
+             retired.cross_file_diagnostics.extend(cross_file);
 -            retired.symbol_count += u64::from(old.checker.symbol_count);
 -            retired.type_count += u64::from(old.checker.type_count);
 -            retired.instantiation_count += u64::from(old.checker.total_instantiation_count);
@@ -323,7 +339,7 @@ index 9c0aea2c..8c2da4c9 100644
              drop(retired);
              if crate::sharedgraph::debug_regions()
                  && let Some(region) = &old.region
-@@ -1317,12 +1391,12 @@ impl CheckerPoolImpl {
+@@ -1527,12 +1613,12 @@ impl CheckerPoolImpl {
                  eprintln!(
                      "dbg-retire thread={} fork={} types={} chunks={}",
                      std::thread::current().name().unwrap_or("?"),
@@ -339,10 +355,10 @@ index 9c0aea2c..8c2da4c9 100644
          }
          drop(old.region);
      }
-@@ -1811,6 +1885,10 @@ fn inherited_associations(
+@@ -2058,6 +2144,10 @@ fn inherited_associations(
      checker_count: usize,
      previous: &CheckerPoolImpl,
- ) -> Option<Vec<usize>> {
+ ) -> Option<(Vec<usize>, Vec<u32>)> {
 +    assert!(
 +        !previous.released.load(std::sync::atomic::Ordering::Acquire),
 +        "rotor: a program was derived from one whose checkers were released (`release_checkers`)"
@@ -351,24 +367,26 @@ index 9c0aea2c..8c2da4c9 100644
      let reusable = matches!(checker_assignment(), CheckerAssignment::Locality)
          && previous.checker_count == checker_count
 diff --git a/crates/tsrs_compiler/src/lib.rs b/crates/tsrs_compiler/src/lib.rs
-index d809dc56..294f5b93 100644
+index 0f03380e..fd7f2c6d 100644
 --- a/crates/tsrs_compiler/src/lib.rs
 +++ b/crates/tsrs_compiler/src/lib.rs
-@@ -43,7 +43,7 @@ pub use host::{
+@@ -43,8 +43,8 @@ pub use host::{
  pub use program::{
-     CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig, ProgramOptions,
-     SharedProgramData, filter_no_emit_semantic_diagnostics, free_program, free_unshared_program,
--    get_diagnostics_of_any_program, new_program, shared_program_data,
-+    get_diagnostics_of_any_program, new_program, release_checkers, shared_program_data,
-     sort_and_deduplicate_diagnostics, worker_pool,
+     AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig,
+     ProgramOptions, SharedProgramData, filter_no_emit_semantic_diagnostics, free_program,
+-    free_unshared_program, get_diagnostics_of_any_program, new_program, shared_program_data,
+-    sort_and_deduplicate_diagnostics, worker_pool,
++    free_unshared_program, get_diagnostics_of_any_program, new_program, release_checkers,
++    shared_program_data, sort_and_deduplicate_diagnostics, worker_pool,
  };
  pub use program_emit::{
+     EmitOptions, EmitResult, SourceMapEmitResult, WriteFile, WriteFileData, combine_emit_results,
 diff --git a/crates/tsrs_compiler/src/program.rs b/crates/tsrs_compiler/src/program.rs
-index 66e2f39a..017e2099 100644
+index 5a941064..218a4a64 100644
 --- a/crates/tsrs_compiler/src/program.rs
 +++ b/crates/tsrs_compiler/src/program.rs
-@@ -624,6 +624,22 @@ pub fn new_program(opts: ProgramOptions) -> &'static Program {
-     p
+@@ -712,6 +712,22 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
+     Ok(p)
  }
  
 +/// rotor: frees the checkers of `program`'s built-in pool and the regions they allocate in, keeping the program.
@@ -391,10 +409,10 @@ index 66e2f39a..017e2099 100644
  ///
  /// Frees a program made by `new_program` or `update_program` (language server; Go's GC). The caller
 diff --git a/crates/tsrs_core/src/arena.rs b/crates/tsrs_core/src/arena.rs
-index 0033f765..65ee69b7 100644
+index 977c1176..01710d72 100644
 --- a/crates/tsrs_core/src/arena.rs
 +++ b/crates/tsrs_core/src/arena.rs
-@@ -685,6 +685,30 @@ fn poison_mode() -> bool {
+@@ -769,6 +769,34 @@ fn poison_mode() -> bool {
      }
  }
  
@@ -416,7 +434,11 @@ index 0033f765..65ee69b7 100644
 +    if end > first {
 +        // SAFETY: whole pages inside a used range of a freed region, which nothing may use any more.
 +        let rc = unsafe {
-+            libc::mprotect(std::ptr::with_exposed_provenance_mut::<libc::c_void>(first), end - first, libc::PROT_NONE)
++            libc::mprotect(
++                std::ptr::with_exposed_provenance_mut::<libc::c_void>(first),
++                end - first,
++                libc::PROT_NONE,
++            )
 +        };
 +        debug_assert_eq!(rc, 0, "mprotect of a freed region");
 +    }
@@ -425,7 +447,7 @@ index 0033f765..65ee69b7 100644
  /// The free-list class of a block of `size` bytes and alignment `align` at address `addr`, or 0 when such blocks
  /// are not recycled.
  #[inline]
-@@ -1391,6 +1415,8 @@ impl Drop for RegionInner {
+@@ -1545,6 +1573,8 @@ impl Drop for RegionInner {
                          len,
                      );
                  };
