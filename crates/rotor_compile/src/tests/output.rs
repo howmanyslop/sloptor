@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use rotor_rojo::PathTranslator;
 
+use super::packageexports::symlink_dir;
 use super::{Temp, copy_dir, large_stack, set_compiler_options, testdata, write_project};
 use crate::declpaths::apply_text_edits;
 use crate::output::{
@@ -600,19 +601,20 @@ const GONE_OUTPUTS: [&str; 4] = [
 
 const NONE: [&str; 0] = [];
 
-/// Merges `overrides` into the top level of the config at `rel`.
-fn patch_config(temp: &Temp, rel: &str, overrides: &serde_json::Value) {
+/// Merges `overrides` into the top level of `tsconfig.json`.
+fn patch_config(temp: &Temp, overrides: &serde_json::Value) {
 	let mut config: serde_json::Value =
-		serde_json::from_slice(&fs::read(temp.join(rel)).expect("the config reads")).expect("the config parses");
+		serde_json::from_slice(&fs::read(temp.join("tsconfig.json")).expect("the config reads"))
+			.expect("the config parses");
 	let members = config.as_object_mut().expect("the config is an object");
 	for (key, value) in overrides.as_object().expect("the overrides are an object") {
 		members.insert(key.clone(), value.clone());
 	}
-	temp.write(rel, config.to_string());
+	temp.write("tsconfig.json", config.to_string());
 }
 
 fn exclude_gone(temp: &Temp) {
-	patch_config(temp, "tsconfig.json", &serde_json::json!({ "exclude": ["src/old"] }));
+	patch_config(temp, &serde_json::json!({ "exclude": ["src/old"] }));
 }
 
 fn existing<'a>(temp: &Temp, paths: &[&'a str]) -> Vec<&'a str> {
@@ -682,7 +684,7 @@ fn excluding_a_source_removes_its_outputs() {
 			result.owned_outputs
 		);
 
-		patch_config(&temp, "tsconfig.json", &serde_json::json!({ "exclude": [] }));
+		patch_config(&temp, &serde_json::json!({ "exclude": [] }));
 		build(&temp.dir(), &opts);
 		assert_eq!(
 			existing(&temp, &GONE_OUTPUTS),
@@ -906,12 +908,11 @@ fn the_output_record_never_removes_a_file_outside_the_output_directories() {
 	build(&temp.dir(), &ProjectOptions::default());
 	let outside = Temp::new();
 	outside.write("linked.luau", "outside\n");
-	#[cfg(unix)]
-	std::os::unix::fs::symlink(outside.join(""), temp.join("out/link")).expect("the link");
-	#[cfg(windows)]
-	let linked = std::os::windows::fs::symlink_dir(outside.join(""), temp.join("out/link")).is_ok();
-	#[cfg(unix)]
-	let linked = true;
+	let linked = symlink_dir(
+		&outside.join("").to_string_lossy(),
+		&temp.join("out/link").to_string_lossy(),
+	)
+	.is_ok();
 	temp.write("keep.luau", "keep\n");
 	let absolute = outside.join("linked.luau").to_string_lossy().into_owned();
 	temp.write(

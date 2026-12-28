@@ -8,14 +8,17 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rotor_rojo::PathTranslator;
-use rotor_support::{fsutil, gopath, logservice};
+use rotor_rojo::{PathTranslator, canonical_file_name};
+use rotor_support::{gopath, logservice};
 use rotor_tsrs::P;
 use rotor_tsrs::ast::SourceFile;
 use rotor_tsrs::compiler::Program;
 use rotor_tsrs::tsoptions::outputpaths;
 
+use crate::compile::Error;
 use crate::gojson::{self, Value};
+use crate::incremental_manifest::write_incremental_manifest_data;
+use crate::outputwriter::OutputWriter;
 
 /// The record's file name in `outDir`. Rojo syncs `.json` files, and does not sync this extension.
 pub(crate) const OUTPUT_RECORD_FILENAME: &str = "rbxts.outputs.tsbuildinfo";
@@ -33,11 +36,20 @@ pub(crate) enum Emit {
 /// What [`sync_output_record`] did.
 pub(crate) struct OutputSync {
 	/// The absolute paths this tsconfig no longer makes.
-	pub(crate) stale: Vec<String>,
+	stale: Vec<String>,
 	/// Whether a file was removed.
 	pub(crate) removed: bool,
 	/// Whether the record is complete: no removal has to be tried again, and the record is on disk.
 	pub(crate) settled: bool,
+}
+
+impl OutputSync {
+	/// Drops the stale paths from the `outputs` of `writer`.
+	pub(crate) fn drop_stale(&self, writer: &OutputWriter, outputs: &mut BTreeMap<String, String>) {
+		for path in &self.stale {
+			outputs.remove(&writer.output_key(path));
+		}
+	}
 }
 
 /// The paths the program's sources compile to, absolute.
@@ -100,7 +112,7 @@ fn parse_projects(data: &[u8]) -> Option<Projects> {
 		.collect()
 }
 
-fn write_projects(path: &str, projects: &Projects) -> io::Result<()> {
+fn write_projects(path: &str, projects: &Projects) -> Result<(), Error> {
 	let mut entries = gojson::Object::new();
 	for (config, outputs) in projects {
 		entries = entries.raw(
@@ -112,14 +124,7 @@ fn write_projects(path: &str, projects: &Projects) -> io::Result<()> {
 		.raw("version", OUTPUT_RECORD_VERSION)
 		.raw("projects", &entries.finish())
 		.finish();
-	let mut temp = tempfile::Builder::new()
-		.prefix(".outputs-")
-		.suffix(".tmp")
-		.tempfile_in(gopath::dir(path))?;
-	io::Write::write_all(&mut temp, data.as_bytes())?;
-	fsutil::chmod(temp.as_file(), 0o644)?;
-	temp.persist(path).map_err(|error| error.error)?;
-	Ok(())
+	write_incremental_manifest_data(path, &data)
 }
 
 /// The project's output directories, resolved.
@@ -186,19 +191,13 @@ pub(crate) fn sync_output_record(
 	};
 	let out_dir = gopath::clean(&path_translator.out_dir);
 	let relative = |path: &str| {
-		gopath::rel(&out_dir, &gopath::clean(&gopath::from_slash(path)))
+		gopath::rel(&out_dir, &gopath::from_slash(path))
 			.ok()
 			.map(|relative| gopath::to_slash(&relative).into_owned())
 	};
 	let absolute = |path: &str| gopath::join(&[&out_dir, &gopath::from_slash(path)]);
 	let case_sensitive = program.use_case_sensitive_file_names();
-	let identity = |path: &str| {
-		if case_sensitive {
-			path.to_owned()
-		} else {
-			path.to_lowercase()
-		}
-	};
+	let canonical = |path: &str| canonical_file_name(path, case_sensitive);
 	let Some(config) = relative(&program.options().config_file_path) else {
 		return sync;
 	};
@@ -207,7 +206,7 @@ pub(crate) fn sync_output_record(
 	let mut projects = read_projects(&record_path);
 	let config = projects
 		.keys()
-		.find(|recorded| identity(recorded) == identity(&config))
+		.find(|recorded| canonical(recorded) == canonical(&config))
 		.cloned()
 		.unwrap_or(config);
 	let previous = projects.get(&config).cloned();
@@ -222,30 +221,29 @@ pub(crate) fn sync_output_record(
 		}
 	}
 
-	let made: HashSet<String> = current.iter().map(|path| identity(path)).collect();
+	let made: HashSet<String> = current.iter().map(|path| canonical(path)).collect();
 	let stale: Vec<&String> = previous
 		.iter()
 		.flatten()
-		.filter(|path| !made.contains(&identity(path)))
+		.filter(|path| !made.contains(&canonical(path)))
 		.collect();
 	if !stale.is_empty() {
-		let kept: HashSet<String> = projects
+		let kept: HashSet<String> = copied
 			.iter()
-			.filter(|(other, _)| **other != config && Path::new(&absolute(other)).is_file())
-			.flat_map(|(_, outputs)| outputs.iter().map(|path| identity(path)))
+			.copied()
+			.flatten()
+			.map(|path| canonical(path))
 			.chain(
-				copied
+				projects
 					.iter()
-					.copied()
-					.flatten()
-					.filter_map(|path| relative(path))
-					.map(|path| identity(&path)),
+					.filter(|(other, _)| **other != config && Path::new(&absolute(other)).is_file())
+					.flat_map(|(_, outputs)| outputs.iter().map(|path| canonical(&absolute(path)))),
 			)
 			.collect();
 		let roots = OutputRoots::of(program, path_translator);
 		for path in stale {
 			let output = absolute(path);
-			if !kept.contains(&identity(path)) {
+			if !kept.contains(&canonical(&output)) {
 				match roots.remove(&output) {
 					Ok(false) => {}
 					Ok(true) => {
@@ -263,7 +261,7 @@ pub(crate) fn sync_output_record(
 		}
 	}
 
-	if previous.as_ref() != Some(&current) {
+	if previous.unwrap_or_default() != current {
 		projects.insert(config, current);
 		if let Err(error) = write_projects(&record_path, &projects) {
 			sync.settled = false;

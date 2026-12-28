@@ -794,9 +794,7 @@ fn build_after_copy(
 		&[&copy_files_gate.owned_outputs, include_outputs],
 	);
 	let mut current_outputs = writer.current_outputs();
-	for path in &output_sync.stale {
-		current_outputs.remove(&writer.output_key(path));
-	}
+	output_sync.drop_stale(writer, &mut current_outputs);
 	if copy_files_gate.skip_cleanup {
 		// No cleanup ran and nothing was selected: the pre-build index is still valid.
 		prune_missing_outputs(previous_presence, &mut current_outputs);
@@ -1293,9 +1291,7 @@ fn build_declarations_only(
 	let stop_persistence = start_stage(timings, Stage::Persistence);
 	let output_sync = sync_output_record(program, path_translator, source_files, Emit::DeclarationsOnly, &[]);
 	let mut outputs = writer.current_outputs();
-	for path in &output_sync.stale {
-		outputs.remove(&writer.output_key(path));
-	}
+	output_sync.drop_stale(writer, &mut outputs);
 	let presence = writer.new_output_presence_index(outputs.keys());
 	prune_missing_outputs(&presence, &mut outputs);
 	writer.set_current_outputs(outputs.clone());
