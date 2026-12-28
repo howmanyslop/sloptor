@@ -629,6 +629,33 @@ mod tests {
 		}
 
 		#[test]
+		fn build_watch_removes_the_outputs_of_a_newly_excluded_source() {
+			let (_temp, app, _lib) = linked_package_repro();
+			must_write(app.join("src/old/gone.ts"), "export const gone = 1;\n");
+			let events = build_watch(&s(&app));
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "initial buildEnd = {end}");
+			events.next("watching");
+			assert!(app.join("out/old/gone.luau").exists());
+
+			let config = std::fs::read_to_string(app.join("tsconfig.json")).expect("the config reads");
+			must_write(
+				app.join("tsconfig.json"),
+				&config.replacen(
+					r#""include": ["src"]"#,
+					r#""include": ["src"], "exclude": ["src/old"]"#,
+					1,
+				),
+			);
+			events.next("buildStart");
+			let end = events.next("buildEnd");
+			assert!(end["ok"] == true, "buildEnd = {end}");
+			assert!(!app.join("out/old").exists());
+			assert!(app.join("out/main.server.luau").exists());
+		}
+
+		#[test]
 		fn build_watch_sees_linked_package_declaration_changes() {
 			let (_temp, app, lib) = linked_package_repro();
 			let events = build_watch(&s(&app));

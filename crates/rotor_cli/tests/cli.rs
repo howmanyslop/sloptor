@@ -591,6 +591,19 @@ fn clean_removes_outputs_and_never_source() {
 }
 
 #[test]
+fn clean_removes_the_output_record_of_a_build() {
+	let dir = temp();
+	let options = format!(r#"{COMMONJS},"moduleDetection": "force","allowSyntheticDefaultImports": true"#);
+	let project = checkable_project(&dir.path, "", &options);
+	write(&project.join("package.json"), r#"{"name":"@scope/clean"}"#);
+	let got = run(&project, &["build"]);
+	assert_eq!(got.code, 0, "{}{}", got.stdout, got.stderr);
+	assert!(project.join("out/rbxts.outputs.tsbuildinfo").is_file());
+	assert_eq!(run(&project, &["clean"]).code, 0);
+	assert!(!project.join("out").exists());
+}
+
+#[test]
 fn clean_dry_run_and_custom_out_dir() {
 	let dir = temp();
 	clean_project(&dir.path, "out");

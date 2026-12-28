@@ -1,0 +1,274 @@
+//! `<outDir>/rbxts.outputs.tsbuildinfo`: the outputs that belong to each tsconfig that builds into
+//! `outDir`, so a build can remove what its own tsconfig made before and no longer makes.
+//!
+//! `{"version":1,"projects":{"<tsconfig>":["<output>", …]}}`, every path relative to `outDir`.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rotor_rojo::PathTranslator;
+use rotor_support::{fsutil, gopath, logservice};
+use rotor_tsrs::P;
+use rotor_tsrs::ast::SourceFile;
+use rotor_tsrs::compiler::Program;
+use rotor_tsrs::tsoptions::outputpaths;
+
+use crate::gojson::{self, Value};
+
+/// The record's file name in `outDir`. Rojo syncs `.json` files, and does not sync this extension.
+pub(crate) const OUTPUT_RECORD_FILENAME: &str = "rbxts.outputs.tsbuildinfo";
+const OUTPUT_RECORD_VERSION: &str = "1";
+
+type Projects = BTreeMap<String, BTreeSet<String>>;
+
+/// What a build emits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Emit {
+	All,
+	DeclarationsOnly,
+}
+
+/// What [`sync_output_record`] did.
+pub(crate) struct OutputSync {
+	/// The absolute paths this tsconfig no longer makes.
+	pub(crate) stale: Vec<String>,
+	/// Whether a file was removed.
+	pub(crate) removed: bool,
+	/// Whether the record is complete: no removal has to be tried again, and the record is on disk.
+	pub(crate) settled: bool,
+}
+
+/// The paths the program's sources compile to, absolute.
+struct ProgramOutputs {
+	luau: Vec<String>,
+	declarations: Vec<String>,
+}
+
+fn program_outputs(
+	program: &Program,
+	path_translator: &PathTranslator,
+	source_files: &[P<SourceFile>],
+) -> ProgramOutputs {
+	let options = program.options();
+	let mut outputs = ProgramOutputs {
+		luau: Vec::new(),
+		declarations: Vec::new(),
+	};
+	for file in source_files {
+		let luau = path_translator.get_output_path(file.file_name());
+		if options.source_map.is_true() {
+			outputs.luau.push(format!("{luau}.map"));
+		}
+		outputs.luau.push(luau);
+		if options.get_emit_declarations() {
+			let declaration = outputpaths::get_output_declaration_file_name_worker(file.file_name(), &options, program);
+			if options.declaration_map.is_true() {
+				outputs.declarations.push(format!("{declaration}.map"));
+			}
+			outputs.declarations.push(declaration);
+		}
+	}
+	outputs
+}
+
+fn read_projects(path: &str) -> Projects {
+	fs::read(path)
+		.ok()
+		.and_then(|data| parse_projects(&data))
+		.unwrap_or_default()
+}
+
+fn parse_projects(data: &[u8]) -> Option<Projects> {
+	let value = gojson::parse(data).ok()?;
+	if *value.get("version")? != Value::Number(OUTPUT_RECORD_VERSION.to_owned()) {
+		return None;
+	}
+	value
+		.get("projects")?
+		.as_object()?
+		.iter()
+		.map(|(config, outputs)| {
+			let outputs = outputs
+				.as_array()?
+				.iter()
+				.map(|output| output.as_str().map(str::to_owned))
+				.collect::<Option<_>>()?;
+			Some((config.clone(), outputs))
+		})
+		.collect()
+}
+
+fn write_projects(path: &str, projects: &Projects) -> io::Result<()> {
+	let mut entries = gojson::Object::new();
+	for (config, outputs) in projects {
+		entries = entries.raw(
+			config,
+			&gojson::array(outputs.iter().map(|output| gojson::string(output))),
+		);
+	}
+	let data = gojson::Object::new()
+		.raw("version", OUTPUT_RECORD_VERSION)
+		.raw("projects", &entries.finish())
+		.finish();
+	let mut temp = tempfile::Builder::new()
+		.prefix(".outputs-")
+		.suffix(".tmp")
+		.tempfile_in(gopath::dir(path))?;
+	io::Write::write_all(&mut temp, data.as_bytes())?;
+	fsutil::chmod(temp.as_file(), 0o644)?;
+	temp.persist(path).map_err(|error| error.error)?;
+	Ok(())
+}
+
+/// The project's output directories, resolved.
+struct OutputRoots(Vec<PathBuf>);
+
+impl OutputRoots {
+	fn of(program: &Program, path_translator: &PathTranslator) -> Self {
+		let declaration_dir = &program.options().declaration_dir;
+		Self(
+			[&path_translator.out_dir, declaration_dir]
+				.into_iter()
+				.filter_map(|root| fs::canonicalize(root).ok())
+				.collect(),
+		)
+	}
+
+	/// Removes `path` and the directories that this leaves empty. False when there is nothing to
+	/// remove: no such file, a directory, or a path that is outside the output directories.
+	fn remove(&self, path: &str) -> io::Result<bool> {
+		let absent = |error: io::Error| {
+			if error.kind() == io::ErrorKind::PermissionDenied {
+				Err(error)
+			} else {
+				Ok(false)
+			}
+		};
+		let path = Path::new(path);
+		let Some(parent) = path.parent() else {
+			return Ok(false);
+		};
+		let mut parent = match fs::canonicalize(parent) {
+			Ok(parent) => parent,
+			Err(error) => return absent(error),
+		};
+		if !self.0.iter().any(|root| parent.starts_with(root)) {
+			return Ok(false);
+		}
+		match fs::symlink_metadata(path) {
+			Ok(metadata) if metadata.is_dir() => return Ok(false),
+			Ok(_) => {}
+			Err(error) => return absent(error),
+		}
+		fs::remove_file(path)?;
+		while !self.0.contains(&parent) && fs::remove_dir(&parent).is_ok() && parent.pop() {}
+		Ok(true)
+	}
+}
+
+/// Removes the outputs that this tsconfig's entry lists, that the program no longer makes, and
+/// that no other existing tsconfig's entry lists. Then records what the program makes now.
+///
+/// `copied` holds the files this build copied, which stay.
+pub(crate) fn sync_output_record(
+	program: &Program,
+	path_translator: &PathTranslator,
+	source_files: &[P<SourceFile>],
+	emit: Emit,
+	copied: &[&[String]],
+) -> OutputSync {
+	let mut sync = OutputSync {
+		stale: Vec::new(),
+		removed: false,
+		settled: true,
+	};
+	let out_dir = gopath::clean(&path_translator.out_dir);
+	let relative = |path: &str| {
+		gopath::rel(&out_dir, &gopath::clean(&gopath::from_slash(path)))
+			.ok()
+			.map(|relative| gopath::to_slash(&relative).into_owned())
+	};
+	let absolute = |path: &str| gopath::join(&[&out_dir, &gopath::from_slash(path)]);
+	let case_sensitive = program.use_case_sensitive_file_names();
+	let identity = |path: &str| {
+		if case_sensitive {
+			path.to_owned()
+		} else {
+			path.to_lowercase()
+		}
+	};
+	let Some(config) = relative(&program.options().config_file_path) else {
+		return sync;
+	};
+
+	let record_path = gopath::join(&[&out_dir, OUTPUT_RECORD_FILENAME]);
+	let mut projects = read_projects(&record_path);
+	let config = projects
+		.keys()
+		.find(|recorded| identity(recorded) == identity(&config))
+		.cloned()
+		.unwrap_or(config);
+	let previous = projects.get(&config).cloned();
+	let outputs = program_outputs(program, path_translator, source_files);
+	let mut current: BTreeSet<String> = outputs.declarations.iter().filter_map(|path| relative(path)).collect();
+	let luau = outputs.luau.iter().filter_map(|path| relative(path));
+	match emit {
+		Emit::All => current.extend(luau),
+		// This build made no Luau, so only the Luau that an earlier build made is this tsconfig's.
+		Emit::DeclarationsOnly => {
+			current.extend(luau.filter(|path| previous.as_ref().is_some_and(|previous| previous.contains(path))));
+		}
+	}
+
+	let made: HashSet<String> = current.iter().map(|path| identity(path)).collect();
+	let stale: Vec<&String> = previous
+		.iter()
+		.flatten()
+		.filter(|path| !made.contains(&identity(path)))
+		.collect();
+	if !stale.is_empty() {
+		let kept: HashSet<String> = projects
+			.iter()
+			.filter(|(other, _)| **other != config && Path::new(&absolute(other)).is_file())
+			.flat_map(|(_, outputs)| outputs.iter().map(|path| identity(path)))
+			.chain(
+				copied
+					.iter()
+					.copied()
+					.flatten()
+					.filter_map(|path| relative(path))
+					.map(|path| identity(&path)),
+			)
+			.collect();
+		let roots = OutputRoots::of(program, path_translator);
+		for path in stale {
+			let output = absolute(path);
+			if !kept.contains(&identity(path)) {
+				match roots.remove(&output) {
+					Ok(false) => {}
+					Ok(true) => {
+						sync.removed = true;
+						logservice::write_line_if_verbose(&[&format!("remove {output}")]);
+					}
+					Err(error) => {
+						sync.settled = false;
+						current.insert(path.clone());
+						logservice::write_line_if_verbose(&[&format!("cannot remove {output}: {error}")]);
+					}
+				}
+			}
+			sync.stale.push(output);
+		}
+	}
+
+	if previous.as_ref() != Some(&current) {
+		projects.insert(config, current);
+		if let Err(error) = write_projects(&record_path, &projects) {
+			sync.settled = false;
+			logservice::write_line_if_verbose(&[&format!("cannot write {record_path}: {error}")]);
+		}
+	}
+	sync
+}
