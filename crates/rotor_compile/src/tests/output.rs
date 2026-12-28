@@ -886,6 +886,60 @@ fn a_hand_written_module_that_replaces_a_source_in_place_stays() {
 	}
 }
 
+/// A config that builds `include` from `src/old` to `out/old`, inside the `out` of the others.
+fn write_nested_config(temp: &Temp, name: &str, include: &[&str]) -> ProjectOptions {
+	let opts = write_shared_config(temp, name, include);
+	set_compiler_options(
+		&temp.join(&format!("{name}.json")),
+		&serde_json::json!({
+			"rootDir": "src/old",
+			"outDir": "out/old",
+			"tsBuildInfoFile": format!("out/old/{name}.tsbuildinfo"),
+		}),
+	);
+	opts
+}
+
+#[test]
+fn a_source_that_moves_to_a_nested_out_dir_keeps_its_outputs() {
+	let temp = excludable_project(false);
+	temp.write("src/old/stay.ts", "export const stay = 1;\n");
+	let outer = write_shared_config(&temp, "a", &["src/main.ts", "src/old/gone.ts"]);
+	let nested = write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+
+	write_shared_config(&temp, "a", &["src/main.ts"]);
+	write_nested_config(&temp, "b", &["src/old"]);
+	build(&temp.dir(), &nested);
+	build(&temp.dir(), &outer);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &nested);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "the new owner dropped it");
+}
+
+#[test]
+fn a_source_that_moves_from_a_nested_out_dir_keeps_its_outputs() {
+	let temp = excludable_project(false);
+	temp.write("src/old/stay.ts", "export const stay = 1;\n");
+	let outer = write_shared_config(&temp, "a", &["src/main.ts"]);
+	let nested = write_nested_config(&temp, "b", &["src/old"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+
+	write_shared_config(&temp, "a", &["src/main.ts", "src/old/gone.ts"]);
+	write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	write_shared_config(&temp, "a", &["src/main.ts"]);
+	build(&temp.dir(), &outer);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "the new owner dropped it");
+}
+
 #[test]
 fn a_declaration_only_build_keeps_the_luau_of_program_sources() {
 	let temp = excludable_project(true);

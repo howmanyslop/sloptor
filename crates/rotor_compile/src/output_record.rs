@@ -3,7 +3,7 @@
 //!
 //! `{"version":1,"projects":{"<tsconfig>":["<output>", …]}}`, every path relative to `outDir`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -141,6 +141,20 @@ fn program_inputs(program: &Program, path_translator: &PathTranslator) -> Vec<St
 	inputs
 }
 
+/// The outputs, absolute and canonical, that the record in `dir` lists for existing tsconfigs other
+/// than `config`.
+fn outputs_of_other_configs(dir: &str, config: &str, case_sensitive: bool) -> HashSet<String> {
+	let canonical = |path: &str| canonical_file_name(&gopath::join(&[dir, path]), case_sensitive);
+	read_projects(&gopath::join(&[dir, OUTPUT_RECORD_FILENAME]))
+		.iter()
+		.filter(|(other, _)| {
+			canonical(other) != canonical_file_name(config, case_sensitive)
+				&& Path::new(&gopath::join(&[dir, other])).is_file()
+		})
+		.flat_map(|(_, outputs)| outputs.iter().map(|path| canonical(path)))
+		.collect()
+}
+
 /// Removes `path` and the directories that this leaves empty. False when there is nothing to
 /// remove: no such file, a directory, or a path that is outside `out_dir`.
 fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
@@ -173,7 +187,8 @@ fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
 }
 
 /// Removes the outputs that this tsconfig's entry lists, that the program no longer makes or
-/// reads, and that no other existing tsconfig's entry lists. Then records what the program makes now.
+/// reads, and that no other existing tsconfig's entry lists, in the record of `outDir` or of another
+/// directory above the output. Then records what the program makes now in `outDir`.
 ///
 /// `copied` holds the files this build copied, which stay.
 pub(crate) fn sync_output_record(
@@ -232,16 +247,22 @@ pub(crate) fn sync_output_record(
 			.iter()
 			.chain(copied.iter().copied().flatten())
 			.map(|path| canonical(path))
-			.chain(
-				projects
-					.iter()
-					.filter(|(other, _)| **other != config && Path::new(&absolute(other)).is_file())
-					.flat_map(|(_, outputs)| outputs.iter().map(|path| canonical(&absolute(path)))),
-			)
 			.collect();
+		let config_path = absolute(&config);
+		let mut others: HashMap<String, HashSet<String>> = HashMap::new();
+		let mut other_config_makes = |output: &str| {
+			let file = canonical(output);
+			Path::new(output).ancestors().skip(1).any(|dir| {
+				let dir = dir.to_string_lossy();
+				others
+					.entry(dir.to_string())
+					.or_insert_with(|| outputs_of_other_configs(&dir, &config_path, case_sensitive))
+					.contains(&file)
+			})
+		};
 		for path in stale {
 			let output = absolute(path);
-			if !kept.contains(&canonical(&output)) {
+			if !kept.contains(&canonical(&output)) && !other_config_makes(&output) {
 				match remove_output(&out_dir, &output) {
 					Ok(false) => {}
 					Ok(true) => {
