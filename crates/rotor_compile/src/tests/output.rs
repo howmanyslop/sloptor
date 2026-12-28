@@ -845,6 +845,48 @@ fn a_declaration_dir_outside_the_out_dir_keeps_its_files() {
 }
 
 #[test]
+fn a_hand_written_module_that_replaces_a_source_in_place_stays() {
+	for emit_declaration_only in [false, true] {
+		let temp = excludable_project(true);
+		set_compiler_options(
+			&temp.join("tsconfig.json"),
+			&serde_json::json!({ "outDir": "src", "tsBuildInfoFile": "cache.tsbuildinfo" }),
+		);
+		patch_config(&temp, &serde_json::json!({ "exclude": [] }));
+		temp.write("src/util.ts", "export const util = 1;\n");
+		temp.write(
+			"src/main.ts",
+			"import { util } from \"./util\";\nexport const main = util;\n",
+		);
+		build(&temp.dir(), &ProjectOptions::default());
+		let module = [
+			("src/util.d.ts", "export declare const util: number;\n// by hand\n"),
+			("src/util.luau", "return { util = 2 }\n"),
+		];
+		for (path, _) in module {
+			assert!(temp.join(path).exists(), "{path} is not an output");
+		}
+
+		fs::remove_file(temp.join("src/util.ts")).expect("the source deletes");
+		for (path, text) in module {
+			temp.write(path, text);
+		}
+		let opts = ProjectOptions {
+			emit_declaration_only,
+			..ProjectOptions::default()
+		};
+		build(&temp.dir(), &opts);
+		for (path, text) in module {
+			assert_eq!(
+				fs::read_to_string(temp.join(path)).ok().as_deref(),
+				Some(text),
+				"{path}, declarations only {emit_declaration_only}"
+			);
+		}
+	}
+}
+
+#[test]
 fn a_declaration_only_build_keeps_the_luau_of_program_sources() {
 	let temp = excludable_project(true);
 	build(&temp.dir(), &ProjectOptions::default());

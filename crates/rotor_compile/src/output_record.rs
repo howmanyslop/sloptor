@@ -127,6 +127,20 @@ fn write_projects(path: &str, projects: &Projects) -> Result<(), Error> {
 	write_incremental_manifest_data(path, &data)
 }
 
+/// The files the program reads: its sources, and the Luau module beside each declaration file.
+fn program_inputs(program: &Program, path_translator: &PathTranslator) -> Vec<String> {
+	let mut inputs = Vec::new();
+	for file in program.source_files() {
+		let name = file.file_name();
+		if let Some(stem) = name.strip_suffix(".d.ts") {
+			let module = path_translator.get_output_path(&format!("{stem}.ts"));
+			inputs.push(gopath::join(&[&gopath::dir(name), &gopath::base(&module)]));
+		}
+		inputs.push(name.to_owned());
+	}
+	inputs
+}
+
 /// Removes `path` and the directories that this leaves empty. False when there is nothing to
 /// remove: no such file, a directory, or a path that is outside `out_dir`.
 fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
@@ -158,8 +172,8 @@ fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
 	Ok(true)
 }
 
-/// Removes the outputs that this tsconfig's entry lists, that the program no longer makes, and
-/// that no other existing tsconfig's entry lists. Then records what the program makes now.
+/// Removes the outputs that this tsconfig's entry lists, that the program no longer makes or
+/// reads, and that no other existing tsconfig's entry lists. Then records what the program makes now.
 ///
 /// `copied` holds the files this build copied, which stay.
 pub(crate) fn sync_output_record(
@@ -214,10 +228,9 @@ pub(crate) fn sync_output_record(
 		.filter(|path| !made.contains(&canonical(path)))
 		.collect();
 	if !stale.is_empty() {
-		let kept: HashSet<String> = copied
+		let kept: HashSet<String> = program_inputs(program, path_translator)
 			.iter()
-			.copied()
-			.flatten()
+			.chain(copied.iter().copied().flatten())
 			.map(|path| canonical(path))
 			.chain(
 				projects
