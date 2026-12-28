@@ -403,7 +403,7 @@ Successful builds may leave these generated or cached files, which are build sta
 | `.luau.map`                 | Adjacent Luau source map when `sourceMap` is on                                                                  |
 | `*.rbxtsc.tsbuildinfo`      | Sloptor incremental build state, with `.rbxtsc` inserted before `.tsbuildinfo` to avoid collisions               |
 
-After a successful emit, a build removes the outputs of sources that left the program, such as a source that a new `exclude` drops. An excluded source that the program still imports keeps its output. Outputs that were stale before sloptor kept a record stay until you run `sloptor clean`.
+After a successful emit, a build removes the outputs of sources that left the program, such as a source that a new `exclude` drops. An excluded source that the program still imports keeps its output. This removal covers `outDir` only, so declarations in a `declarationDir` outside it stay. Outputs that were stale before sloptor kept a record stay until you run `sloptor clean`.
 
 roblox-ts removes every file in `outDir` that the project doesn't make. When the source is still on disk, sloptor removes only what the same tsconfig made before, so two tsconfigs can share one `outDir`.
 

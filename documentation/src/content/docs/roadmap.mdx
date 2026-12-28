@@ -171,11 +171,12 @@ schema and help must describe the fork behavior without presenting upstream-only
 diagnostic names or cache layouts as sloptor contracts.
 
 The project layer also publishes these generated build-state paths: `rbxts.copyfiles.json`
-and `rbxts.outputs.tsbuildinfo` in `outDir`, the fork-compatible `rbxts.rojocache.json` name that cleanup protects,
-`.rotor/cache/rojo/` for sloptor's hashed resolver state, adjacent `.luau.map` files when
-source maps are enabled, and `*.rbxtsc.tsbuildinfo` for sloptor incremental state. The docs
-describe `RBXTSC_WRITE_CONCURRENCY`, `ROTOR_WRITE_WORKERS`, and `UV_THREADPOOL_SIZE` as
-tuning and cleanup controls, not tsconfig options.
+and `rbxts.outputs.tsbuildinfo` in `outDir`, the fork-compatible `rbxts.rojocache.json`
+name that cleanup protects, `.rotor/cache/rojo/` for sloptor's hashed resolver state,
+adjacent `.luau.map` files when source maps are enabled, and `*.rbxtsc.tsbuildinfo` for
+sloptor incremental state. The docs describe `RBXTSC_WRITE_CONCURRENCY`,
+`ROTOR_WRITE_WORKERS`, and `UV_THREADPOOL_SIZE` as tuning and cleanup controls, not
+tsconfig options.
 
 ## Phase 5, conformance ✅
 
