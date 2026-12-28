@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rotor_rojo::{PathTranslator, canonical_file_name};
 use rotor_support::{gopath, logservice};
@@ -127,50 +127,35 @@ fn write_projects(path: &str, projects: &Projects) -> Result<(), Error> {
 	write_incremental_manifest_data(path, &data)
 }
 
-/// The project's output directories, resolved.
-struct OutputRoots(Vec<PathBuf>);
-
-impl OutputRoots {
-	fn of(program: &Program, path_translator: &PathTranslator) -> Self {
-		let declaration_dir = &program.options().declaration_dir;
-		Self(
-			[&path_translator.out_dir, declaration_dir]
-				.into_iter()
-				.filter_map(|root| fs::canonicalize(root).ok())
-				.collect(),
-		)
-	}
-
-	/// Removes `path` and the directories that this leaves empty. False when there is nothing to
-	/// remove: no such file, a directory, or a path that is outside the output directories.
-	fn remove(&self, path: &str) -> io::Result<bool> {
-		let absent = |error: io::Error| {
-			if error.kind() == io::ErrorKind::PermissionDenied {
-				Err(error)
-			} else {
-				Ok(false)
-			}
-		};
-		let path = Path::new(path);
-		let Some(parent) = path.parent() else {
-			return Ok(false);
-		};
-		let mut parent = match fs::canonicalize(parent) {
-			Ok(parent) => parent,
-			Err(error) => return absent(error),
-		};
-		if !self.0.iter().any(|root| parent.starts_with(root)) {
-			return Ok(false);
+/// Removes `path` and the directories that this leaves empty. False when there is nothing to
+/// remove: no such file, a directory, or a path that is outside `out_dir`.
+fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
+	let absent = |error: io::Error| {
+		if error.kind() == io::ErrorKind::PermissionDenied {
+			Err(error)
+		} else {
+			Ok(false)
 		}
-		match fs::symlink_metadata(path) {
-			Ok(metadata) if metadata.is_dir() => return Ok(false),
-			Ok(_) => {}
-			Err(error) => return absent(error),
-		}
-		fs::remove_file(path)?;
-		while !self.0.contains(&parent) && fs::remove_dir(&parent).is_ok() && parent.pop() {}
-		Ok(true)
+	};
+	let path = Path::new(path);
+	let Some(parent) = path.parent() else {
+		return Ok(false);
+	};
+	let (root, mut parent) = match (fs::canonicalize(out_dir), fs::canonicalize(parent)) {
+		(Ok(root), Ok(parent)) => (root, parent),
+		(Err(error), _) | (_, Err(error)) => return absent(error),
+	};
+	if !parent.starts_with(&root) {
+		return Ok(false);
 	}
+	match fs::symlink_metadata(path) {
+		Ok(metadata) if metadata.is_dir() => return Ok(false),
+		Ok(_) => {}
+		Err(error) => return absent(error),
+	}
+	fs::remove_file(path)?;
+	while parent != root && fs::remove_dir(&parent).is_ok() && parent.pop() {}
+	Ok(true)
 }
 
 /// Removes the outputs that this tsconfig's entry lists, that the program no longer makes, and
@@ -195,6 +180,7 @@ pub(crate) fn sync_output_record(
 			.ok()
 			.map(|relative| gopath::to_slash(&relative).into_owned())
 	};
+	let inside = |path: &String| relative(path).filter(|relative| gopath::is_local(relative));
 	let absolute = |path: &str| gopath::join(&[&out_dir, &gopath::from_slash(path)]);
 	let case_sensitive = program.use_case_sensitive_file_names();
 	let canonical = |path: &str| canonical_file_name(path, case_sensitive);
@@ -211,8 +197,8 @@ pub(crate) fn sync_output_record(
 		.unwrap_or(config);
 	let previous = projects.get(&config).cloned();
 	let outputs = program_outputs(program, path_translator, source_files);
-	let mut current: BTreeSet<String> = outputs.declarations.iter().filter_map(|path| relative(path)).collect();
-	let luau = outputs.luau.iter().filter_map(|path| relative(path));
+	let mut current: BTreeSet<String> = outputs.declarations.iter().filter_map(inside).collect();
+	let luau = outputs.luau.iter().filter_map(inside);
 	match emit {
 		Emit::All => current.extend(luau),
 		// This build made no Luau, so only the Luau that an earlier build made is this tsconfig's.
@@ -240,11 +226,10 @@ pub(crate) fn sync_output_record(
 					.flat_map(|(_, outputs)| outputs.iter().map(|path| canonical(&absolute(path)))),
 			)
 			.collect();
-		let roots = OutputRoots::of(program, path_translator);
 		for path in stale {
 			let output = absolute(path);
 			if !kept.contains(&canonical(&output)) {
-				match roots.remove(&output) {
+				match remove_output(&out_dir, &output) {
 					Ok(false) => {}
 					Ok(true) => {
 						sync.removed = true;

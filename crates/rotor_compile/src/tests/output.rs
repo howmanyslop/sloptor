@@ -804,15 +804,44 @@ fn excluding_a_source_removes_its_declarations_from_the_declaration_dir() {
 	let temp = excludable_project(true);
 	set_compiler_options(
 		&temp.join("tsconfig.json"),
-		&serde_json::json!({ "declarationDir": "types" }),
+		&serde_json::json!({ "declarationDir": "out/types" }),
 	);
 	build(&temp.dir(), &ProjectOptions::default());
-	assert!(temp.join("types/old/gone.d.ts").exists());
+	assert!(temp.join("out/types/old/gone.d.ts").exists());
 	exclude_gone(&temp);
 	build(&temp.dir(), &ProjectOptions::default());
-	assert!(!temp.join("types/old").exists());
+	assert!(!temp.join("out/types/old").exists());
 	assert!(!temp.join("out/old").exists());
-	assert!(temp.join("types/main.d.ts.map").exists());
+	assert!(temp.join("out/types/main.d.ts.map").exists());
+}
+
+#[test]
+fn a_declaration_dir_outside_the_out_dir_keeps_its_files() {
+	let temp = excludable_project(false);
+	let configs = ["a", "b"].map(|name| {
+		let opts = write_shared_config(&temp, name, &["src/main.ts", "src/old"]);
+		set_compiler_options(
+			&temp.join(&format!("{name}.json")),
+			&serde_json::json!({
+				"outDir": format!("out-{name}"),
+				"declarationDir": "types",
+				"tsBuildInfoFile": format!("out-{name}/cache.tsbuildinfo"),
+			}),
+		);
+		opts
+	});
+	for opts in &configs {
+		build(&temp.dir(), opts);
+	}
+	let declarations = ["types/old/gone.d.ts", "types/old/gone.d.ts.map"];
+	assert_eq!(existing(&temp, &declarations), declarations);
+
+	let config = fs::read_to_string(temp.join("a.json")).expect("the config reads");
+	temp.write("a.json", config.replace(r#","src/old""#, ""));
+	build(&temp.dir(), &configs[0]);
+	assert!(!temp.join("out-a/old").exists());
+	assert!(temp.join("out-b/old/gone.luau").exists());
+	assert_eq!(existing(&temp, &declarations), declarations);
 }
 
 #[test]
