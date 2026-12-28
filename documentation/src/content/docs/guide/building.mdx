@@ -384,7 +384,7 @@ Use `"$schema": "./rbxts-tsconfig.schema.json"` in `tsconfig.json`. The `rbxts` 
 - `--emitDeclarationOnly` applies to the solution build, and you can't watch it.
 - `--build --watch` watches the extends chain and Rojo topology of the solution's tsconfig. It invalidates dependent projects when a referenced project changes.
 
-With `compilerOptions.sourceMap: true`, sloptor writes an adjacent `.luau.map` for each Luau output. The `sourcesContent` of the map is the original pre-transformer TypeScript. Source-map files don't count as emitted Luau files. Sloptor keeps declaration maps while their corresponding source exists.
+With `compilerOptions.sourceMap: true`, sloptor writes an adjacent `.luau.map` for each Luau output. The `sourcesContent` of the map is the original pre-transformer TypeScript. Source-map files don't count as emitted Luau files. Sloptor keeps declaration maps while their corresponding source is in the program.
 
 External transformer plugins remain compatible with the `compilerOptions.plugins` shape of the fork and run through sloptor's Node sidecar. `before` transformers run before `after` transformers. Sloptor doesn't support custom `afterDeclarations` transformers. It warns about them and skips them. Declaration emit and declaration maps run natively. A plugin's `shouldTransformSourceFile` hook can skip a file, and plugin loading errors are build diagnostics. Builds that resolve external plugins need Node.js and the project's own `typescript` package. Native `[flamework]` builds don't need Node.js.
 
@@ -394,13 +394,18 @@ On an incremental rebuild, sloptor narrows the sidecar's `LanguageService` root 
 
 Successful builds may leave these generated or cached files, which are build state and not source files:
 
-| File or directory      | Purpose                                                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `rbxts.copyfiles.json` | `outDir` copy-files gate manifest, which lets an unchanged build skip cleanup and copy work                      |
-| `rbxts.rojocache.json` | Fork-compatible Rojo cache name protected from cleanup. Sloptor's active hashed cache is in `.rotor/cache/rojo/` |
-| `.rotor/cache/rojo/`   | Sloptor's hashed Rojo resolver cache directory                                                                   |
-| `.luau.map`            | Adjacent Luau source map when `sourceMap` is on                                                                  |
-| `*.rbxtsc.tsbuildinfo` | Sloptor incremental build state, with `.rbxtsc` inserted before `.tsbuildinfo` to avoid collisions               |
+| File or directory           | Purpose                                                                                                          |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `rbxts.copyfiles.json`      | `outDir` copy-files gate manifest, which lets an unchanged build skip cleanup and copy work                      |
+| `rbxts.outputs.tsbuildinfo` | `outDir` record of the outputs that belong to each tsconfig, which lets a build remove what it no longer makes   |
+| `rbxts.rojocache.json`      | Fork-compatible Rojo cache name protected from cleanup. Sloptor's active hashed cache is in `.rotor/cache/rojo/` |
+| `.rotor/cache/rojo/`        | Sloptor's hashed Rojo resolver cache directory                                                                   |
+| `.luau.map`                 | Adjacent Luau source map when `sourceMap` is on                                                                  |
+| `*.rbxtsc.tsbuildinfo`      | Sloptor incremental build state, with `.rbxtsc` inserted before `.tsbuildinfo` to avoid collisions               |
+
+After a successful emit, a build removes the outputs of sources that left the program, such as a source that a new `exclude` drops. An excluded source that the program still imports keeps its output. Outputs that were stale before sloptor kept a record stay until you run `sloptor clean`.
+
+roblox-ts removes every file in `outDir` that the project doesn't make. When the source is still on disk, sloptor removes only what the same tsconfig made before, so two tsconfigs can share one `outDir`.
 
 ## Incremental rebuild selection
 
