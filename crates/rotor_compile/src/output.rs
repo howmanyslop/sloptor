@@ -40,6 +40,7 @@ use crate::incremental_signature::{
 	unrecorded_input_paths,
 };
 use crate::macrodecl::source_uses_macros;
+use crate::output_record::{Emit, sync_output_record};
 use crate::outputwriter::OutputWriter;
 use crate::outputwriter::WriteOutcome;
 use crate::package_layout::prepare_package_layout;
@@ -335,6 +336,8 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 		return build_declarations_only(
 			&dir,
 			program,
+			&path_translator,
+			&source_files,
 			&opts,
 			&writer,
 			previous_manifest.as_ref(),
@@ -783,7 +786,15 @@ fn build_after_copy(
 			}
 		}
 	}
+	let output_sync = sync_output_record(
+		original_program,
+		path_translator,
+		source_files,
+		Emit::All,
+		&[&copy_files_gate.owned_outputs, include_outputs],
+	);
 	let mut current_outputs = writer.current_outputs();
+	output_sync.drop_stale(writer, &mut current_outputs);
 	if copy_files_gate.skip_cleanup {
 		// No cleanup ran and nothing was selected: the pre-build index is still valid.
 		prune_missing_outputs(previous_presence, &mut current_outputs);
@@ -798,8 +809,8 @@ fn build_after_copy(
 	// rotor-rs: a build that wrote outputs refreshes, when it persists (after every project of a
 	// solution wrote), the Rojo cache entries those writes invalidated, so the next build loads
 	// them from disk (`RojoResolverCache::refresh`).
-	let refresh_rojo_cache =
-		!(selected_files.is_empty() && copy_files_gate.skip_cleanup && copy_files_gate.skip_copy_files);
+	let refresh_rojo_cache = output_sync.removed
+		|| !(selected_files.is_empty() && copy_files_gate.skip_cleanup && copy_files_gate.skip_copy_files);
 	if refresh_rojo_cache && let Some(cache) = &opts.compile_cache {
 		cache.note_project_wrote();
 	}
@@ -827,6 +838,7 @@ fn build_after_copy(
 		..crate::copyfilesgate::CopyFilesGateOutputs::default()
 	};
 	let fast_noop_eligible = incremental
+		&& output_sync.settled
 		&& opts.overlays.is_empty()
 		&& !opts.emit_declaration_only
 		&& opts.census.is_none()
@@ -1230,9 +1242,12 @@ fn write_compiled_outputs(
 }
 
 /// The `emitDeclarationOnly` route of `BuildProjectWithOptions`.
+#[expect(clippy::too_many_arguments, reason = "the build's state, passed by reference")]
 fn build_declarations_only(
 	dir: &str,
 	program: &'static Program,
+	path_translator: &PathTranslator,
+	source_files: &[P<SourceFile>],
 	opts: &ProjectOptions,
 	writer: &OutputWriter,
 	previous_manifest: Option<&IncrementalManifest>,
@@ -1274,7 +1289,9 @@ fn build_declarations_only(
 		timings.set_hash_skips(writer.hash_skip_count());
 	}
 	let stop_persistence = start_stage(timings, Stage::Persistence);
+	let output_sync = sync_output_record(program, path_translator, source_files, Emit::DeclarationsOnly, &[]);
 	let mut outputs = writer.current_outputs();
+	output_sync.drop_stale(writer, &mut outputs);
 	let presence = writer.new_output_presence_index(outputs.keys());
 	prune_missing_outputs(&presence, &mut outputs);
 	writer.set_current_outputs(outputs.clone());

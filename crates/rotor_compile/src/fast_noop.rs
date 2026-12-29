@@ -27,6 +27,7 @@ use crate::incremental_manifest::IncrementalManifest;
 use crate::input_stamps::decode_hex as decode_hex_sha256;
 use crate::macro_inputs::collect_macro_inputs;
 use crate::output::{BuildFailure, BuildResult};
+use crate::output_record::OUTPUT_RECORD_FILENAME;
 use crate::output_stamps::FileStamp;
 use crate::package_layout::hex_sha256;
 use crate::parallelwrite::write_workers;
@@ -34,7 +35,7 @@ use crate::project::{ProjectOptions, resolve_include_path};
 use crate::rbxts_options::RbxtsOptions;
 
 const MAGIC: &[u8; 8] = b"SLOPNOOP";
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
 const KIND_INPUT: u8 = 0;
 const KIND_OUTPUT: u8 = 1;
@@ -1121,6 +1122,11 @@ pub(crate) fn write_fast_noop_snapshot(capture: &FastNoopCapture<'_>) {
 		}
 	}
 
+	let output_record_path = gopath::join(&[&capture.path_translator.out_dir, OUTPUT_RECORD_FILENAME]);
+	if !record_output(&mut file_map, &output_record_path, sha256_file(&output_record_path)) {
+		return;
+	}
+
 	// 3. All input files in the incremental manifest (skip synthetic in-memory files).
 	let config_dir = gopath::dir(&native_config);
 	let env_synthetic = gopath::clean(&gopath::join(&[&config_dir, rotor_tsrs::project::ENV_DECL_FILE_NAME]));
@@ -1501,6 +1507,45 @@ mod tests {
 		// 6. Creating rotor.toml invalidates fast-noop.
 		temp.write("rotor.toml", "# empty\n");
 		assert!(try_fast_noop_project(&dir, &opts).is_none());
+	}
+
+	#[test]
+	fn fast_noop_needs_the_output_record() {
+		let temp = crate::tests::write_project(
+			"fast-noop-record",
+			r#"{"name":"fast-noop-record","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#,
+		);
+		crate::tests::output::enable_incremental_builds(&temp);
+		temp.write("src/old/gone.ts", "export const gone = 1;\n");
+		let dir = temp.dir();
+		let opts = ProjectOptions::default();
+		crate::tests::output::try_build_settled(&dir, &opts).expect("seed build");
+		crate::tests::output::try_build_settled(&dir, &opts).expect("settling build");
+		assert!(try_fast_noop_project(&dir, &opts).is_some());
+
+		// The state an older version leaves: its snapshot format, and no record.
+		let config_path = gopath::to_slash(&temp.join("tsconfig.json").to_string_lossy()).into_owned();
+		let snapshot = cache_path(&gopath::to_slash(&dir), &config_path);
+		let mut bytes = fs::read(&snapshot).expect("the snapshot reads");
+		bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+		fs::write(&snapshot, bytes).expect("the snapshot writes");
+		assert!(try_fast_noop_project(&dir, &opts).is_none(), "an older format");
+
+		crate::tests::output::try_build_settled(&dir, &opts).expect("rebuild after the format change");
+		assert!(try_fast_noop_project(&dir, &opts).is_some());
+		let record = temp.join("out").join(crate::output_record::OUTPUT_RECORD_FILENAME);
+		fs::remove_file(&record).expect("the record deletes");
+		assert!(try_fast_noop_project(&dir, &opts).is_none(), "no record");
+
+		crate::tests::output::try_build_settled(&dir, &opts).expect("the upgrade build");
+		assert!(record.exists());
+		let config = fs::read_to_string(temp.join("tsconfig.json")).expect("the config reads");
+		temp.write(
+			"tsconfig.json",
+			config.replacen("\"include\"", "\"exclude\": [\"src/old\"],\n\t\"include\"", 1),
+		);
+		crate::tests::output::try_build_settled(&dir, &opts).expect("the exclude build");
+		assert!(!temp.join("out/old").exists());
 	}
 
 	#[test]

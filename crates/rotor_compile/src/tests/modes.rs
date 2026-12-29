@@ -44,6 +44,11 @@ fn manifests_are_0644_whatever_the_umask() {
 		0o644,
 		"copy-files manifest"
 	);
+	assert_eq!(
+		mode(&temp.join("out/rbxts.outputs.tsbuildinfo")),
+		0o644,
+		"output record"
+	);
 }
 
 #[test]

@@ -251,6 +251,30 @@ fn tsconfig_chain_reload_cleans_stale_lua_extension() {
 	assert!(!Path::new(&old_output).exists(), "old extension output still exists");
 }
 
+#[test]
+fn an_exclude_added_during_a_solution_watch_removes_the_outputs() {
+	let temp = Temp::new();
+	let root = temp.dir();
+	let child_dir = join(&root, &["child"]);
+	let root_config = join(&root, &["tsconfig.json"]);
+	let child_config = join(&child_dir, &["tsconfig.json"]);
+	write_solution_config(&root, "tsconfig.json", &["./child"], true);
+	write_buildable_solution_project(&child_dir);
+	write_solution_file(&child_dir, "src/old/gone.ts", "export const gone = 1;\n");
+	let mut coordinator = new_coordinator(&root_config, &ProjectOptions::default());
+	large_stack(|| drain(&mut coordinator, "initial Drain"));
+	let output = join(&child_dir, &["out", "old", "gone.luau"]);
+	assert!(Path::new(&output).exists(), "initial output");
+	extend_config(&child_config, r#"{"exclude":["src/old"],"#);
+	coordinator
+		.reload(&root_config, &ProjectOptions::default())
+		.unwrap_or_else(|error| panic!("Reload: {error}"));
+	coordinator.invalidate(&[child_config]);
+	large_stack(|| drain(&mut coordinator, "reloaded Drain"));
+	assert!(!Path::new(&output).exists(), "the excluded output is left");
+	assert!(Path::new(&join(&child_dir, &["out", "main.luau"])).exists());
+}
+
 /// Copies an asset through `drain_assets`, then deletes it the same way.
 fn assert_asset_round_trip(coordinator: &mut SolutionCoordinator, config: &str, asset: &str, output: &str, text: &str) {
 	std::fs::write(asset, text).expect("write");
