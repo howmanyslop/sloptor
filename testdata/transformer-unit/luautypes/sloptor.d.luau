@@ -28,6 +28,8 @@ declare extern type Instance with
 	ClassName: string
 	Parent: Instance?
 	function IsA(self, className: string): boolean
+	function WaitForChild(self, childName: string): Instance
+	function WaitForChild(self, childName: string, timeOut: number): Instance?
 end
 
 declare extern type DataModel extends Instance with
@@ -75,6 +77,24 @@ declare extern type Part extends Instance with
 	Size: Vector3
 	Material: EnumMaterial
 	Transparency: number
+end
+
+declare extern type Folder extends Instance with
+end
+
+declare extern type RemoteFunction extends Instance with
+	OnServerInvoke: (player: Instance, ...any) -> ...any
+	function InvokeServer(self, ...: any): ...any
+end
+
+declare extern type RBXScriptConnection with
+	Connected: boolean
+	function Disconnect(self): ()
+end
+
+declare extern type RaycastResult with
+	Distance: number
+	Position: Vector3
 end
 
 declare Vector3: {

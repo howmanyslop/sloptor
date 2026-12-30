@@ -24,8 +24,8 @@ fn luau_types_builder_primitives() {
 				case("aVoid", "nil", &[]),
 				case("aBigInt", "number", &[L::BigInt]),
 				case("aSymbol", "any", &[L::SymbolKey]),
-				case("anObject", "{ [any]: any }", &[]),
-				case("anEmpty", "any", &[]),
+				case("anObject", "unknown", &[]),
+				case("anEmpty", "unknown", &[]),
 				case("stringLiteral", r#""x""#, &[]),
 				case("trueLiteral", "true", &[]),
 				case("falseLiteral", "false", &[]),
@@ -120,7 +120,7 @@ fn luau_types_builder_tables() {
 				case("Pair", "type Pair<T> = { first: T, second: T }", &[]),
 				case("Mode", r#"type Mode = "r" | "w""#, &[]),
 				case("Callback", "type Callback<T> = (value: T) -> ()", &[]),
-				case("Empty", "type Empty = {}", &[]),
+				case("Empty", "type Empty = unknown", &[]),
 				case("Direction", r#"type Direction = "up" | "down""#, &[]),
 				case("Codes", "type Codes = number", &[L::NumberLiteral]),
 			],
@@ -194,6 +194,125 @@ fn luau_types_builder_tables() {
 		assert!(
 			entry.placement == AliasPlacement::Hoisted && !entry.exported && entry.kind == NativeTypeKind::Table,
 			"synthesized alias entry = {entry:?}, want a hoisted, unexported table alias"
+		);
+	});
+}
+
+/// A value that need not be a table: its bases and members as an intersection, a call of the
+/// prelude for a mapped Roblox type, `unknown` for a type that every value satisfies.
+#[test]
+fn luau_types_builder_opaque() {
+	with_fixture("src/opaque.ts", |fixture| {
+		run_type_cases(
+			fixture,
+			&[
+				case("objectAndPlain", "Plain", &[]),
+				case("definedAndPlain", "Plain", &[]),
+				case("emptyAndPlain", "Plain", &[]),
+				case("keyedAndPlain", "Plain", &[L::SymbolKey]),
+				case("emptyAndArray", "{ Plain }", &[]),
+				case("emptyAndKeyed", "unknown", &[]),
+				case("stringAndEmpty", "any", &[L::Unspellable]),
+				case("stringAndKeyed", "string", &[L::SymbolKey]),
+				case("functionAndEmpty", "(x: number) -> number", &[]),
+				case("instanceAndEmpty", "Folder", &[]),
+				case("objectOption", "unknown", &[]),
+				case("functionInterface", "CallableFunction", &[]),
+				case("pureFunction", "((...any) -> ...any) & ((x: number) -> number)", &[]),
+				case("indexedInstance", "any", &[L::Unspellable]),
+				case("instanceAndTable", "Folder & { Extra: number }", &[]),
+				case("instanceAndUnknownName", "any", &[L::Unspellable]),
+				case("functionAndTable", "((x: number) -> number) & { tag: number }", &[]),
+				case(
+					"indexedCallable",
+					"((x: number) -> number) & { [string]: unknown }",
+					&[],
+				),
+				case(
+					"methodCallable",
+					"((x: number) -> number) & { reset: (self: any) -> () }",
+					&[L::ObjectLiteralSelf],
+				),
+				case("recursiveCallable", "Anonymous_1", &[]),
+				case("brandedString", "any", &[L::Unspellable]),
+				case("objectAndText", "{ unknown }", &[]),
+				case("objectTuple", "{ unknown }", &[L::Tuple]),
+				case("omitFolder", r#"__Omit<Folder, "Name">"#, &[]),
+				case("partialUnion", "__Partial<Folder> | __Partial<Part>", &[]),
+				case("omitUnion", "any", &[L::Unspellable]),
+				case("omitUnnamed", "any", &[L::Unspellable]),
+				case("omitPlain", "unknown", &[]),
+				case("pickFolder", r#"__Pick<Folder, "Name" | "Parent">"#, &[]),
+				case("nestedHelpers", r#"__Partial<__Omit<Folder, "Name">>"#, &[]),
+				case("customMapped", "any", &[L::Unspellable]),
+			],
+			|fixture, name| {
+				let node = fixture.variable_type(name).node;
+				fixture.text(node)
+			},
+		);
+	});
+}
+
+/// The `type` statements of the same types.
+#[test]
+#[expect(
+	clippy::redundant_closure_for_method_calls,
+	reason = "the method path is not general over the fixture's lifetimes"
+)]
+fn luau_types_builder_opaque_aliases() {
+	with_fixture("src/opaque.ts", |fixture| {
+		run_type_cases(
+			fixture,
+			&[
+				case("Rig", "type Rig = Part & { Extra: number }", &[]),
+				case("DeepRig", "type DeepRig = Rig & { Deep: string }", &[]),
+				case("Slot", "type Slot<T> = Part & { Value: T }", &[]),
+				case("NumberSlot", "type NumberSlot = Slot<number> & { Count: number }", &[]),
+				case("Combined", "type Combined = TaggedPart & { Extra: number }", &[]),
+				case("Hit", "type Hit = RaycastResult & { Label: string, Note: string }", &[]),
+				case("Mixed", "type Mixed = Folder & Plain", &[]),
+				case("Bag", "type Bag = any", &[L::Unspellable]),
+				case("StrictOmit", "type StrictOmit<T, K> = any", &[L::ConstraintDropped]),
+				case("StrictPartial", "type StrictPartial<T> = __Partial<T>", &[]),
+				case("Path", "type Path_2 = any", &[L::Unspellable]),
+				case(
+					"Callable",
+					"type Callable = ((x: number) -> number) & { tag: number }",
+					&[],
+				),
+				case(
+					"OverloadedCallable",
+					"type OverloadedCallable = ((value: number) -> string) & ((value: string) -> number) & { tag: number }",
+					&[],
+				),
+				case("Marked", "type Marked = ((...any) -> ...any) & { mark: number }", &[]),
+				case("Keyed", "type Keyed = unknown", &[L::SymbolKey]),
+				case(
+					"Chain",
+					"type Chain = Part & { next: Chain?, links: { Chain }, follow: (self: Chain, distance: number) -> Chain }",
+					&[],
+				),
+				case(
+					"OmitRig",
+					r#"type OmitRig = __Omit<Folder, "Name"> & { Extra: number }"#,
+					&[],
+				),
+				case("RequiredRig", "type RequiredRig = __Required<Rig>", &[]),
+				case("ReadonlyVector", "type ReadonlyVector = __Readonly<Vector3>", &[]),
+				case(
+					"Unnamed",
+					r#"type Unnamed<T> = __Omit<T, "Name">"#,
+					&[L::ConstraintDropped],
+				),
+				case(
+					"Group",
+					"type Group = { Retries: number, mask: number, name: string }",
+					&[],
+				),
+				case("EmptyBrand", "type EmptyBrand = string", &[]),
+			],
+			|fixture, name| fixture.alias_statement(name),
 		);
 	});
 }

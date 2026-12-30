@@ -6,9 +6,8 @@
 //! - An enum member keeps the primitive spelling (`string`, `number`).
 //! - A class value is the table roblox-ts emits at runtime: `new` plus the statics, `prototype`
 //!   included, with no receiver on the statics.
-//! - Aliases: non-class interfaces and non-generic object aliases only; an interface body the
-//!   policy cannot spell is `{ [any]: any }`, a type alias body it cannot spell unregisters the
-//!   alias.
+//! - Aliases: non-class interfaces and non-generic object aliases only; a body the policy cannot
+//!   spell unregisters the alias.
 
 use rotor_luau::{TypeAccess, TypeAlias};
 use rotor_tsrs::ast::SymbolFlags;
@@ -81,8 +80,8 @@ impl Builder<'_, '_> {
 	}
 
 	/// `nativeSpelling.FinishAliasBody`: runs the native policy over the body and drops the
-	/// generic defaults. An interface is a table however little of it can be written; a type
-	/// alias is kept only when its body came out as a table or a function type.
+	/// generic defaults. The alias is kept only when its body came out as a table or a function
+	/// type.
 	pub fn native_finish_alias_body(&mut self, entry: EntryId, body: NodeId) -> Option<NodeId> {
 		let (node, kind, _) = self.native_policy(body, NativePosition::Nested, 0);
 		let statement = self.b().entry(entry).statement;
@@ -96,16 +95,6 @@ impl Builder<'_, '_> {
 		// Go's statement shares its generics slice with the entry.
 		for generic in &mut self.b().entry_mut(entry).generics {
 			generic.default = None;
-		}
-		let symbol_flags = self.b().entry(entry).symbol.flags();
-		if symbol_flags.intersects(SymbolFlags::Interface) {
-			let node = if kind == NativeTypeKind::Table {
-				node
-			} else {
-				Some(any_table(self.ast()))
-			};
-			self.b().entry_mut(entry).kind = NativeTypeKind::Table;
-			return node;
 		}
 		if kind != NativeTypeKind::Table && kind != NativeTypeKind::Function {
 			return None;

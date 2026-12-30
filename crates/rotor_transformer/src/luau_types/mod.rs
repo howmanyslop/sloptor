@@ -8,6 +8,7 @@ mod luautypes_alias;
 mod luautypes_builder;
 mod luautypes_class;
 mod luautypes_emit;
+mod luautypes_opaque;
 mod luautypes_typefunction;
 mod luautypes_typefunction_prelude;
 mod nativetypes;
