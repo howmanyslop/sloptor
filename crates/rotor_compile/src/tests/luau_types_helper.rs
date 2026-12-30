@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
-use super::output::{build, try_build_settled};
+use super::output::{build, set_mtime, try_build_settled};
 use super::{Temp, fixture_project_dir, set_compiler_options};
 use crate::ProjectOptions;
 
@@ -144,6 +145,49 @@ fn an_incremental_build_keeps_the_helper_module() {
 }
 
 #[test]
+fn an_unchanged_build_does_not_write_the_helper_module_again() {
+	for incremental in [true, false] {
+		let temp = store_project("@scope/helper-fixture");
+		if incremental {
+			make_incremental(&temp);
+		}
+		let first = try_build_settled(&temp.dir(), &luau_types()).expect("the first build");
+		assert!(
+			first
+				.emitted_files
+				.iter()
+				.any(|path| path.ends_with("__luauTypes.luau")),
+			"incremental {incremental}: {:?}",
+			first.emitted_files
+		);
+		assert!(
+			first.owned_outputs.iter().any(|path| path == HELPER_MODULE),
+			"incremental {incremental}: {:?}",
+			first.owned_outputs
+		);
+
+		let old = SystemTime::now() - Duration::from_secs(3600);
+		set_mtime(&temp.join(HELPER_MODULE), old);
+		let modified = || {
+			fs::metadata(temp.join(HELPER_MODULE))
+				.and_then(|info| info.modified())
+				.expect("the helper module")
+		};
+		let before = modified();
+		let second = build(&temp.dir(), &luau_types());
+		assert_eq!(modified(), before, "incremental {incremental}");
+		assert!(
+			!second
+				.emitted_files
+				.iter()
+				.any(|path| path.ends_with("__luauTypes.luau")),
+			"incremental {incremental}: {:?}",
+			second.emitted_files
+		);
+	}
+}
+
+#[test]
 fn turning_luau_types_off_removes_the_helper_module() {
 	for incremental in [true, false] {
 		let temp = store_project("@scope/helper-fixture");
@@ -161,6 +205,60 @@ fn turning_luau_types_off_removes_the_helper_module() {
 			result.owned_outputs
 		);
 		assert!(!read(&temp, "out/a.luau").contains("__luauTypes"));
+	}
+}
+
+/// A config named `name` that shares the project's `out`, with `luauTypes` as given.
+fn write_shared_config(temp: &Temp, name: &str, include: &[&str], luau_types: bool) -> ProjectOptions {
+	temp.write(
+		&format!("{name}.json"),
+		serde_json::json!({
+			"extends": "./tsconfig.json",
+			"compilerOptions": { "incremental": true, "tsBuildInfoFile": format!("out/{name}.tsbuildinfo") },
+			"include": include,
+			"rbxts": { "luauTypes": luau_types },
+		})
+		.to_string(),
+	);
+	ProjectOptions {
+		ts_config_path: temp.join(&format!("{name}.json")).to_string_lossy().into_owned(),
+		..ProjectOptions::default()
+	}
+}
+
+#[test]
+fn configs_with_one_out_dir_keep_the_helper_module() {
+	for library_first in [true, false] {
+		let temp = store_project("@scope/helper-fixture");
+		temp.write("src/a.spec.ts", "export function spec<T>(state: Partial<T>): void {}\n");
+		let library = write_shared_config(&temp, "library", &["src/store.ts", "src/a.ts", "src/b.ts"], true);
+		let spec = write_shared_config(&temp, "spec", &["src/a.spec.ts"], true);
+		let order = if library_first {
+			[&library, &spec]
+		} else {
+			[&spec, &library]
+		};
+		for round in 0..2 {
+			for opts in order {
+				build(&temp.dir(), opts);
+				assert!(
+					temp.join(HELPER_MODULE).exists(),
+					"library first {library_first}, round {round}"
+				);
+			}
+		}
+
+		// The spec config stops: the library config still makes the module.
+		write_shared_config(&temp, "spec", &["src/a.spec.ts"], false);
+		for opts in order {
+			build(&temp.dir(), opts);
+			assert!(temp.join(HELPER_MODULE).exists(), "library first {library_first}");
+		}
+		assert!(!read(&temp, "out/a.spec.luau").contains("__luauTypes"));
+
+		write_shared_config(&temp, "library", &["src/store.ts", "src/a.ts", "src/b.ts"], false);
+		build(&temp.dir(), &library);
+		assert!(!temp.join(HELPER_MODULE).exists(), "library first {library_first}");
 	}
 }
 
