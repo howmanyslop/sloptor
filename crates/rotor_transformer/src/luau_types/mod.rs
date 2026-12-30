@@ -48,6 +48,11 @@ pub fn helper_module_import(state: &mut State<'_>) -> Option<NodeId> {
 	luautypes_helper_module::helper_module_import(state)
 }
 
+/// Whether `name` is the local of the helper module in a project whose files bind it.
+pub fn reserves_identifier(state: &State<'_>, name: &str) -> bool {
+	name == LUAU_TYPES_HELPER_MODULE && luautypes_helper_module::uses_helper_module(state)
+}
+
 /// `hasNativeDirective` (`nativetypes.go`): the file's leading comments contain `//!native`.
 pub fn has_native_directive(state: &mut State<'_>) -> bool {
 	nativetypes::has_native_directive(state)

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::output::{build, set_mtime, try_build_settled};
+use super::output::{build, set_mtime, try_build, try_build_settled};
 use super::{Temp, fixture_project_dir, set_compiler_options};
 use crate::ProjectOptions;
 
@@ -260,6 +260,48 @@ fn configs_with_one_out_dir_keep_the_helper_module() {
 		build(&temp.dir(), &library);
 		assert!(!temp.join(HELPER_MODULE).exists(), "library first {library_first}");
 	}
+}
+
+#[test]
+fn a_source_that_compiles_to_the_helper_module_fails_the_build() {
+	for source in ["src/__luauTypes.ts", "src/__luauTypes.tsx", "src/__luauTypes/index.ts"] {
+		let temp = store_project("@scope/helper-fixture");
+		temp.write(source, "export const taken = 1;\n");
+		let failure = try_build(&temp.dir(), &luau_types())
+			.err()
+			.unwrap_or_else(|| panic!("{source}: the build passes"));
+		let messages = failure.failure.messages();
+		let full_path = temp.join(source).to_string_lossy().into_owned();
+		assert_eq!(
+			messages,
+			[format!(
+				"Source file compiles to `__luauTypes.luau`, the module that `luauTypes` writes for a package!\n\
+				Full path: {full_path}\n\
+				Suggestion: Rename the file or its folder."
+			)],
+			"{source}"
+		);
+		assert!(!temp.join(HELPER_MODULE).exists(), "{source}");
+
+		// The name is free without the helper module.
+		build(&temp.dir(), &ProjectOptions::default());
+	}
+}
+
+#[test]
+fn the_local_of_the_helper_module_is_reserved() {
+	let temp = store_project("@scope/helper-fixture");
+	temp.write("src/taken.ts", "export const __luauTypes = 1;\n");
+	let failure = try_build(&temp.dir(), &luau_types()).expect_err("the build fails");
+	let messages = failure.failure.messages();
+	assert_eq!(messages.len(), 1, "{messages:?}");
+	assert!(
+		messages[0].contains("Cannot use identifier reserved for compiler internal usage."),
+		"{messages:?}"
+	);
+
+	build(&temp.dir(), &ProjectOptions::default());
+	assert!(read(&temp, "out/taken.luau").contains("local __luauTypes = 1\n"));
 }
 
 const GAME_ROJO: &str = r#"{"name":"x","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#;

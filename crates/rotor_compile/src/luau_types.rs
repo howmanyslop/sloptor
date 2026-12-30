@@ -1,14 +1,14 @@
 //! `luau_types.go`: the effective experimental `luauTypes` opt-in, and the helper module that a
 //! package build with it writes into `outDir`.
 
-use rotor_rojo::PathTranslator;
+use rotor_rojo::{PathTranslator, canonical_file_name};
 use rotor_support::gopath;
 use rotor_transformer::{LUAU_TYPES_HELPER_MODULE, ProjectType, luau_types_helper_module_source};
 use rotor_tsrs::compiler::Program;
 
 use crate::compile::Error;
 use crate::outputwriter::OutputWriter;
-use crate::project::{CachedConfig, ProjectOptions, project_is_package_cached};
+use crate::project::{CachedConfig, ProjectOptions, project_is_package_cached, project_source_files};
 #[cfg(test)]
 use crate::rbxts_options::RbxtsOptions;
 use crate::rbxts_options::read_rbxts_options;
@@ -131,4 +131,31 @@ pub(crate) fn write_helper_module(writer: &OutputWriter, path: &str) -> Result<b
 	let wrote = outcome.wrote;
 	writer.apply_write_outcomes([outcome]);
 	Ok(wrote)
+}
+
+/// The `luauTypesHelperModuleCollision` message of each source that compiles to the helper module,
+/// as a file or as a folder with an `index` file.
+pub(crate) fn check_helper_module_collisions(program: &Program, path_translator: &PathTranslator) -> Vec<String> {
+	let case_sensitive = program.use_case_sensitive_file_names();
+	let file_name = helper_module_file_name(path_translator);
+	let init = file_name.replacen(LUAU_TYPES_HELPER_MODULE, "init", 1);
+	let taken = [
+		helper_module_path(path_translator),
+		gopath::join(&[&path_translator.out_dir, LUAU_TYPES_HELPER_MODULE, &init]),
+	]
+	.map(|path| canonical_file_name(&path, case_sensitive));
+	project_source_files(program)
+		.iter()
+		.filter(|file| {
+			let output = path_translator.get_output_path(file.file_name());
+			taken.contains(&canonical_file_name(&output, case_sensitive))
+		})
+		.map(|file| {
+			rotor_transformer::diagnostics::luau_types_helper_module_collision(
+				&file_name,
+				&gopath::from_slash(file.file_name()),
+			)
+			.message
+		})
+		.collect()
 }

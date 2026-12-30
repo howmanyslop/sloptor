@@ -524,6 +524,14 @@ pub(crate) fn new_project_context_with_import_context(
 		ProjectType::Model
 	});
 
+	let luau_types = crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts);
+	if crate::luau_types::makes_helper_module(project_type, luau_types) {
+		check_diags.extend(crate::luau_types::check_helper_module_collisions(
+			program,
+			&path_translator,
+		));
+	}
+
 	// The four plain-text emit failures (compileFiles.ts L82-98).
 	let emit_failure =
 		|message: &str| Failure::strings(vec![message.to_owned()], Error::message("compile: emit failure"));
@@ -593,7 +601,7 @@ pub(crate) fn new_project_context_with_import_context(
 		env: Env::load(&env_dir),
 		files: Arc::new(FileResolver::new(&env_dir)),
 		native_types: crate::native_types::effective_native_types_cached(dir, &options.config_file_path, opts),
-		luau_types: crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts),
+		luau_types,
 		rojo_context: RojoContext {
 			resolver: rojo_resolver,
 			path_translator,

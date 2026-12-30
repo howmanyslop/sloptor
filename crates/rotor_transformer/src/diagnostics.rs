@@ -315,6 +315,21 @@ pub fn incorrect_file_name(original_file_name: &str, suggested_file_name: &str, 
 	)
 }
 
+/// A source file that compiles to the `luauTypes` helper module of a package: a project-level text
+/// diagnostic with no node.
+#[must_use]
+pub fn luau_types_helper_module_collision(helper_module: &str, full_path: &str) -> Diagnostic {
+	error_diag(
+		"luauTypesHelperModuleCollision",
+		None,
+		&[
+			&format!("Source file compiles to `{helper_module}`, the module that `luauTypes` writes for a package!"),
+			&format!("Full path: {full_path}"),
+			&suggestion("Rename the file or its folder."),
+		],
+	)
+}
+
 /// `rojoPathInSrc`: upstream interpolates the paths raw inside literal quotes.
 #[must_use]
 pub fn rojo_path_in_src(partition_path: &str, suggested_path: &str) -> Diagnostic {
