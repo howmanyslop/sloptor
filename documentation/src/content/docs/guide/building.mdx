@@ -361,7 +361,7 @@ In an `init` file (`init.luau`, `init.server.luau`, `init.client.luau`), `./` is
 
 Two rules follow from the name:
 
-- A source that compiles to the module, such as `src/__luauTypes.ts`, `src/__luauTypes.tsx`, or `src/__luauTypes/index.ts`, fails the build with a diagnostic that names the file.
+- A file named `__luauTypes.<anything>` or a folder named `__luauTypes` in the root of `rootDir` fails the build with a diagnostic that names its path. That covers `src/__luauTypes.ts`, `src/__luauTypes.server.ts`, a hand-written `src/__luauTypes.luau`, and `src/__luauTypes/` with any content.
 - `__luauTypes` is a reserved identifier in the package, the way `TS` is.
 
 A game or a model keeps the prelude in each file. A game maps the folders of `outDir` to different services, so one module in the root of `outDir` isn't at the same relative path from each file in the DataModel.

@@ -1,12 +1,18 @@
 //! `luau_types.go`: the effective experimental `luauTypes` opt-in, and the helper module that a
 //! package build with it writes into `outDir`.
 
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
 use rotor_rojo::{PathTranslator, canonical_file_name};
 use rotor_support::gopath;
 use rotor_transformer::{LUAU_TYPES_HELPER_MODULE, ProjectType, luau_types_helper_module_source};
 use rotor_tsrs::compiler::Program;
 
 use crate::compile::Error;
+use crate::output::copies_file;
+use crate::output_record::any_config_makes;
 use crate::outputwriter::OutputWriter;
 use crate::project::{CachedConfig, ProjectOptions, project_is_package_cached, project_source_files};
 #[cfg(test)]
@@ -133,29 +139,70 @@ pub(crate) fn write_helper_module(writer: &OutputWriter, path: &str) -> Result<b
 	Ok(wrote)
 }
 
-/// The `luauTypesHelperModuleCollision` message of each source that compiles to the helper module,
-/// as a file or as a folder with an `index` file.
-pub(crate) fn check_helper_module_collisions(program: &Program, path_translator: &PathTranslator) -> Vec<String> {
+/// How many folders `output` is below the entry in the root of `outDir` that takes the name of the
+/// helper module: the folder `__luauTypes`, or a file `__luauTypes.<anything>`. `None` for an
+/// output that does not take the name.
+fn depth_below_helper_module_name(
+	path_translator: &PathTranslator,
+	output: &str,
+	case_sensitive: bool,
+) -> Option<usize> {
+	let relative = gopath::rel(&path_translator.out_dir, output).ok()?;
+	let relative = gopath::to_slash(&relative);
+	let mut components = relative.split('/');
+	let entry = canonical_file_name(components.next()?, case_sensitive);
+	let depth = components.count();
+	let rest = entry.strip_prefix(&canonical_file_name(LUAU_TYPES_HELPER_MODULE, case_sensitive))?;
+	(rest.is_empty() || (depth == 0 && rest.starts_with('.'))).then_some(depth)
+}
+
+/// The `luauTypesHelperModuleCollision` message of each input, compiled or copied, whose output
+/// takes the name of the helper module in the root of `outDir`: a file there named
+/// `__luauTypes.<anything>`, or the folder `__luauTypes`. A folder is one input.
+pub(crate) fn check_helper_module_collisions(
+	program: &Program,
+	path_translator: &PathTranslator,
+	root_dirs: &[String],
+) -> Vec<String> {
 	let case_sensitive = program.use_case_sensitive_file_names();
+	let depth = |input: &str| {
+		depth_below_helper_module_name(path_translator, &path_translator.get_output_path(input), case_sensitive)
+	};
+	let mut inputs = BTreeSet::new();
+	for file in project_source_files(program) {
+		let mut input = gopath::from_slash(file.file_name()).into_owned();
+		if let Some(depth) = depth(&input) {
+			for _ in 0..depth {
+				input = gopath::dir(&input);
+			}
+			inputs.insert(input);
+		}
+	}
+
+	// In a build in place, the module that an earlier build wrote is among the inputs.
+	let module = helper_module_path(path_translator);
+	let is_own_module = |input: &str| {
+		canonical_file_name(input, case_sensitive) == canonical_file_name(&module, case_sensitive)
+			&& any_config_makes(&path_translator.out_dir, &module, case_sensitive)
+	};
+	for root_dir in root_dirs {
+		let root_dir = gopath::from_slash(root_dir).into_owned();
+		let entries = fs::read_dir(&root_dir)
+			.into_iter()
+			.flatten()
+			.filter_map(Result::ok)
+			.map(|entry| gopath::join(&[&root_dir, &entry.file_name().to_string_lossy()]));
+		for input in std::iter::once(root_dir.clone()).chain(entries) {
+			let copied = Path::new(&input).is_dir() || copies_file(path_translator, &input);
+			if copied && depth(&input).is_some() && !is_own_module(&input) {
+				inputs.insert(input);
+			}
+		}
+	}
+
 	let file_name = helper_module_file_name(path_translator);
-	let init = file_name.replacen(LUAU_TYPES_HELPER_MODULE, "init", 1);
-	let taken = [
-		helper_module_path(path_translator),
-		gopath::join(&[&path_translator.out_dir, LUAU_TYPES_HELPER_MODULE, &init]),
-	]
-	.map(|path| canonical_file_name(&path, case_sensitive));
-	project_source_files(program)
+	inputs
 		.iter()
-		.filter(|file| {
-			let output = path_translator.get_output_path(file.file_name());
-			taken.contains(&canonical_file_name(&output, case_sensitive))
-		})
-		.map(|file| {
-			rotor_transformer::diagnostics::luau_types_helper_module_collision(
-				&file_name,
-				&gopath::from_slash(file.file_name()),
-			)
-			.message
-		})
+		.map(|input| rotor_transformer::diagnostics::luau_types_helper_module_collision(&file_name, input).message)
 		.collect()
 }

@@ -417,9 +417,14 @@ and by `rotor_compile`'s `tests/luau_types_helper.rs` for the build.
   record (`rbxts.outputs.tsbuildinfo`). The removal of orphaned outputs keeps it while this
   tsconfig makes it or the record lists it for another tsconfig with the same `outDir`. A build
   with `luauTypes` off removes it, unless such a tsconfig still makes it.
-- A source that compiles to the module (`src/__luauTypes.ts`, `.tsx`, or
-  `src/__luauTypes/index.ts`) fails the build with the project-level diagnostic
-  `luauTypesHelperModuleCollision`, which names the file.
+- An input, compiled or copied, whose output takes the name of the module in the root of
+  `outDir` fails the build with the project-level diagnostic `luauTypesHelperModuleCollision`,
+  which names its path. That is a file there named `__luauTypes.<anything>`
+  (`src/__luauTypes.ts`, `.tsx`, `.server.ts`, a hand-written `.luau`, `.json`), and the folder
+  `__luauTypes` with any content: beside the module, the folder makes the string `require`
+  ambiguous. The check runs before the build writes the module, so no hand-written file is
+  replaced. In a build in place, the module is among the inputs; it is accepted when the output
+  record lists it.
 - Game and model projects keep the prelude in each file. A game maps the folders of `outDir` to
   different services, so one module in the root of `outDir` isn't reachable by the same relative
   path in the DataModel. `nativeTypes` alone never reads the module.

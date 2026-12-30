@@ -529,6 +529,7 @@ pub(crate) fn new_project_context_with_import_context(
 		check_diags.extend(crate::luau_types::check_helper_module_collisions(
 			program,
 			&path_translator,
+			&get_root_dirs(program).map_err(Failure::bare)?,
 		));
 	}
 

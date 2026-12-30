@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::output::{build, set_mtime, try_build, try_build_settled};
+use super::output::{build, patch_config, set_mtime, try_build, try_build_settled};
 use super::{Temp, fixture_project_dir, set_compiler_options};
 use crate::ProjectOptions;
 
@@ -262,29 +262,98 @@ fn configs_with_one_out_dir_keep_the_helper_module() {
 	}
 }
 
+/// The messages of a build of `temp` with `luauTypes` that fails.
+fn collision_messages(temp: &Temp, input: &str) -> Vec<String> {
+	try_build(&temp.dir(), &luau_types())
+		.err()
+		.unwrap_or_else(|| panic!("{input}: the build passes"))
+		.failure
+		.messages()
+}
+
+fn collision_message(temp: &Temp, path: &str) -> String {
+	format!(
+		"File or folder takes the name of `__luauTypes.luau`, the module that `luauTypes` writes for a package!\n\
+		Full path: {}\n\
+		Suggestion: Rename it.",
+		temp.join(path).to_string_lossy()
+	)
+}
+
 #[test]
-fn a_source_that_compiles_to_the_helper_module_fails_the_build() {
-	for source in ["src/__luauTypes.ts", "src/__luauTypes.tsx", "src/__luauTypes/index.ts"] {
+fn an_input_that_takes_the_name_of_the_helper_module_fails_the_build() {
+	const SOURCE: &str = "export const taken = 1;\n";
+	// Each input, its text, and the path that the diagnostic names.
+	for (input, text, named) in [
+		("src/__luauTypes.ts", SOURCE, "src/__luauTypes.ts"),
+		("src/__luauTypes.tsx", SOURCE, "src/__luauTypes.tsx"),
+		("src/__luauTypes/index.ts", SOURCE, "src/__luauTypes"),
+		("src/__luauTypes/foo.ts", SOURCE, "src/__luauTypes"),
+		(
+			"src/__luauTypes/types.d.ts",
+			"export type Taken = 1;\n",
+			"src/__luauTypes",
+		),
+		("src/__luauTypes.server.ts", SOURCE, "src/__luauTypes.server.ts"),
+		("src/__luauTypes.luau", "return \"by hand\"\n", "src/__luauTypes.luau"),
+		("src/__luauTypes.json", "{}\n", "src/__luauTypes.json"),
+	] {
 		let temp = store_project("@scope/helper-fixture");
-		temp.write(source, "export const taken = 1;\n");
-		let failure = try_build(&temp.dir(), &luau_types())
-			.err()
-			.unwrap_or_else(|| panic!("{source}: the build passes"));
-		let messages = failure.failure.messages();
-		let full_path = temp.join(source).to_string_lossy().into_owned();
+		temp.write(input, text);
 		assert_eq!(
-			messages,
-			[format!(
-				"Source file compiles to `__luauTypes.luau`, the module that `luauTypes` writes for a package!\n\
-				Full path: {full_path}\n\
-				Suggestion: Rename the file or its folder."
-			)],
-			"{source}"
+			collision_messages(&temp, input),
+			[collision_message(&temp, named)],
+			"{input}"
 		);
-		assert!(!temp.join(HELPER_MODULE).exists(), "{source}");
+		assert_eq!(read(&temp, input), text, "{input}");
+		if input != "src/__luauTypes.luau" {
+			assert!(!temp.join(HELPER_MODULE).exists(), "{input}");
+		}
 
 		// The name is free without the helper module.
 		build(&temp.dir(), &ProjectOptions::default());
+	}
+}
+
+/// [`store_project`] with `src` as its `outDir`.
+fn in_place_project() -> Temp {
+	let temp = store_project("@scope/helper-fixture");
+	set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({ "outDir": "src" }));
+	patch_config(&temp, &serde_json::json!({ "exclude": [] }));
+	temp
+}
+
+/// A hand-written file is never replaced by the module, in `outDir` or in a build in place.
+#[test]
+fn a_hand_written_file_with_the_name_of_the_helper_module_stays() {
+	const BY_HAND: &str = "return \"by hand\"\n";
+	let temp = store_project("@scope/helper-fixture");
+	build(&temp.dir(), &luau_types());
+	temp.write("src/__luauTypes.luau", BY_HAND);
+	assert_eq!(
+		collision_messages(&temp, "after a build"),
+		[collision_message(&temp, "src/__luauTypes.luau")]
+	);
+	assert_eq!(read(&temp, "src/__luauTypes.luau"), BY_HAND);
+
+	let in_place = in_place_project();
+	in_place.write("src/__luauTypes.luau", BY_HAND);
+	assert_eq!(
+		collision_messages(&in_place, "in place"),
+		[collision_message(&in_place, "src/__luauTypes.luau")]
+	);
+	assert_eq!(read(&in_place, "src/__luauTypes.luau"), BY_HAND);
+}
+
+/// A build in place finds the module of the build before it among its inputs: it is not a
+/// collision.
+#[test]
+fn a_build_in_place_accepts_its_own_helper_module() {
+	let temp = in_place_project();
+	for _ in 0..2 {
+		build(&temp.dir(), &luau_types());
+		assert!(read(&temp, "src/__luauTypes.luau").contains("export type function Partial(T: type)\n"));
+		assert!(read(&temp, "src/a.luau").contains("require(\"./__luauTypes\")"));
 	}
 }
 

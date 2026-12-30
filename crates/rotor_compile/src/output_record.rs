@@ -163,6 +163,18 @@ pub(crate) fn other_config_makes(out_dir: &str, config: &str, output: &str, case
 		.contains(&canonical_file_name(output, case_sensitive))
 }
 
+/// Whether the record of `out_dir` lists `output` for a tsconfig.
+pub(crate) fn any_config_makes(out_dir: &str, output: &str, case_sensitive: bool) -> bool {
+	let dir = gopath::clean(out_dir);
+	read_projects(&gopath::join(&[&dir, OUTPUT_RECORD_FILENAME]))
+		.values()
+		.flatten()
+		.any(|path| {
+			canonical_file_name(&gopath::join(&[&dir, path]), case_sensitive)
+				== canonical_file_name(output, case_sensitive)
+		})
+}
+
 /// Removes `path` and the directories that this leaves empty. False when there is nothing to
 /// remove: no such file, a directory, or a path that is outside `out_dir`.
 fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {

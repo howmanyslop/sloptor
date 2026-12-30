@@ -2005,12 +2005,18 @@ fn copy_dir(path_translator: &PathTranslator, item_path: &str) -> Result<(), Err
 	Ok(())
 }
 
-fn copy_file(path_translator: &PathTranslator, item_path: &str) -> Result<(), Error> {
+/// Whether the build copies the file at `item_path` into `outDir`: not a source, and a declaration
+/// file only when the project emits declarations.
+pub(crate) fn copies_file(path_translator: &PathTranslator, item_path: &str) -> bool {
 	if item_path.ends_with(".d.ts") {
-		if !path_translator.declaration {
-			return Ok(());
-		}
-	} else if is_compilable_file_extension(item_path) {
+		path_translator.declaration
+	} else {
+		!is_compilable_file_extension(item_path)
+	}
+}
+
+fn copy_file(path_translator: &PathTranslator, item_path: &str) -> Result<(), Error> {
+	if !copies_file(path_translator, item_path) {
 		return Ok(());
 	}
 

@@ -315,17 +315,19 @@ pub fn incorrect_file_name(original_file_name: &str, suggested_file_name: &str, 
 	)
 }
 
-/// A source file that compiles to the `luauTypes` helper module of a package: a project-level text
-/// diagnostic with no node.
+/// A file or folder whose output takes the name of the `luauTypes` helper module of a package: a
+/// project-level text diagnostic with no node.
 #[must_use]
 pub fn luau_types_helper_module_collision(helper_module: &str, full_path: &str) -> Diagnostic {
 	error_diag(
 		"luauTypesHelperModuleCollision",
 		None,
 		&[
-			&format!("Source file compiles to `{helper_module}`, the module that `luauTypes` writes for a package!"),
+			&format!(
+				"File or folder takes the name of `{helper_module}`, the module that `luauTypes` writes for a package!"
+			),
 			&format!("Full path: {full_path}"),
-			&suggestion("Rename the file or its folder."),
+			&suggestion("Rename it."),
 		],
 	)
 }
