@@ -208,6 +208,38 @@ fn turning_luau_types_off_removes_the_helper_module() {
 	}
 }
 
+/// A declarations-only build makes no Luau and keeps the Luau of the build before it, which
+/// requires the module.
+#[test]
+fn a_declarations_only_build_keeps_the_helper_module() {
+	for incremental in [true, false] {
+		let temp = store_project("@scope/helper-fixture");
+		set_compiler_options(&temp.join("tsconfig.json"), &serde_json::json!({ "declaration": true }));
+		if incremental {
+			make_incremental(&temp);
+		}
+		try_build_settled(&temp.dir(), &luau_types()).expect("the first build");
+
+		for luau_types in [false, true, false] {
+			let declarations_only = ProjectOptions {
+				emit_declaration_only: true,
+				luau_types,
+				..ProjectOptions::default()
+			};
+			build(&temp.dir(), &declarations_only);
+			let case = format!("incremental {incremental}, luauTypes {luau_types}");
+			assert!(temp.join(HELPER_MODULE).exists(), "{case}");
+			assert!(
+				read(&temp, "out/a.luau").contains("require(\"./__luauTypes\")"),
+				"{case}"
+			);
+		}
+
+		build(&temp.dir(), &ProjectOptions::default());
+		assert!(!temp.join(HELPER_MODULE).exists(), "incremental {incremental}");
+	}
+}
+
 /// A config named `name` that shares the project's `out`, with `luauTypes` as given.
 fn write_shared_config(temp: &Temp, name: &str, include: &[&str], luau_types: bool) -> ProjectOptions {
 	temp.write(

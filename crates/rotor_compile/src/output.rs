@@ -345,7 +345,9 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			previous_manifest.as_ref(),
 			current_manifest,
 			&manifest_path,
-			helper_module.as_deref(),
+			// Kept as the Luau of an earlier build is: when the record lists it, whatever
+			// `luauTypes` says now.
+			Some(&helper_module_path(&path_translator)),
 		);
 	}
 
