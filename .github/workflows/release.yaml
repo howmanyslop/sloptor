@@ -399,7 +399,8 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             tag_args=(--tag next)
           fi
-          npm publish ./packages/sloptor-types --provenance --access public "${tag_args[@]}"
+          npm publish --provenance --access public "${tag_args[@]}"
+        working-directory: packages/sloptor-types
 
     timeout-minutes: 10
 
