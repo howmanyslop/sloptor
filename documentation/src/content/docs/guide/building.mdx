@@ -339,12 +339,14 @@ In a project of type `package`, sloptor writes the prelude once, to `__luauTypes
 A file that uses a helper binds the module after the header, before its first type, and reads the helper through that local. A file that uses none has no `require`:
 
 ```lua
--- Compiled with sloptor v3.0.3
 local __luauTypes = require("./__luauTypes")
 type Store<T> = { load: (self: Store<T>, state: __luauTypes.Partial<T>) -> () }
 local function a<T>(store: Store<T>, state: __luauTypes.Partial<T>): ()
 	store:load(state)
 end
+return {
+	a = a,
+}
 ```
 
 The `require` is a relative string path, which `luau-analyze`, `luau-lsp`, the Luau command line, and Roblox Studio resolve with no sourcemap. Its form follows the place of the file in `outDir`:

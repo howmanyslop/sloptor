@@ -108,7 +108,7 @@ Pinned by `luautypes_builder_test.go` over `testdata/luautypes/src/*.ts`.
 | `object`, `{}`, `defined`, an interface without members or with only symbol keys | `unknown`: functions, userdata and, for all but `object`, primitives satisfy them; a union with one of them written in place is `unknown` | |
 | an interface that extends a Roblox class or datatype or `Function` | its bases and a table of its own members, `Folder & { Extra: number }`; `any` when Luau cannot name a base, or with an index signature over a Roblox type (`Folder & { [string]: unknown }` has no readable key) | Unspellable for `any` |
 | a callable with named members or an index signature | its call signatures and a table, `((x: number) -> number) & { tag: number }` | |
-| `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">` | |
+| `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">`, or `__luauTypes.Omit<Folder, "Name">` in a package | |
 | any other mapped type over a Roblox class | `any` | Unspellable |
 | a mapped type whose keys depend on a free type parameter, `{ [P in K]: T[P] }` | `any` | |
 | `A \| B` | `TypeUnion`, members deduped structurally (`Array<number> \| number[]` is `{ number }`), optional over a union parenthesized `(string \| number)?`, a function member parenthesized `string \| ((n: number) -> string)` | |
