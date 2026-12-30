@@ -376,17 +376,17 @@ jobs:
           experimental: true
           install_args: node
 
-      # Trusted publishing (OIDC): no token. The trusted publisher for
-      # @rbxts/sloptor-types must be configured on npm.
+      # The trusted publisher may only stage: `npm publish` is rejected.
+      # https://docs.npmjs.com/staged-publishing
       - env:
           VERSION: ${{ needs.validate.outputs.version }}
-        name: Publish @rbxts/sloptor-types
+        name: Stage @rbxts/sloptor-types
         run: |
           set -euo pipefail
 
           npm_version=$(npm --version)
-          if ! printf '%s\n' 11.5.1 "$npm_version" | sort -V -C; then
-            echo "npm $npm_version is older than 11.5.1, the first with trusted publishing"
+          if ! printf '%s\n' 11.15.0 "$npm_version" | sort -V -C; then
+            echo "npm $npm_version is older than 11.15.0, the first with staged publishing"
             exit 1
           fi
 
@@ -399,7 +399,7 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             tag_args=(--tag next)
           fi
-          npm publish --provenance --access public "${tag_args[@]}"
+          npm stage publish --provenance --access public "${tag_args[@]}"
         working-directory: packages/sloptor-types
 
     timeout-minutes: 10
