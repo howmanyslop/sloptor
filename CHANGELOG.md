@@ -1,5 +1,39 @@
 All notable changes to sloptor are documented here.
 
+## [v3.1.0] - 2026-12-30
+
+`using` and `await using` now compile and dispose their resources, and `@rbxts/sloptor-types` provides their declarations. Builds also remove the outputs of sources that an `exclude` drops, and `--fast` adds an experimental checker mode.
+
+### ⚠️ Breaking Changes
+
+- **sloptor build**: With `--luau-types` in a `package` project, a source or folder named `__luauTypes` at the root of the sources, such as `__luauTypes.ts`, now fails with `luauTypesHelperModuleCollision`. Previously it built; rename the file or folder, because the name is reserved in this mode. - by @christopher-buss in [#295](https://github.com/howmanyslop/sloptor/pull/295)
+
+### 🚀 Added
+
+- **emit**: `using` and `await using` now compile in blocks, function bodies, `case` blocks, namespaces, and `for` and `for-of` heads, and each resource is disposed in reverse order when its scope exits, including on `return`, `break` and `continue`. Previously a sync `using` failed with `noVar`, and `await using` compiled to a `local` that never disposed its resource. - by @christopher-buss and @howmanysmall in [#270](https://github.com/howmanyslop/sloptor/pull/270) and [#272](https://github.com/howmanyslop/sloptor/pull/272)
+- **emit**: A `using` of an `Instance` calls `Destroy` on exit, one of an `RBXScriptConnection` calls `Disconnect`, and other values call their `Symbol.dispose` method. If a dispose fails, the others still run, and later errors are wrapped in `TS.SuppressedError`. - by @christopher-buss and @howmanysmall in [#269](https://github.com/howmanyslop/sloptor/pull/269) and [#273](https://github.com/howmanyslop/sloptor/pull/273)
+- **diagnostics**: A top-level `using` fails with `rotorNoTopLevelUsing`, and a labeled jump out of a `using` scope fails with `rotorNoLabeledStatementsWithinUsing`. Previously the same code failed with `noVar` or compiled without disposing. - by @christopher-buss and @howmanysmall in [#270](https://github.com/howmanyslop/sloptor/pull/270)
+- **@rbxts/sloptor-types**: A new package with the `using` declarations and TypeScript 6 iteration arity, built from a copy of `@rbxts/compiler-types`. Install it under the `@rbxts/compiler-types` name, which `@rbxts/types` imports: `"@rbxts/compiler-types": "npm:@rbxts/sloptor-types@^3.1.0"`. - by @christopher-buss and @howmanysmall in [#273](https://github.com/howmanyslop/sloptor/pull/273)
+- **sloptor build**: `sloptor build --fast` and `sloptor check --fast` turn on tsrs fast mode, an experimental checker that may differ from tsgo; `TSRS_FAST=1` does the same. On a 3,900-file game the type check took about 30% less time (median 0.36 s against 0.51 s). - by @christopher-buss and @howmanysmall in [#288](https://github.com/howmanyslop/sloptor/pull/288)
+
+### 🐞 Fixed
+
+- **sloptor build**: An incremental build now rebuilds a source whose output the previous build did not record, so a module that was briefly missing from disk gets its output back on the next build. Previously that output stayed missing while each build exited 0. - by @LDGerrits in [#291](https://github.com/howmanyslop/sloptor/pull/291)
+- **sloptor build**: A source that a new `exclude` drops from the program now has its Luau, declaration and map files removed from `outDir` on the next build, unless the program still reads it or another tsconfig with that `outDir` writes it. Previously those files stayed, and Rojo kept syncing the old module. - by @christopher-buss in [#293](https://github.com/howmanyslop/sloptor/pull/293)
+- **emit**: `x[Symbol.dispose]()` on an `Instance` or `RBXScriptConnection` now compiles to `x:Destroy()` or `x:Disconnect()`. Previously it compiled to `x[TS.Symbol_dispose](x)`, which calls nil; other uses on these types now fail with `rotorNotYetSupported`. - by @christopher-buss and @howmanysmall in [#273](https://github.com/howmanyslop/sloptor/pull/273)
+- **emit**: With `nativeTypes` on, a `Promise` parameter or return type in a `//!native` file no longer fails with `error[TS2589]`. Previously the build stopped at that error. - by @christopher-buss and @howmanysmall in [#284](https://github.com/howmanyslop/sloptor/pull/284)
+- **emit**: With `nativeTypes` and `luauTypes` both on, a `//!native` file declares each type name its signatures use, once. Previously `luau-analyze` reported `Unknown type 'Anonymous_1'` and `Unknown type 'Shallow'` for such signatures. - by @christopher-buss and @howmanysmall in [#286](https://github.com/howmanyslop/sloptor/pull/286)
+- **emit**: With `nativeTypes`, a parameter whose value may be userdata, a function or a primitive gets no type, instead of a table type such as the one for an interface that extends `Folder`. Previously each call to such a function went back to the interpreter, and strict mode rejected correct calls. - by @christopher-buss in [#283](https://github.com/howmanyslop/sloptor/pull/283)
+
+### 🔧 Changed
+
+- **emit**: A call to a `private` method inside its class names the class: `this.bar(1)` compiles to `Foo.bar(self, 1)`, not `self:bar(1)`. Previously replacing a `private` method on one instance changed these calls, and now it does not. - by @christopher-buss in [#287](https://github.com/howmanyslop/sloptor/pull/287)
+- **emit**: With `luauTypes` in a `package` project, the prelude type functions are written once to `__luauTypes.luau` in `outDir`, and each file reads them through a relative `require` that the host must resolve. Previously each file carried its own copies and had no `require`. - by @christopher-buss in [#295](https://github.com/howmanyslop/sloptor/pull/295)
+- **emit**: With `luauTypes`, `object` is written as `unknown` instead of `{ [any]: any }`, and an interface with no members is written as `unknown` instead of `{}`. - by @christopher-buss in [#283](https://github.com/howmanyslop/sloptor/pull/283)
+- **emit**: With `nativeTypes`, a recursive generic's method signatures may use `{ [any]: any }` or `(...any) -> ...any` in place of the full expanded type, and aliases used only there are no longer written. Previously the method types were expanded in full. - by @christopher-buss and @howmanysmall in [#284](https://github.com/howmanyslop/sloptor/pull/284)
+- **emit**: A class that inherits members now has one member order in the Luau type table, shared by all its instantiations. For `class Puppy extends Dog` with no members of its own, `Dog`'s members now come before those `Dog` inherits from `Animal`. - by @christopher-buss in [#288](https://github.com/howmanyslop/sloptor/pull/288)
+- **sloptor build**: An unchanged project does one full check after upgrading, and each build writes `rbxts.outputs.tsbuildinfo` in `outDir` to record its outputs. - by @christopher-buss in [#293](https://github.com/howmanyslop/sloptor/pull/293)
+
 ## [v3.0.3] - 2026-12-19
 
 Warm builds with `rbxts-transformer-flamework` now give `addPathsGlob` files the full program, as `rbxtsc` does, and watch or API sessions stop passing deleted files to transformer plugins. Incremental projects compile in full once after upgrading.
@@ -498,6 +532,7 @@ No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/
 
 No release notes. See the [tag](https://github.com/howmanyslop/sloptor/releases/tag/v2.2.1-fork.4).
 
+[v3.1.0]: https://github.com/howmanyslop/sloptor/compare/v3.0.3...v3.1.0
 [v3.0.3]: https://github.com/howmanyslop/sloptor/compare/v3.0.2...v3.0.3
 [v3.0.2]: https://github.com/howmanyslop/sloptor/compare/v3.0.1...v3.0.2
 [v3.0.1]: https://github.com/howmanyslop/sloptor/compare/v3.0.0...v3.0.1
