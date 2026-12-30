@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use rotor_luau::{FunctionDeclaration, Identifier, TypeFunctionDeclaration, TypeGeneric};
+use rotor_luau::{FunctionDeclaration, TypeGeneric};
 
 use super::luautypes::{AliasPlacement, TypeAliasEntry, types};
 use super::luautypes_helper_module::uses_helper_module;
@@ -778,6 +778,16 @@ enum CopyRewrite {
 	WithoutNil,
 }
 
+/// The parameter names of the prelude type function for a name of [`LUAU_TYPES_PRELUDE_NAMES`].
+fn prelude_parameters(name: &str) -> &'static [&'static str] {
+	match name {
+		"Pick" | "Omit" => &["T", "K"],
+		"Record" => &["K", "T"],
+		"Exclude" | "Extract" => &["T", "U"],
+		_ => &["T"],
+	}
+}
+
 /// `luauTypesPrelude`: the prelude type function for a name of [`LUAU_TYPES_PRELUDE_NAMES`],
 /// declared as `luau_name`.
 #[expect(clippy::too_many_lines, reason = "one arm per helper type, as in Go")]
@@ -792,11 +802,13 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 	let parts = ast.id("parts");
 	let item = ast.id("item");
 	let mut helpers: HashSet<&'static str> = HashSet::new();
-	let mut parameters: Vec<String> = Vec::new();
+	let parameters: Vec<String> = prelude_parameters(name)
+		.iter()
+		.map(|&parameter| parameter.to_owned())
+		.collect();
 	let mut body: Vec<NodeId> = Vec::new();
 
-	let copy_rewrite = |ast: &mut Ast, parameters: &mut Vec<String>, body: &mut Vec<NodeId>, rewrite: CopyRewrite| {
-		*parameters = vec!["T".to_owned()];
+	let copy_rewrite = |ast: &mut Ast, body: &mut Vec<NodeId>, rewrite: CopyRewrite| {
 		let apply = |ast: &mut Ast, current: NodeId| match rewrite {
 			CopyRewrite::Optional => tf_types_call(ast, "optional", [current]),
 			CopyRewrite::WithoutNil => tf_helper_call(ast, HELPER_WITHOUT_NIL, [current]),
@@ -834,8 +846,7 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 		body.extend([guard, local, for_in, ret]);
 	};
 
-	let pick_rewrite = |ast: &mut Ast, parameters: &mut Vec<String>, body: &mut Vec<NodeId>, negate: bool| {
-		*parameters = vec!["T".to_owned(), "K".to_owned()];
+	let pick_rewrite = |ast: &mut Ast, body: &mut Vec<NodeId>, negate: bool| {
 		let is_table = tf_is(ast, t, "table");
 		let condition = tf_not(ast, is_table);
 		let error = tf_error(ast, &format!("{name}<T, K>: expected a table type"));
@@ -866,12 +877,7 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 		body.extend([guard, local, for_in, ret]);
 	};
 
-	let filter_rewrite = |ast: &mut Ast,
-	                      parameters: &mut Vec<String>,
-	                      body: &mut Vec<NodeId>,
-	                      helpers: &mut HashSet<&'static str>,
-	                      negate: bool| {
-		*parameters = vec!["T".to_owned(), "U".to_owned()];
+	let filter_rewrite = |ast: &mut Ast, body: &mut Vec<NodeId>, helpers: &mut HashSet<&'static str>, negate: bool| {
 		helpers.insert(HELPER_DISTRIBUTE);
 		helpers.insert(HELPER_JOIN);
 		let empty = tf_map(ast, []);
@@ -890,13 +896,12 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 	};
 
 	match name {
-		"Partial" => copy_rewrite(ast, &mut parameters, &mut body, CopyRewrite::Optional),
+		"Partial" => copy_rewrite(ast, &mut body, CopyRewrite::Optional),
 		"Required" => {
 			helpers.insert(HELPER_WITHOUT_NIL);
-			copy_rewrite(ast, &mut parameters, &mut body, CopyRewrite::WithoutNil);
+			copy_rewrite(ast, &mut body, CopyRewrite::WithoutNil);
 		}
 		"Readonly" => {
-			parameters = vec!["T".to_owned()];
 			let is_table = tf_is(ast, t, "table");
 			let condition = tf_not(ast, is_table);
 			let ret = tf_return(ast, t);
@@ -921,10 +926,9 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 			let ret = tf_return(ast, result);
 			body.extend([guard, local, for_in, ret]);
 		}
-		"Pick" => pick_rewrite(ast, &mut parameters, &mut body, false),
-		"Omit" => pick_rewrite(ast, &mut parameters, &mut body, true),
+		"Pick" => pick_rewrite(ast, &mut body, false),
+		"Omit" => pick_rewrite(ast, &mut body, true),
 		"Record" => {
-			parameters = vec!["K".to_owned(), "T".to_owned()];
 			helpers.insert(HELPER_DISTRIBUTE);
 			let newtable = tf_types_call(ast, "newtable", []);
 			let local = tf_local(ast, "result", newtable);
@@ -954,17 +958,15 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 			let ret = tf_return(ast, result);
 			body.extend([local, for_in, ret]);
 		}
-		"Exclude" => filter_rewrite(ast, &mut parameters, &mut body, &mut helpers, true),
-		"Extract" => filter_rewrite(ast, &mut parameters, &mut body, &mut helpers, false),
+		"Exclude" => filter_rewrite(ast, &mut body, &mut helpers, true),
+		"Extract" => filter_rewrite(ast, &mut body, &mut helpers, false),
 		"NonNullable" => {
-			parameters = vec!["T".to_owned()];
 			helpers.insert(HELPER_WITHOUT_NIL);
 			let call = tf_helper_call(ast, HELPER_WITHOUT_NIL, [t]);
 			let ret = tf_return(ast, call);
 			body.push(ret);
 		}
 		"ReturnType" => {
-			parameters = vec!["T".to_owned()];
 			helpers.insert(HELPER_RETURN_OF);
 			let is_any = tf_is(ast, t, "any");
 			let any = tf_types(ast, "any");
@@ -983,7 +985,6 @@ pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId 
 		_ => {
 			// "Parameters": a tuple has no Luau spelling, so the parameters become an array of
 			// their union, as the builder spells every tuple.
-			parameters = vec!["T".to_owned()];
 			helpers.insert(HELPER_JOIN);
 			let signature = ast.id("parameters");
 			let parameter = ast.id("parameter");
@@ -1060,32 +1061,23 @@ pub fn require_prelude(state: &mut State<'_>, name: &str) -> String {
 	} else {
 		builder.unique_name(&format!("__{name}"))
 	};
-	let declaration = luau_types_prelude(builder.ast(), name, &unique);
-	let parameters = builder
-		.ast()
-		.get::<TypeFunctionDeclaration>(declaration)
-		.map(|payload| payload.parameters);
 	let symbol = builder.b().synthetic_symbol();
 	let mut entry = TypeAliasEntry::new(symbol, unique.clone());
 	if helper_module {
-		entry.helper_module = true;
-		entry.placed = true;
+		entry.placement = AliasPlacement::HelperModule;
 	} else {
-		entry.type_function = Some(declaration);
+		entry.type_function = Some(luau_types_prelude(builder.ast(), name, &unique));
+		entry.placement = AliasPlacement::Hoisted;
 	}
 	entry.kind = if LUAU_TYPES_PRELUDE_TABLE_NAMES.contains(&name) {
 		NativeTypeKind::Table
 	} else {
 		NativeTypeKind::Unspellable
 	};
-	entry.placement = AliasPlacement::Hoisted;
-	if let Some(parameters) = parameters {
-		for parameter in builder.ast().list_to_vec(parameters) {
-			if let Some(id) = builder.ast().get::<Identifier>(parameter) {
-				entry.generics.push(TypeGeneric::new(id.name.clone()));
-			}
-		}
-	}
+	entry.generics = prelude_parameters(name)
+		.iter()
+		.map(|&parameter| TypeGeneric::new(parameter.to_owned()))
+		.collect();
 	let entry = builder.b().push_entry(entry);
 	builder.b().preludes.insert(name.to_owned(), entry);
 	builder.b().aliases.insert(symbol, Some(entry));

@@ -525,7 +525,7 @@ pub(crate) fn new_project_context_with_import_context(
 	});
 
 	let luau_types = crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts);
-	if crate::luau_types::makes_helper_module(project_type, luau_types) {
+	if crate::luau_types::makes_helper_module(project_type == ProjectType::Package, luau_types) {
 		check_diags.extend(crate::luau_types::check_helper_module_collisions(
 			program,
 			&path_translator,
@@ -930,7 +930,7 @@ pub(crate) fn compile_project_program(
 	let mut pctx = new_project_context(dir, program, opts)?;
 	pctx.source_traces = pipeline.prepared.source_traces;
 	let (mut outputs, _) = compile_project_source_files(dir, program, &pctx, &source_files, opts)?;
-	if crate::luau_types::makes_helper_module(pctx.project_type, pctx.luau_types) {
+	if crate::luau_types::makes_helper_module(pctx.project_type == ProjectType::Package, pctx.luau_types) {
 		let path = crate::luau_types::helper_module_path(&pctx.rojo_context.path_translator);
 		outputs.insert(
 			crate::output::output_path_relative_to_dir(dir, &path),

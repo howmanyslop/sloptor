@@ -6,9 +6,9 @@
 
 use rotor_luau::TypeFunctionDeclaration;
 use rotor_luau::render::{RenderError, render_ast};
-use rotor_support::gopath;
+use rotor_support::gopath::{self, RelError};
 
-use super::luautypes::{Builder, EntryId};
+use super::luautypes::{AliasPlacement, Builder, EntryId};
 use super::luautypes_typefunction_prelude::{LUAU_TYPES_PRELUDE_NAMES, luau_types_prelude};
 use crate::prelude::*;
 use crate::sourcefile::header_comment;
@@ -55,11 +55,11 @@ impl Builder<'_, '_> {
 	/// `Name<arguments>` for the alias of `entry`, read through the helper module's local when the
 	/// alias is declared there.
 	pub fn entry_reference(&mut self, entry: EntryId, arguments: Option<List<element::TypeNode>>) -> NodeId {
-		let (name, helper_module) = {
+		let (name, placement) = {
 			let data = self.b().entry(entry);
-			(data.name.clone(), data.helper_module)
+			(data.name.clone(), data.placement)
 		};
-		if helper_module {
+		if placement == AliasPlacement::HelperModule {
 			self.s.slices.luau_types.requires_helper_module = true;
 			return self
 				.ast()
@@ -75,7 +75,13 @@ pub fn helper_module_import(state: &mut State<'_>) -> Option<NodeId> {
 		return None;
 	}
 	let out_dir = &state.rojo?.path_translator.out_dir;
-	let path = helper_module_require_path(out_dir, &state.source_out_path);
+	let path = match helper_module_require_path(out_dir, &state.source_out_path) {
+		Ok(path) => path,
+		Err(error) => {
+			state.ice(format!("transformer: helperModuleImport: {error}"));
+			return None;
+		}
+	};
 	let local = state.ast.id(LUAU_TYPES_HELPER_MODULE);
 	let require = state.ast.global_id("require");
 	let path = state.ast.str(path);
@@ -85,10 +91,12 @@ pub fn helper_module_import(state: &mut State<'_>) -> Option<NodeId> {
 }
 
 /// The string `require` path of the helper module in `out_dir`, from the output file `out_path`.
-pub fn helper_module_require_path(out_dir: &str, out_path: &str) -> String {
-	let up_from = |folder: &str| {
-		gopath::rel(folder, out_dir).map_or_else(|_| ".".to_owned(), |up| gopath::to_slash(&up).into_owned())
-	};
+///
+/// # Errors
+///
+/// When `out_dir` cannot be made relative to the folder of `out_path`.
+pub fn helper_module_require_path(out_dir: &str, out_path: &str) -> Result<String, RelError> {
+	let up_from = |folder: &str| gopath::rel(folder, out_dir).map(|up| gopath::to_slash(&up).into_owned());
 	let base = gopath::base(out_path);
 	let stem = base
 		.strip_suffix(".luau")
@@ -96,13 +104,13 @@ pub fn helper_module_require_path(out_dir: &str, out_path: &str) -> String {
 		.unwrap_or(&base);
 	let mut folder = gopath::dir(out_path);
 	if INIT_NAMES.contains(&stem) {
-		if up_from(&folder) == "." {
-			return format!("@self/{LUAU_TYPES_HELPER_MODULE}");
+		if up_from(&folder)? == "." {
+			return Ok(format!("@self/{LUAU_TYPES_HELPER_MODULE}"));
 		}
 		folder = gopath::dir(&folder);
 	}
-	match up_from(&folder).as_str() {
+	Ok(match up_from(&folder)?.as_str() {
 		"." => format!("./{LUAU_TYPES_HELPER_MODULE}"),
 		up => format!("{up}/{LUAU_TYPES_HELPER_MODULE}"),
-	}
+	})
 }

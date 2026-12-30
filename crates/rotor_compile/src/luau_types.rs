@@ -7,14 +7,15 @@ use std::path::Path;
 
 use rotor_rojo::{PathTranslator, canonical_file_name};
 use rotor_support::gopath;
-use rotor_transformer::{LUAU_TYPES_HELPER_MODULE, ProjectType, luau_types_helper_module_source};
+use rotor_transformer::{LUAU_TYPES_HELPER_MODULE, luau_types_helper_module_source};
 use rotor_tsrs::compiler::Program;
 
 use crate::compile::Error;
 use crate::output::copies_file;
 use crate::output_record::any_config_makes;
 use crate::outputwriter::OutputWriter;
-use crate::project::{CachedConfig, ProjectOptions, project_is_package_cached, project_source_files};
+use crate::package_layout::is_package_build;
+use crate::project::{CachedConfig, ProjectOptions, project_source_files};
 #[cfg(test)]
 use crate::rbxts_options::RbxtsOptions;
 use crate::rbxts_options::read_rbxts_options;
@@ -83,12 +84,7 @@ pub(crate) fn effective_luau_types_cached(dir: &str, ts_config_path: &str, opts:
 }
 
 fn helper_module_file_name(path_translator: &PathTranslator) -> String {
-	let extension = if path_translator.use_luau_extension {
-		"luau"
-	} else {
-		"lua"
-	};
-	format!("{LUAU_TYPES_HELPER_MODULE}.{extension}")
+	format!("{LUAU_TYPES_HELPER_MODULE}{}", path_translator.luau_ext())
 }
 
 /// The absolute path of the `luauTypes` helper module in `outDir`.
@@ -97,24 +93,19 @@ pub(crate) fn helper_module_path(path_translator: &PathTranslator) -> String {
 }
 
 /// Whether a build writes the helper module: only a package with `luauTypes` on reads it.
-pub(crate) fn makes_helper_module(project_type: ProjectType, luau_types: bool) -> bool {
-	luau_types && project_type == ProjectType::Package
+pub(crate) const fn makes_helper_module(is_package: bool, luau_types: bool) -> bool {
+	luau_types && is_package
 }
 
-/// [`helper_module_path`] when a build of this project writes the module. The project type is
-/// the one `new_project_context` infers.
+/// [`helper_module_path`] when a build of this project writes the module.
 pub(crate) fn project_helper_module(
 	dir: &str,
 	program: &Program,
 	path_translator: &PathTranslator,
 	opts: &ProjectOptions,
-) -> Option<String> {
-	let is_package = match opts.project_type {
-		Some(project_type) => project_type == ProjectType::Package,
-		None => project_is_package_cached(dir, opts).ok()?.1,
-	};
-	(is_package && effective_luau_types_cached(dir, &program.options().config_file_path, opts))
-		.then(|| helper_module_path(path_translator))
+) -> Result<Option<String>, Error> {
+	let luau_types = effective_luau_types_cached(dir, &program.options().config_file_path, opts);
+	Ok(makes_helper_module(is_package_build(dir, opts)?, luau_types).then(|| helper_module_path(path_translator)))
 }
 
 /// The text of the helper module.

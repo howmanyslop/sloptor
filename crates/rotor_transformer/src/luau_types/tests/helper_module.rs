@@ -105,8 +105,13 @@ fn luau_types_helper_module_require_paths() {
 		("/project/out/init.lua", "@self/__luauTypes"),
 		("/project/out/x/a.lua", "../__luauTypes"),
 	] {
-		assert_eq!(helper_module_require_path("/project/out", out_path), want, "{out_path}");
+		assert_eq!(
+			helper_module_require_path("/project/out", out_path).as_deref().ok(),
+			Some(want),
+			"{out_path}"
+		);
 	}
+	assert!(helper_module_require_path("/project/out", "elsewhere/a.luau").is_err());
 }
 
 #[test]

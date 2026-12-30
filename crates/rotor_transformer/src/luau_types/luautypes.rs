@@ -218,6 +218,9 @@ pub enum AliasPlacement {
 	AtDeclaration,
 	/// `hoisted`
 	Hoisted,
+	/// A type function of the helper module of a package: this file has no statement for it, and
+	/// a use reads it through the module's local.
+	HelperModule,
 }
 
 /// An index into a builder's entries.
@@ -248,9 +251,6 @@ pub struct TypeAliasEntry {
 	pub exported: bool,
 	/// Where the statement is emitted.
 	pub placement: AliasPlacement,
-	/// The alias is a type function of the helper module: this file declares nothing, and a use
-	/// reads it through the module's local.
-	pub helper_module: bool,
 	/// The alias's own type parameter types, in TS order.
 	pub params: Vec<Option<P<Type>>>,
 	/// The losses recorded while the body and defaults were built.
@@ -274,7 +274,6 @@ impl TypeAliasEntry {
 			callable: false,
 			exported: false,
 			placement: AliasPlacement::AtDeclaration,
-			helper_module: false,
 			params: Vec::new(),
 			losses: Vec::new(),
 			building: false,

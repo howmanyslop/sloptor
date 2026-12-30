@@ -23,6 +23,7 @@ mod tests;
 use rotor_luau::TypeGeneric;
 
 use self::luautypes::TypeBuilder;
+pub use self::luautypes_helper_module::{LUAU_TYPES_HELPER_MODULE, luau_types_helper_module_source};
 use self::nativetypes::TypeGenericScope;
 use crate::prelude::*;
 
@@ -39,8 +40,6 @@ pub struct SliceState {
 	/// A type of the file reads the helper module.
 	requires_helper_module: bool,
 }
-
-pub use self::luautypes_helper_module::{LUAU_TYPES_HELPER_MODULE, luau_types_helper_module_source};
 
 /// `local __luauTypes = require("<path>")` when a type of this file reads the helper module of a
 /// package. Call it after the file's statements are transformed.

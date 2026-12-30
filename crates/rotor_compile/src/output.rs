@@ -240,7 +240,6 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	if let Some(timings) = timings {
 		timings.set_source_counts(source_files.len(), source_files.len());
 	}
-	let helper_module = project_helper_module(&dir, program, &path_translator, &opts);
 
 	let stop_manifest = start_stage(timings, Stage::IncrementalManifest);
 	let mut manifest_path = path_translator.build_info_output_path.clone();
@@ -350,6 +349,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			Some(&helper_module_path(&path_translator)),
 		);
 	}
+	let helper_module = project_helper_module(&dir, program, &path_translator, &opts)?;
 
 	let stop_selection = start_stage(timings, Stage::IncrementalSelection);
 	let source_output_paths: Vec<String> = source_files
