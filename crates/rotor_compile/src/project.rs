@@ -524,6 +524,15 @@ pub(crate) fn new_project_context_with_import_context(
 		ProjectType::Model
 	});
 
+	let luau_types = crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts);
+	if crate::luau_types::makes_helper_module(project_type == ProjectType::Package, luau_types) {
+		check_diags.extend(crate::luau_types::check_helper_module_collisions(
+			program,
+			&path_translator,
+			&get_root_dirs(program).map_err(Failure::bare)?,
+		));
+	}
+
 	// The four plain-text emit failures (compileFiles.ts L82-98).
 	let emit_failure =
 		|message: &str| Failure::strings(vec![message.to_owned()], Error::message("compile: emit failure"));
@@ -593,7 +602,7 @@ pub(crate) fn new_project_context_with_import_context(
 		env: Env::load(&env_dir),
 		files: Arc::new(FileResolver::new(&env_dir)),
 		native_types: crate::native_types::effective_native_types_cached(dir, &options.config_file_path, opts),
-		luau_types: crate::luau_types::effective_luau_types_cached(dir, &options.config_file_path, opts),
+		luau_types,
 		rojo_context: RojoContext {
 			resolver: rojo_resolver,
 			path_translator,
@@ -920,7 +929,14 @@ pub(crate) fn compile_project_program(
 	let source_files = pipeline.prepared.source_files;
 	let mut pctx = new_project_context(dir, program, opts)?;
 	pctx.source_traces = pipeline.prepared.source_traces;
-	let (outputs, _) = compile_project_source_files(dir, program, &pctx, &source_files, opts)?;
+	let (mut outputs, _) = compile_project_source_files(dir, program, &pctx, &source_files, opts)?;
+	if crate::luau_types::makes_helper_module(pctx.project_type == ProjectType::Package, pctx.luau_types) {
+		let path = crate::luau_types::helper_module_path(&pctx.rojo_context.path_translator);
+		outputs.insert(
+			crate::output::output_path_relative_to_dir(dir, &path),
+			crate::luau_types::helper_module_source().map_err(Failure::bare)?,
+		);
+	}
 	Ok(outputs)
 }
 

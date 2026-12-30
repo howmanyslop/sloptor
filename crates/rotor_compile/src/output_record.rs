@@ -52,7 +52,8 @@ impl OutputSync {
 	}
 }
 
-/// The paths the program's sources compile to, absolute.
+/// The paths the program's sources compile to, and the helper module that the build writes with
+/// them, absolute.
 struct ProgramOutputs {
 	luau: Vec<String>,
 	declarations: Vec<String>,
@@ -62,10 +63,11 @@ fn program_outputs(
 	program: &Program,
 	path_translator: &PathTranslator,
 	source_files: &[P<SourceFile>],
+	helper_module: Option<&str>,
 ) -> ProgramOutputs {
 	let options = program.options();
 	let mut outputs = ProgramOutputs {
-		luau: Vec::new(),
+		luau: helper_module.into_iter().map(str::to_owned).collect(),
 		declarations: Vec::new(),
 	};
 	for file in source_files {
@@ -155,6 +157,24 @@ fn outputs_of_other_configs(dir: &str, config: &str, case_sensitive: bool) -> Ha
 		.collect()
 }
 
+/// Whether the record of `out_dir` lists `output` for an existing tsconfig other than `config`.
+pub(crate) fn other_config_makes(out_dir: &str, config: &str, output: &str, case_sensitive: bool) -> bool {
+	outputs_of_other_configs(&gopath::clean(out_dir), config, case_sensitive)
+		.contains(&canonical_file_name(output, case_sensitive))
+}
+
+/// Whether the record of `out_dir` lists `output` for a tsconfig.
+pub(crate) fn any_config_makes(out_dir: &str, output: &str, case_sensitive: bool) -> bool {
+	let dir = gopath::clean(out_dir);
+	read_projects(&gopath::join(&[&dir, OUTPUT_RECORD_FILENAME]))
+		.values()
+		.flatten()
+		.any(|path| {
+			canonical_file_name(&gopath::join(&[&dir, path]), case_sensitive)
+				== canonical_file_name(output, case_sensitive)
+		})
+}
+
 /// Removes `path` and the directories that this leaves empty. False when there is nothing to
 /// remove: no such file, a directory, or a path that is outside `out_dir`.
 fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
@@ -190,11 +210,13 @@ fn remove_output(out_dir: &str, path: &str) -> io::Result<bool> {
 /// reads, and that no other existing tsconfig's entry lists, in the record of `outDir` or of another
 /// directory above the output. Then records what the program makes now in `outDir`.
 ///
-/// `copied` holds the files this build copied, which stay.
+/// `helper_module` is the `luauTypes` helper module that the build of this tsconfig writes, which
+/// has no source. `copied` holds the files this build copied, which stay.
 pub(crate) fn sync_output_record(
 	program: &Program,
 	path_translator: &PathTranslator,
 	source_files: &[P<SourceFile>],
+	helper_module: Option<&str>,
 	emit: Emit,
 	copied: &[&[String]],
 ) -> OutputSync {
@@ -225,7 +247,7 @@ pub(crate) fn sync_output_record(
 		.cloned()
 		.unwrap_or(config);
 	let previous = projects.get(&config).cloned();
-	let outputs = program_outputs(program, path_translator, source_files);
+	let outputs = program_outputs(program, path_translator, source_files, helper_module);
 	let mut current: BTreeSet<String> = outputs.declarations.iter().filter_map(inside).collect();
 	let luau = outputs.luau.iter().filter_map(inside);
 	match emit {

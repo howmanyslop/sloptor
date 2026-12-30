@@ -48,7 +48,7 @@ pub fn find_luau_analyzer() -> Option<Analyzer> {
 }
 
 /// `lookupLuauTool`: `name` on `PATH`, then through `mise which name`.
-fn lookup_luau_tool(name: &str) -> Option<PathBuf> {
+pub fn lookup_luau_tool(name: &str) -> Option<PathBuf> {
 	if let Some(paths) = std::env::var_os("PATH") {
 		for directory in std::env::split_paths(&paths) {
 			let candidate = directory.join(name);
@@ -76,7 +76,18 @@ fn luau_stub_path() -> PathBuf {
 pub fn analyze_luau_strict(analyzer: &Analyzer, source: &str, with_stub: bool) -> Option<Vec<String>> {
 	let directory = tempfile::tempdir().expect("a temporary directory");
 	std::fs::write(directory.path().join(LUAU_MODULE_NAME), source).expect("the module writes");
-	std::fs::write(directory.path().join(".luaurc"), LUAU_STRICT_CONFIG).expect("the config writes");
+	analyze_luau_files_strict(analyzer, directory.path(), &[LUAU_MODULE_NAME], with_stub)
+}
+
+/// [`analyze_luau_strict`] for the modules `names` of the folder `directory`, which the analyzer
+/// loads together, so that a string `require` between them resolves.
+pub fn analyze_luau_files_strict(
+	analyzer: &Analyzer,
+	directory: &Path,
+	names: &[&str],
+	with_stub: bool,
+) -> Option<Vec<String>> {
+	std::fs::write(directory.join(".luaurc"), LUAU_STRICT_CONFIG).expect("the config writes");
 
 	let mut args: Vec<String> = match analyzer.kind {
 		AnalyzerKind::Lsp => {
@@ -90,11 +101,11 @@ pub fn analyze_luau_strict(analyzer: &Analyzer, source: &str, with_stub: bool) -
 		}
 		AnalyzerKind::Analyze => vec!["--mode=strict".to_owned()],
 	};
-	args.push(LUAU_MODULE_NAME.to_owned());
+	args.extend(names.iter().map(|&name| name.to_owned()));
 
 	let output = Command::new(&analyzer.path)
 		.args(&args)
-		.current_dir(directory.path())
+		.current_dir(directory)
 		.output()
 		.expect("the analyzer runs");
 	let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -119,9 +130,10 @@ pub fn analyze_luau_strict(analyzer: &Analyzer, source: &str, with_stub: bool) -
 		.map(str::to_owned)
 		.collect();
 	assert!(
-		!failed || !findings.is_empty() || text.contains(&format!("{LUAU_MODULE_NAME}(")),
-		"{} exited 1 without reporting on {LUAU_MODULE_NAME}:\n{text}",
-		analyzer.path.display()
+		!failed || !findings.is_empty() || names.iter().any(|name| text.contains(&format!("{name}("))),
+		"{} exited 1 without reporting on {}:\n{text}",
+		analyzer.path.display(),
+		names.join(", ")
 	);
 	if with_stub
 		&& analyzer.kind == AnalyzerKind::Analyze

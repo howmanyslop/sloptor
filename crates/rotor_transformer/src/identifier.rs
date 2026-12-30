@@ -4,10 +4,10 @@ use rotor_tsrs::ast::{self as tsast, ModifierFlags, SymbolFlags};
 
 use crate::diagnostics;
 use crate::exports::is_symbol_mutable;
-use crate::macros;
 use crate::prelude::*;
 use crate::types::get_first_construct_symbol;
 use crate::util::{index_of_node, is_ancestor_of};
+use crate::{luau_types, macros};
 
 /// The shorthand-aware symbol lookup shared by [`transform_identifier`] and
 /// [`transform_identifier_defined`]: an identifier inside a shorthand property assignment
@@ -279,12 +279,13 @@ pub fn is_global_this_symbol(symbol: P<Symbol>) -> bool {
 }
 
 /// `ValidateIdentifier` (`statementlist.go`; `util/validateIdentifier.ts`): reserved-word and
-/// invalid-identifier diagnostics.
+/// invalid-identifier diagnostics. A file that reads the `luauTypes` helper module also reserves
+/// the local that binds it.
 pub fn validate_identifier(state: &mut State<'_>, node: P<Node>) {
 	let text = node.text();
 	if !rotor_luau::is_valid_identifier(text) {
 		state.diags.add(diagnostics::no_invalid_identifier(node));
-	} else if rotor_luau::is_reserved_identifier(text) {
+	} else if rotor_luau::is_reserved_identifier(text) || luau_types::reserves_identifier(state, text) {
 		state.diags.add(diagnostics::no_reserved_identifier(node));
 	}
 }

@@ -8,6 +8,7 @@ mod luautypes_alias;
 mod luautypes_builder;
 mod luautypes_class;
 mod luautypes_emit;
+mod luautypes_helper_module;
 mod luautypes_opaque;
 mod luautypes_typefunction;
 mod luautypes_typefunction_prelude;
@@ -22,6 +23,7 @@ mod tests;
 use rotor_luau::TypeGeneric;
 
 use self::luautypes::TypeBuilder;
+pub use self::luautypes_helper_module::{LUAU_TYPES_HELPER_MODULE, luau_types_helper_module_source};
 use self::nativetypes::TypeGenericScope;
 use crate::prelude::*;
 
@@ -35,6 +37,19 @@ pub struct SliceState {
 	/// `nativeTypeBuilder`: the native annotations' own builder when `luauTypes` owns the
 	/// shared one.
 	native: Option<TypeBuilder>,
+	/// A type of the file reads the helper module.
+	requires_helper_module: bool,
+}
+
+/// `local __luauTypes = require("<path>")` when a type of this file reads the helper module of a
+/// package. Call it after the file's statements are transformed.
+pub fn helper_module_import(state: &mut State<'_>) -> Option<NodeId> {
+	luautypes_helper_module::helper_module_import(state)
+}
+
+/// Whether `name` is the local of the helper module in a project whose files bind it.
+pub fn reserves_identifier(state: &State<'_>, name: &str) -> bool {
+	name == LUAU_TYPES_HELPER_MODULE && luautypes_helper_module::uses_helper_module(state)
 }
 
 /// `hasNativeDirective` (`nativetypes.go`): the file's leading comments contain `//!native`.

@@ -602,7 +602,7 @@ const GONE_OUTPUTS: [&str; 4] = [
 const NONE: [&str; 0] = [];
 
 /// Merges `overrides` into the top level of `tsconfig.json`.
-fn patch_config(temp: &Temp, overrides: &serde_json::Value) {
+pub fn patch_config(temp: &Temp, overrides: &serde_json::Value) {
 	let mut config: serde_json::Value =
 		serde_json::from_slice(&fs::read(temp.join("tsconfig.json")).expect("the config reads"))
 			.expect("the config parses");

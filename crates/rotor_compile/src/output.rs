@@ -39,8 +39,9 @@ use crate::incremental_signature::{
 	PluginGlobOrigins, changed_source_paths, narrow_selection_by_declaration_signature, recovered_input_paths,
 	unrecorded_input_paths,
 };
+use crate::luau_types::{helper_module_path, project_helper_module, write_helper_module};
 use crate::macrodecl::source_uses_macros;
-use crate::output_record::{Emit, sync_output_record};
+use crate::output_record::{Emit, other_config_makes, sync_output_record};
 use crate::outputwriter::OutputWriter;
 use crate::outputwriter::WriteOutcome;
 use crate::package_layout::prepare_package_layout;
@@ -343,8 +344,12 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			previous_manifest.as_ref(),
 			current_manifest,
 			&manifest_path,
+			// Kept as the Luau of an earlier build is: when the record lists it, whatever
+			// `luauTypes` says now.
+			Some(&helper_module_path(&path_translator)),
 		);
 	}
+	let helper_module = project_helper_module(&dir, program, &path_translator, &opts)?;
 
 	let stop_selection = start_stage(timings, Stage::IncrementalSelection);
 	let source_output_paths: Vec<String> = source_files
@@ -435,7 +440,21 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	});
 	let stop_cleanup = start_stage(timings, Stage::Cleanup);
 	if !copy_files_gate.skip_cleanup {
-		cleanup_outputs(&path_translator, program.options().source_map.is_true());
+		// The helper module has no source: it stays while this tsconfig or another one makes it.
+		let helper_path = helper_module_path(&path_translator);
+		let kept_helper_module = (helper_module.is_some()
+			|| other_config_makes(
+				&path_translator.out_dir,
+				&program.options().config_file_path,
+				&helper_path,
+				program.use_case_sensitive_file_names(),
+			))
+		.then_some(helper_path);
+		cleanup_outputs(
+			&path_translator,
+			program.options().source_map.is_true(),
+			kept_helper_module.as_deref(),
+		);
 	}
 	stop_cleanup.stop();
 
@@ -475,6 +494,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			rojo_cache.clone(),
 			&copy_files_gate,
 			&include_outputs,
+			helper_module.as_deref(),
 			&mut noop,
 		)
 	} else {
@@ -518,6 +538,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				rojo_cache.clone(),
 				&copy_files_gate,
 				&include_outputs,
+				helper_module.as_deref(),
 				&mut join,
 			);
 			let joined = join();
@@ -556,6 +577,7 @@ fn build_after_copy(
 	rojo_cache: Option<Arc<RojoResolverCache>>,
 	copy_files_gate: &crate::copyfilesgate::CopyFilesGateOutputs,
 	include_outputs: &[String],
+	helper_module: Option<&str>,
 	join_copy: &mut dyn FnMut() -> Result<(), Error>,
 ) -> Result<BuildResult, BuildFailure> {
 	let timings_arc = opts.timings.clone();
@@ -762,6 +784,11 @@ fn build_after_copy(
 		input_stamps = built_stamps;
 	}
 	let mut emitted_files = write_result?;
+	if let Some(path) = helper_module
+		&& write_helper_module(writer, path)?
+	{
+		emitted_files.push(path.to_owned());
+	}
 	if let Some(timings) = timings {
 		timings.set_emitted_entries(emitted_files.len());
 	}
@@ -790,14 +817,16 @@ fn build_after_copy(
 		original_program,
 		path_translator,
 		source_files,
+		helper_module,
 		Emit::All,
 		&[&copy_files_gate.owned_outputs, include_outputs],
 	);
 	let mut current_outputs = writer.current_outputs();
 	output_sync.drop_stale(writer, &mut current_outputs);
 	if copy_files_gate.skip_cleanup {
-		// No cleanup ran and nothing was selected: the pre-build index is still valid.
-		prune_missing_outputs(previous_presence, &mut current_outputs);
+		// No cleanup ran and nothing was selected: the pre-build index is still valid, except for
+		// an output with no source that this build wrote.
+		current_outputs.retain(|path, _| writer.is_confirmed(path) || previous_presence.has_regular(path));
 	} else {
 		let unconfirmed = writer.unconfirmed_keys(current_outputs.keys());
 		if !unconfirmed.is_empty() {
@@ -1253,6 +1282,7 @@ fn build_declarations_only(
 	previous_manifest: Option<&IncrementalManifest>,
 	mut current_manifest: IncrementalManifest,
 	manifest_path: &str,
+	helper_module: Option<&str>,
 ) -> Result<BuildResult, BuildFailure> {
 	let timings = opts.timings();
 	if !program.options().get_emit_declarations() {
@@ -1289,7 +1319,14 @@ fn build_declarations_only(
 		timings.set_hash_skips(writer.hash_skip_count());
 	}
 	let stop_persistence = start_stage(timings, Stage::Persistence);
-	let output_sync = sync_output_record(program, path_translator, source_files, Emit::DeclarationsOnly, &[]);
+	let output_sync = sync_output_record(
+		program,
+		path_translator,
+		source_files,
+		helper_module,
+		Emit::DeclarationsOnly,
+		&[],
+	);
 	let mut outputs = writer.current_outputs();
 	output_sync.drop_stale(writer, &mut outputs);
 	let presence = writer.new_output_presence_index(outputs.keys());
@@ -1785,13 +1822,13 @@ pub(crate) fn collect_owned_output_paths(
 	owned.into_iter().collect()
 }
 
-/// `cleanupOutputs`: removes the orphaned outputs under `outDir`.
-pub(crate) fn cleanup_outputs(path_translator: &PathTranslator, source_maps_enabled: bool) {
-	cleanup_dir_recursively(path_translator, &path_translator.out_dir, source_maps_enabled);
+/// `cleanupOutputs`: removes the orphaned outputs under `outDir`, except for `kept`.
+pub(crate) fn cleanup_outputs(path_translator: &PathTranslator, source_maps_enabled: bool, kept: Option<&str>) {
+	cleanup_dir_recursively(path_translator, &path_translator.out_dir, source_maps_enabled, kept);
 }
 
 /// `cleanupDirRecursively`
-fn cleanup_dir_recursively(path_translator: &PathTranslator, dir: &str, source_maps_enabled: bool) {
+fn cleanup_dir_recursively(path_translator: &PathTranslator, dir: &str, source_maps_enabled: bool, kept: Option<&str>) {
 	let Ok(mut entries) = fs::read_dir(dir).map(|entries| entries.filter_map(Result::ok).collect::<Vec<_>>()) else {
 		return;
 	};
@@ -1803,7 +1840,10 @@ fn cleanup_dir_recursively(path_translator: &PathTranslator, dir: &str, source_m
 			if name == ".git" {
 				continue;
 			}
-			cleanup_dir_recursively(path_translator, &item_path, source_maps_enabled);
+			cleanup_dir_recursively(path_translator, &item_path, source_maps_enabled, kept);
+		}
+		if kept == Some(item_path.as_str()) {
+			continue;
 		}
 		try_remove_output(path_translator, &item_path, source_maps_enabled);
 	}
@@ -1968,12 +2008,18 @@ fn copy_dir(path_translator: &PathTranslator, item_path: &str) -> Result<(), Err
 	Ok(())
 }
 
-fn copy_file(path_translator: &PathTranslator, item_path: &str) -> Result<(), Error> {
+/// Whether the build copies the file at `item_path` into `outDir`: not a source, and a declaration
+/// file only when the project emits declarations.
+pub(crate) fn copies_file(path_translator: &PathTranslator, item_path: &str) -> bool {
 	if item_path.ends_with(".d.ts") {
-		if !path_translator.declaration {
-			return Ok(());
-		}
-	} else if is_compilable_file_extension(item_path) {
+		path_translator.declaration
+	} else {
+		!is_compilable_file_extension(item_path)
+	}
+}
+
+fn copy_file(path_translator: &PathTranslator, item_path: &str) -> Result<(), Error> {
+	if !copies_file(path_translator, item_path) {
 		return Ok(());
 	}
 

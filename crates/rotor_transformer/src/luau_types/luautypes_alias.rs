@@ -93,7 +93,8 @@ pub fn luau_hoisted_type_statements(state: &mut State<'_>) -> Statements {
 	}
 	let mut builder = types(state);
 	for entry in builder.aliases() {
-		if builder.b().entry(entry).placed {
+		let data = builder.b().entry(entry);
+		if data.placed || data.placement == AliasPlacement::HelperModule {
 			continue;
 		}
 		builder.b().entry_mut(entry).placed = true;

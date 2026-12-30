@@ -25,6 +25,7 @@ mod builder;
 mod class;
 mod emit;
 mod golden;
+mod helper_module;
 mod native;
 mod native_luau;
 mod policy;

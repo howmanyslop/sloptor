@@ -1671,8 +1671,7 @@ impl Builder<'_, '_> {
 		}
 		let declared = super::luautypes_builder::declared_arguments(self.b().entry(entry), &arguments);
 		let type_arguments = self.build_type_args(&declared, ctx.nested());
-		let name = self.b().entry(entry).name.clone();
-		let reference = self.ast().type_reference(name, type_arguments);
+		let reference = self.entry_reference(entry, type_arguments);
 		self.set_origin(reference, SymKey::Real(symbol));
 		Some(self.finish(reference, false))
 	}
@@ -1706,9 +1705,8 @@ impl Builder<'_, '_> {
 			nodes.push(built.node);
 		}
 		let entry = self.alias_for(Some(SymKey::Real(symbol)))?;
-		let name = self.b().entry(entry).name.clone();
 		let type_arguments = self.ast().list_from::<element::TypeNode>(nodes);
-		let reference = self.ast().type_reference(name, Some(type_arguments));
+		let reference = self.entry_reference(entry, Some(type_arguments));
 		self.set_origin(reference, SymKey::Real(symbol));
 		Some(self.finish(reference, false))
 	}

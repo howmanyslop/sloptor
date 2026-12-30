@@ -108,7 +108,7 @@ Pinned by `luautypes_builder_test.go` over `testdata/luautypes/src/*.ts`.
 | `object`, `{}`, `defined`, an interface without members or with only symbol keys | `unknown`: functions, userdata and, for all but `object`, primitives satisfy them; a union with one of them written in place is `unknown` | |
 | an interface that extends a Roblox class or datatype or `Function` | its bases and a table of its own members, `Folder & { Extra: number }`; `any` when Luau cannot name a base, or with an index signature over a Roblox type (`Folder & { [string]: unknown }` has no readable key) | Unspellable for `any` |
 | a callable with named members or an index signature | its call signatures and a table, `((x: number) -> number) & { tag: number }` | |
-| `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">` | |
+| `Partial`, `Required`, `Readonly`, `Pick`, `Omit` over a Roblox type or an interface that extends one | a call of the prelude, `__Omit<Folder, "Name">`, or `__luauTypes.Omit<Folder, "Name">` in a package | |
 | any other mapped type over a Roblox class | `any` | Unspellable |
 | a mapped type whose keys depend on a free type parameter, `{ [P in K]: T[P] }` | `any` | |
 | `A \| B` | `TypeUnion`, members deduped structurally (`Array<number> \| number[]` is `{ number }`), optional over a union parenthesized `(string \| number)?`, a function member parenthesized `string \| ((n: number) -> string)` | |
@@ -161,8 +161,9 @@ Pinned by `luautypes_alias_test.go` over `aliases.ts`, `imports.ts` and `lib/sha
   `export { X }` / `export type { X }` specifier, a member of an exported namespace chain, or an
   ambient export context. `export =` modules still emit `export type`, because Luau's
   `export type` is independent of the returned value. A mirrored type is never exported again.
-- Everything that isn't a top-level declaration of the file is hoisted after the header (and
-  the `local TS` import), before the file's first statement, in registration order: nested
+- Everything that isn't a top-level declaration of the file is hoisted after the header (the
+  `local TS` import, then the `require` of the helper module in a package file that reads it),
+  before the file's first statement, in registration order: nested
   declarations under flattened names (`Geometry.Size` is `export type Geometry_Size`), ambient
   declarations, class expressions, synthesized `Anonymous_N` aliases, and every type from
   another file, `node_modules` or the lib. Imported types are mirrored under their local import
@@ -339,11 +340,13 @@ and one wrong table.
 - Parameters are annotated `T: type` (`type function Partial2(T: type)`): without it an early
   `return T` over-constrains the inferred return type and the body fails to type-check even
   though it evaluates (probe `type-function-param-annotated.luau`).
-- The prelude maps TypeScript's built-in helpers used generically to hand-written twins,
-  hoisted after the header and never exported: `__Partial`, `__Required`, `__Readonly`, `__Pick`,
+- The prelude maps TypeScript's built-in helpers used generically to hand-written twins. In a
+  game or a model, and in a file of no project, each file declares the ones it uses, hoisted
+  after the header and never exported: `__Partial`, `__Required`, `__Readonly`, `__Pick`,
   `__Omit`, `__Record`, `__Exclude`, `__Extract`, `__NonNullable`, `__ReturnType`,
   `__Parameters` (`fill<T>(partial: __Partial<T>, defaults: T): T`). `__Partial` ends with
-  the worked `Partial2` body.
+  the worked `Partial2` body. A package reads them from its helper module instead; see the next
+  section. The points below name the per-file form, and hold for both.
 - `__Partial`, `__Required`, `__Readonly`, `__Pick` and `__Omit` also map a class and each part of
   an intersection. The `members` helper reads a class and its parents into a table. A method there
   takes its class as `self`, so a call on the table would fail; the `method` helper makes `self`
@@ -370,6 +373,61 @@ and one wrong table.
   ``Box`` names a type outside the type function; type-function bodies see no outer names`, with
   the loss kind of the construct that blocked translation (InferType, KeyRemap, MappedType,
   ConditionalType).
+
+## The helper module of a package
+
+Pinned by `luau_types/tests/helper_module.rs` over `testdata/transformer-unit/luautypes-package`,
+and by `rotor_compile`'s `tests/luau_types_helper.rs` for the build.
+
+- A project of type `package` with `luauTypes` on gets one module, `__luauTypes.luau`, in the
+  root of `outDir` (`__luauTypes.lua` with the `.lua` output extension). It holds all eleven
+  prelude functions as `export type function Partial(T: type)` and so on, without the `__`
+  prefix, and ends with `return {}` so that a `require` of it succeeds at run time. A body is
+  the per-file body: only the declared name changes, the name the body uses to call itself, and
+  `export`. Each body keeps its own `method` and `members` helpers.
+- The text is constant for one sloptor version: the header comment, then the eleven functions.
+  It doesn't depend on the project or on which helpers the project uses.
+- No file of the package declares a prelude function. The registry entry of a helper has no
+  statement. A use is a qualified reference through the local that binds the module:
+  `local __luauTypes = require("./__luauTypes")`, then `__luauTypes.Partial<T>`. The `require`
+  follows the header and comes before every hoisted alias, so a mirrored imported type that
+  uses a helper can read it. A file that builds no such reference gets no `require`. A mirrored
+  type from another package also refers to the module of the project being built; no `require`
+  crosses a package boundary.
+- The local is `__luauTypes`, a fixed name, because a type reference names its module by text.
+  In a package with `luauTypes` on, `__luauTypes` is a reserved identifier
+  (`noReservedIdentifier`), the way `TS` is everywhere, so no value of a file can take it.
+- The path is a relative string `require`, which `luau-analyze`, `luau-lsp analyze`, the Luau
+  CLI and Roblox Studio resolve without a sourcemap. With `k` the number of folders between the
+  root of `outDir` and the folder of the output file:
+  - a file that isn't an `init` file: `./__luauTypes` for `k = 0`, else `../` `k` times, then
+    `__luauTypes`;
+  - an `init` file (`init.luau`, `init.server.luau`, `init.client.luau`): `@self/__luauTypes`
+    for `k = 0`, `./__luauTypes` for `k = 1`, else `../` `k - 1` times, then `__luauTypes`. In
+    an `init` file, `./` is the folder that holds the folder of the file.
+- An unresolved `require` makes each use a strict-mode error (`Unknown type
+  '__luauTypes.Partial'`), not `any`, so a wrong path fails the analyzer tests.
+- A type function body can't call a type function of another module (`Type function cannot
+  reference outer local`). No translated body calls a prelude function, and that must stay so.
+- The build writes the module on every build of such a project, also when no file uses a
+  helper, through the output writer that skips unchanged text. Full, incremental and watch
+  builds then give the same `outDir` without a project-wide use count. The module is not counted
+  as a compiled file.
+- The module has no source, so the build names it as an output of the tsconfig in the output
+  record (`rbxts.outputs.tsbuildinfo`). The removal of orphaned outputs keeps it while this
+  tsconfig makes it or the record lists it for another tsconfig with the same `outDir`. A build
+  with `luauTypes` off removes it, unless such a tsconfig still makes it.
+- An input, compiled or copied, whose output takes the name of the module in the root of
+  `outDir` fails the build with the project-level diagnostic `luauTypesHelperModuleCollision`,
+  which names its path. That is a file there named `__luauTypes.<anything>`
+  (`src/__luauTypes.ts`, `.tsx`, `.server.ts`, a hand-written `.luau`, `.json`), and the folder
+  `__luauTypes` with any content: beside the module, the folder makes the string `require`
+  ambiguous. The check runs before the build writes the module, so no hand-written file is
+  replaced. In a build in place, the module is among the inputs; it is accepted when the output
+  record lists it.
+- Game and model projects keep the prelude in each file. A game maps the folders of `outDir` to
+  different services, so one module in the root of `outDir` isn't reachable by the same relative
+  path in the DataModel. `nativeTypes` alone never reads the module.
 
 ## Fidelity-loss policy
 
@@ -404,6 +462,12 @@ indexers) stay out of the output. Tests assert them through `LuauTypeLosses()`.
   verbatim. `TestLuauTypesGolden` compares every fixture byte for byte against
   `testdata/luautypes/golden/` (`go test ./internal/transformer -run TestLuauTypesGolden -update`
   rewrites them) and pins a few policy lines so a blind update can.t regress them.
+- The helper module tests render the fixtures of `testdata/luautypes-package` as a package, write
+  them at their places in an `out` folder beside the module, and load the folder: the analyzer
+  must accept every file (one user beside the module, in a folder, in the root `init` file and
+  in the `init` file of a folder), accept `{}` and `{ x = 1 }` for `Partial<{ x: number }>`
+  through the module and reject `{ x = "no" }`, and the Luau CLI must load each file. They skip
+  like the others when the tool isn't installed.
 - `TestLuauTypesKeepsNativeSignatures` pins the interaction rule, and the native fixture tests
   pin that `nativeTypes` output is unchanged.
 

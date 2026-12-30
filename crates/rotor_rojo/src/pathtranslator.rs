@@ -191,7 +191,9 @@ impl PathTranslator {
 		}
 	}
 
-	const fn luau_ext(&self) -> &'static str {
+	/// The extension of a compiled output, with its dot: `.luau` or `.lua`.
+	#[must_use]
+	pub const fn luau_ext(&self) -> &'static str {
 		if self.use_luau_extension { LUAU_EXT } else { LUA_EXT }
 	}
 

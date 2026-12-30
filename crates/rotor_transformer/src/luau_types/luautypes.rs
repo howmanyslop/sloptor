@@ -218,6 +218,9 @@ pub enum AliasPlacement {
 	AtDeclaration,
 	/// `hoisted`
 	Hoisted,
+	/// A type function of the helper module of a package: this file has no statement for it, and
+	/// a use reads it through the module's local.
+	HelperModule,
 }
 
 /// An index into a builder's entries.
