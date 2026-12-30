@@ -187,6 +187,30 @@ fn an_unchanged_build_does_not_write_the_helper_module_again() {
 	}
 }
 
+/// A module that a build writes again is in the incremental manifest, so the build after it
+/// still checks the text.
+#[test]
+fn a_helper_module_that_was_deleted_is_checked_again() {
+	let temp = store_project("@scope/helper-fixture");
+	make_incremental(&temp);
+	try_build_settled(&temp.dir(), &luau_types()).expect("the first build");
+	let module = read(&temp, HELPER_MODULE);
+
+	fs::remove_file(temp.join(HELPER_MODULE)).expect("the module deletes");
+	try_build_settled(&temp.dir(), &luau_types()).expect("the second build");
+	assert!(
+		read(&temp, HELPER_MODULE) == module,
+		"the second build writes the module"
+	);
+
+	temp.write(HELPER_MODULE, "junk\n");
+	try_build_settled(&temp.dir(), &luau_types()).expect("the third build");
+	assert!(
+		read(&temp, HELPER_MODULE) == module,
+		"the third build writes the module"
+	);
+}
+
 #[test]
 fn turning_luau_types_off_removes_the_helper_module() {
 	for incremental in [true, false] {

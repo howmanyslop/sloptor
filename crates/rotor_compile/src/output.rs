@@ -824,8 +824,9 @@ fn build_after_copy(
 	let mut current_outputs = writer.current_outputs();
 	output_sync.drop_stale(writer, &mut current_outputs);
 	if copy_files_gate.skip_cleanup {
-		// No cleanup ran and nothing was selected: the pre-build index is still valid.
-		prune_missing_outputs(previous_presence, &mut current_outputs);
+		// No cleanup ran and nothing was selected: the pre-build index is still valid, except for
+		// an output with no source that this build wrote.
+		current_outputs.retain(|path, _| writer.is_confirmed(path) || previous_presence.has_regular(path));
 	} else {
 		let unconfirmed = writer.unconfirmed_keys(current_outputs.keys());
 		if !unconfirmed.is_empty() {
