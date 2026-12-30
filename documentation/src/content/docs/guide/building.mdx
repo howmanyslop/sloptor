@@ -327,10 +327,44 @@ What changed, line by line:
 - Locals read like hand-written Luau. An initialized local takes its type from its value, so `let count: number = 0` compiles to `local count = 0`, and an imported binding compiles to `local aNumber = _primitives.aNumber`. A local gets an annotation only when it has no initializer, such as `local label: string?`. It also gets one when its written type differs from what the value would give it, such as the upcast `local box: Box<number> = pair` or the narrowing `local mode: "r" | "w" = "r"`. An `async` function's local gets the type `(n: number) -> Promise<number>`, since that annotation is its only signature, while the callback inside `TS.async` returns the settled type.
 - A class becomes a structural instance alias and a class table initialized on its declaration line. The alias leaves out `constructor` and re-lists inherited members, with an explicit `self` on every method. `new` takes the parameters of the constructor and builds `self` through `(setmetatable({}, Counter) :: any) :: Counter`. It then calls `Counter.constructor(self, ...) or self`. Every method is a dot-form function with an annotated `self`. Class generics appear again on every function, such as `function Box.get<T>(self: Box<T>): T`, and statics take `self: typeof(Counter)`. The colon form never appears. A colon-form `self` is an inferred table unrelated to the alias, and `self.nope` passes without an error.
 - A string enum is a union alias plus a `read` map. A numeric enum is `number` plus the inverse-indexed table. A `const enum` is the alias alone.
-- A generic alias whose body is a mapped, conditional, or template literal type becomes a Luau `type function`. It computes the same type at analysis time. `Partial2<T>`, `T extends (infer U)[] ? U : T`, and ``{ [K in T as `on${K}`]: () => void }`` all translate this way. `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`, `Exclude`, `Extract`, `NonNullable`, `ReturnType`, and `Parameters` used with a free type parameter go through a hoisted prelude such as `__Partial<T>`. Used with concrete arguments, they expand to the exact resolved type.
+- A generic alias whose body is a mapped, conditional, or template literal type becomes a Luau `type function`. It computes the same type at analysis time. `Partial2<T>`, `T extends (infer U)[] ? U : T`, and ``{ [K in T as `on${K}`]: () => void }`` all translate this way. `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`, `Exclude`, `Extract`, `NonNullable`, `ReturnType`, and `Parameters` used with a free type parameter go through a prelude of hand-written type functions. A game or a model declares each one it uses in the file, hoisted after the header, as in `__Partial<T>`. A package reads them from one helper module, as in `__luauTypes.Partial<T>`; see [The helper module of a package](#the-helper-module-of-a-package). Used with concrete arguments, they expand to the exact resolved type.
 - An interface that extends a Roblox class, a Roblox datatype, or `Function` becomes an intersection of its bases and its own members: `interface Rig extends Folder { Extra: number }` is `Folder & { Extra: number }`. A callable type that also has members becomes `((x: number) -> number) & { tag: number }`.
-- `Partial`, `Required`, `Readonly`, `Pick`, and `Omit` over a Roblox class, or over an interface that extends one, call the prelude, as in `__Omit<Folder, "Name">`. A real `Folder` is accepted there, and you can call the methods that are left.
+- `Partial`, `Required`, `Readonly`, `Pick`, and `Omit` over a Roblox class, or over an interface that extends one, call the prelude, as in `__Omit<Folder, "Name">`, or `__luauTypes.Omit<Folder, "Name">` in a package. A real `Folder` is accepted there, and you can call the methods that are left.
 - `object`, `defined`, `{}`, and an interface without members or with only symbol keys become `unknown`. In an intersection they add nothing, so `object & Foo` is `Foo`.
+
+### The helper module of a package
+
+In a project of type `package`, sloptor writes the prelude once, to `__luauTypes.luau` in the root of `outDir`. The module exports all eleven type functions under their TypeScript names (`export type function Partial(T: type)`) and returns an empty table. Its text depends only on the sloptor version. A build writes it even when no file uses a helper, and a build with `luauTypes` off removes it. Ship it with the rest of `outDir`.
+
+A file that uses a helper binds the module after the header, before its first type, and reads the helper through that local. A file that uses none has no `require`:
+
+```lua
+-- Compiled with sloptor v3.0.3
+local __luauTypes = require("./__luauTypes")
+type Store<T> = { load: (self: Store<T>, state: __luauTypes.Partial<T>) -> () }
+local function a<T>(store: Store<T>, state: __luauTypes.Partial<T>): ()
+	store:load(state)
+end
+```
+
+The `require` is a relative string path, which `luau-analyze`, `luau-lsp`, the Luau command line, and Roblox Studio resolve with no sourcemap. Its form follows the place of the file in `outDir`:
+
+| Output file                 | Path                                             |
+| --------------------------- | ------------------------------------------------ |
+| `out/a.luau`                | `./__luauTypes`                                  |
+| `out/nested/a.luau`         | `../__luauTypes`, with one `../` for each folder |
+| `out/init.luau`             | `@self/__luauTypes`                              |
+| `out/nested/init.luau`      | `./__luauTypes`                                  |
+| `out/nested/deep/init.luau` | `../__luauTypes`                                 |
+
+In an `init` file (`init.luau`, `init.server.luau`, `init.client.luau`), `./` is the folder that holds the folder of the file, so the file needs one `../` less than the files beside it.
+
+Two rules follow from the name:
+
+- A source that compiles to the module, such as `src/__luauTypes.ts`, `src/__luauTypes.tsx`, or `src/__luauTypes/index.ts`, fails the build with a diagnostic that names the file.
+- `__luauTypes` is a reserved identifier in the package, the way `TS` is.
+
+A game or a model keeps the prelude in each file. A game maps the folders of `outDir` to different services, so one module in the root of `outDir` isn't at the same relative path from each file in the DataModel.
 
 ### Luau's new solver
 
