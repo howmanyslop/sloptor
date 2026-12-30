@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.3
+-- Compiled with sloptor v3.1.0
 local arr = { 1, 2, 3, 4 }
 local first = arr[1]
 local second = arr[2]

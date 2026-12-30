@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.3
+-- Compiled with sloptor v3.1.0
 local s = "Hello, World"
 print(#s, #"abc")
 print(string.upper(s), string.lower(s), string.reverse(s))

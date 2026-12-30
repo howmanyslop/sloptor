@@ -1,6 +1,6 @@
 {
 	"name": "@rbxts/sloptor-types",
-	"version": "3.0.3",
+	"version": "3.1.0",
 	"description": "@rbxts/compiler-types with the `using` declarations and the TypeScript 6 iteration arity, for Sloptor",
 	"keywords": [
 		"rbxts",

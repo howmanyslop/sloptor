@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.3
+-- Compiled with sloptor v3.1.0
 local name = "world"
 local n = 3
 local plain = `no substitution`

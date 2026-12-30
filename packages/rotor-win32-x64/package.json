@@ -1,6 +1,6 @@
 {
 	"name": "@rotor-rbx/rotor-win32-x64",
-	"version": "3.0.3",
+	"version": "3.1.0",
 	"description": "Sloptor native executable for Windows x64",
 	"repository": {
 		"type": "git",

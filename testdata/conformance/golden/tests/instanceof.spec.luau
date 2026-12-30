@@ -1,4 +1,4 @@
--- Compiled with sloptor v3.0.3
+-- Compiled with sloptor v3.1.0
 local TS = require(script.Parent.Parent.include.RuntimeLib)
 return function()
 	it("should support instanceof", function()
