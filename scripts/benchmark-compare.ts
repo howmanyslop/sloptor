@@ -314,7 +314,7 @@ command
 	.option("--projects <projects:string[]>", "Fixtures to benchmark.", { default: DEFAULT_PROJECTS })
 	.option(
 		"--against <rivals:rival[]>",
-		"Tools to measure sloptor against. rbxtsc is much slower, so drop it for quick runs.",
+		"What to measure sloptor against; sloptor-fast is sloptor --fast. rbxtsc is much slower, so drop it for quick runs.",
 		{
 			default: [...RIVALS],
 		},
@@ -370,13 +370,11 @@ command
 		}) => {
 			try {
 				const isReuse = reuse === true;
-				const sloptor = await resolveSloptorAsync({
-					build,
-					log,
-					reuse: isReuse,
-					sloptorPath,
-					useMise: useMise === true,
-				});
+				// An inherited TSRS_FAST would turn the baseline into fast mode.
+				delete process.env.TSRS_FAST;
+
+				const sloptorOptions = { build, log, reuse: isReuse, sloptorPath, useMise: useMise === true };
+				const sloptor = await resolveSloptorAsync(sloptorOptions);
 				const rivals = await resolveRivalsAsync(against, {
 					build,
 					log,
@@ -384,6 +382,7 @@ command
 					rbxtscRsPath,
 					rbxtsRsPath,
 					reuse: isReuse,
+					sloptor: sloptorOptions,
 				});
 				const tools = [sloptor, ...rivals];
 

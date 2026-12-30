@@ -7,11 +7,13 @@ use std::time::{Duration, SystemTime};
 
 use rotor_rojo::PathTranslator;
 
-use super::{Temp, large_stack, testdata, write_project};
+use super::packageexports::symlink_dir;
+use super::{Temp, copy_dir, large_stack, set_compiler_options, testdata, write_project};
 use crate::declpaths::apply_text_edits;
 use crate::output::{
 	build_project_with_options, is_output_file_orphaned, reject_duplicate_output_paths, type_reference_edits,
 };
+use crate::output_record::OUTPUT_RECORD_FILENAME;
 use crate::rotortypes::ROTOR_TYPES_FILE_NAME;
 use crate::timings::BuildTimings;
 use crate::{BuildFailure, BuildResult, ProjectOptions};
@@ -339,6 +341,53 @@ fn build_project_hash_match_recreates_missing_output() {
 	assert!(output_path.exists(), "recreated output missing");
 }
 
+/// Moves `source` off the disk after the program has read it, builds, and moves it back unchanged.
+fn build_while_source_is_gone(temp: &Temp, source: &str) {
+	let path = temp.join(source);
+	let away = temp.join("away.ts");
+	let (from, to) = (path.clone(), away.clone());
+	build(
+		&temp.dir(),
+		&ProjectOptions {
+			on_compile_start: Some(Arc::new(move || fs::rename(&from, &to).expect("the source moves away"))),
+			..ProjectOptions::default()
+		},
+	);
+	fs::rename(&away, &path).expect("the source moves back");
+}
+
+#[test]
+fn source_gone_during_a_build_gets_its_output_back() {
+	let temp = write_project("@scope/source-gone-fixture", "");
+	enable_incremental_builds(&temp);
+	temp.write("src/extra.ts", "export const extra = 1;\n");
+	temp.write("src/touched.ts", "export const touched = 1;\n");
+	build(&temp.dir(), &ProjectOptions::default());
+
+	temp.write("src/touched.ts", "export const touched = 2;\n");
+	build_while_source_is_gone(&temp, "src/extra.ts");
+	let output_path = temp.join("out/extra.luau");
+	assert!(
+		!output_path.exists(),
+		"cleanup kept the output of a source that is gone"
+	);
+
+	let result = build(&temp.dir(), &ProjectOptions::default());
+	assert_eq!(
+		result.emitted_files,
+		[output_path.to_string_lossy().into_owned()],
+		"emitted files"
+	);
+	assert!(output_path.exists(), "recreated output missing");
+
+	let result = build(&temp.dir(), &ProjectOptions::default());
+	assert!(
+		result.emitted_files.is_empty(),
+		"emitted files: {:?}",
+		result.emitted_files
+	);
+}
+
 #[test]
 fn build_project_lua_extension() {
 	let temp = write_project("@scope/lua-ext-fixture", "");
@@ -540,4 +589,558 @@ fn cleanup_of_a_copied_rojo_project_reaches_project_context() {
 		import(&first),
 		"the import resolved through the removed nested project:\n{second}"
 	);
+}
+
+/// The outputs of `src/old/gone.ts`, the source the tests exclude.
+const GONE_OUTPUTS: [&str; 4] = [
+	"out/old/gone.luau",
+	"out/old/gone.luau.map",
+	"out/old/gone.d.ts",
+	"out/old/gone.d.ts.map",
+];
+
+const NONE: [&str; 0] = [];
+
+/// Merges `overrides` into the top level of `tsconfig.json`.
+fn patch_config(temp: &Temp, overrides: &serde_json::Value) {
+	let mut config: serde_json::Value =
+		serde_json::from_slice(&fs::read(temp.join("tsconfig.json")).expect("the config reads"))
+			.expect("the config parses");
+	let members = config.as_object_mut().expect("the config is an object");
+	for (key, value) in overrides.as_object().expect("the overrides are an object") {
+		members.insert(key.clone(), value.clone());
+	}
+	temp.write("tsconfig.json", config.to_string());
+}
+
+fn exclude_gone(temp: &Temp) {
+	patch_config(temp, &serde_json::json!({ "exclude": ["src/old"] }));
+}
+
+fn existing<'a>(temp: &Temp, paths: &[&'a str]) -> Vec<&'a str> {
+	paths.iter().copied().filter(|path| temp.join(path).exists()).collect()
+}
+
+/// A project with every kind of compiled output, and `src/old/gone.ts` to exclude.
+fn excludable_project(incremental: bool) -> Temp {
+	let temp = write_project("@scope/exclude-fixture", "");
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({ "declaration": true, "declarationMap": true, "sourceMap": true }),
+	);
+	if incremental {
+		set_compiler_options(
+			&temp.join("tsconfig.json"),
+			&serde_json::json!({ "incremental": true, "tsBuildInfoFile": "out/cache.tsbuildinfo" }),
+		);
+	}
+	temp.write("src/main.ts", "export const main = 1;\n");
+	temp.write("src/old/gone.ts", "export const gone = 1;\n");
+	temp
+}
+
+/// A config that shares the project's options and `out`, and compiles `include`.
+fn write_shared_config(temp: &Temp, name: &str, include: &[&str]) -> ProjectOptions {
+	let include = [&["src/globals.d.ts"], include].concat();
+	temp.write(
+		&format!("{name}.json"),
+		serde_json::json!({
+			"extends": "./tsconfig.json",
+			"compilerOptions": { "incremental": true, "tsBuildInfoFile": format!("out/{name}.tsbuildinfo") },
+			"include": include,
+		})
+		.to_string(),
+	);
+	ProjectOptions {
+		ts_config_path: temp.join(&format!("{name}.json")).to_string_lossy().into_owned(),
+		..ProjectOptions::default()
+	}
+}
+
+#[test]
+fn excluding_a_source_removes_its_outputs() {
+	for incremental in [true, false] {
+		let temp = excludable_project(incremental);
+		let opts = ProjectOptions::default();
+		try_build_settled(&temp.dir(), &opts).expect("the first build");
+		assert_eq!(
+			existing(&temp, &GONE_OUTPUTS),
+			GONE_OUTPUTS,
+			"incremental {incremental}"
+		);
+
+		exclude_gone(&temp);
+		let result = build(&temp.dir(), &opts);
+		assert!(
+			existing(&temp, &GONE_OUTPUTS).is_empty(),
+			"incremental {incremental}: {:?} left",
+			existing(&temp, &GONE_OUTPUTS)
+		);
+		assert!(!temp.join("out/old").exists(), "the empty directory is left");
+		assert!(temp.join("out/main.luau").exists());
+		assert!(
+			!result.owned_outputs.iter().any(|path| path.contains("gone")),
+			"owned outputs: {:?}",
+			result.owned_outputs
+		);
+
+		patch_config(&temp, &serde_json::json!({ "exclude": [] }));
+		build(&temp.dir(), &opts);
+		assert_eq!(
+			existing(&temp, &GONE_OUTPUTS),
+			GONE_OUTPUTS,
+			"incremental {incremental}: included again"
+		);
+	}
+}
+
+#[test]
+fn an_excluded_source_that_is_imported_keeps_its_outputs() {
+	let temp = excludable_project(true);
+	temp.write(
+		"src/main.ts",
+		"import { gone } from \"./old/gone\";\nexport const main = gone;\n",
+	);
+	temp.write(
+		"default.project.json",
+		r#"{"name":"x","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#,
+	);
+	build(&temp.dir(), &ProjectOptions::default());
+	exclude_gone(&temp);
+	for _ in 0..2 {
+		build(&temp.dir(), &ProjectOptions::default());
+		assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+	}
+}
+
+#[test]
+fn configs_with_one_out_dir_keep_each_others_outputs() {
+	let temp = excludable_project(false);
+	let main = write_shared_config(&temp, "a", &["src/main.ts"]);
+	let gone = write_shared_config(&temp, "b", &["src/old"]);
+	for round in 0..3 {
+		for opts in [&main, &gone] {
+			build(&temp.dir(), opts);
+		}
+		assert!(temp.join("out/main.luau").exists(), "round {round}");
+		assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS, "round {round}");
+	}
+}
+
+#[test]
+fn a_source_that_moves_between_configs_keeps_its_outputs() {
+	for old_owner_first in [true, false] {
+		let temp = excludable_project(false);
+		temp.write("src/other.ts", "export const other = 1;\n");
+		let from = write_shared_config(&temp, "a", &["src/main.ts", "src/old"]);
+		let to = write_shared_config(&temp, "b", &["src/other.ts"]);
+		build(&temp.dir(), &from);
+		build(&temp.dir(), &to);
+
+		write_shared_config(&temp, "a", &["src/main.ts"]);
+		write_shared_config(&temp, "b", &["src/other.ts", "src/old"]);
+		let order = if old_owner_first { [&from, &to] } else { [&to, &from] };
+		for round in 0..2 {
+			for opts in order {
+				build(&temp.dir(), opts);
+			}
+			assert_eq!(
+				existing(&temp, &GONE_OUTPUTS),
+				GONE_OUTPUTS,
+				"old owner first {old_owner_first}, round {round}"
+			);
+		}
+
+		write_shared_config(&temp, "b", &["src/other.ts"]);
+		build(&temp.dir(), &from);
+		build(&temp.dir(), &to);
+		assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "the new owner dropped it");
+	}
+}
+
+#[test]
+fn the_record_of_a_deleted_config_keeps_no_output() {
+	let temp = excludable_project(false);
+	let old = write_shared_config(&temp, "old", &["src/old"]);
+	build(&temp.dir(), &old);
+	build(&temp.dir(), &ProjectOptions::default());
+	fs::remove_file(temp.join("old.json")).expect("the config deletes");
+	exclude_gone(&temp);
+	build(&temp.dir(), &ProjectOptions::default());
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE);
+}
+
+#[test]
+fn a_failed_build_keeps_the_outputs_of_an_excluded_source() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	exclude_gone(&temp);
+	temp.write("src/main.ts", "export const main: string = 1;\n");
+	assert!(try_build(&temp.dir(), &ProjectOptions::default()).is_err());
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	temp.write("src/main.ts", "export const main = 2;\n");
+	build(&temp.dir(), &ProjectOptions::default());
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE);
+}
+
+#[test]
+fn an_option_change_in_the_same_edit_still_removes_excluded_outputs() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	exclude_gone(&temp);
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({ "declarationMap": false, "removeComments": true }),
+	);
+	build(&temp.dir(), &ProjectOptions::default());
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE);
+	assert!(temp.join("out/main.d.ts").exists());
+	assert!(!temp.join("out/main.d.ts.map").exists(), "no longer an output");
+}
+
+#[test]
+fn excluding_a_source_removes_its_declarations_from_the_declaration_dir() {
+	let temp = excludable_project(true);
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({ "declarationDir": "out/types" }),
+	);
+	build(&temp.dir(), &ProjectOptions::default());
+	assert!(temp.join("out/types/old/gone.d.ts").exists());
+	exclude_gone(&temp);
+	build(&temp.dir(), &ProjectOptions::default());
+	assert!(!temp.join("out/types/old").exists());
+	assert!(!temp.join("out/old").exists());
+	assert!(temp.join("out/types/main.d.ts.map").exists());
+}
+
+#[test]
+fn a_declaration_dir_outside_the_out_dir_keeps_its_files() {
+	let temp = excludable_project(false);
+	let configs = ["a", "b"].map(|name| {
+		let opts = write_shared_config(&temp, name, &["src/main.ts", "src/old"]);
+		set_compiler_options(
+			&temp.join(&format!("{name}.json")),
+			&serde_json::json!({
+				"outDir": format!("out-{name}"),
+				"declarationDir": "types",
+				"tsBuildInfoFile": format!("out-{name}/cache.tsbuildinfo"),
+			}),
+		);
+		opts
+	});
+	for opts in &configs {
+		build(&temp.dir(), opts);
+	}
+	let declarations = ["types/old/gone.d.ts", "types/old/gone.d.ts.map"];
+	assert_eq!(existing(&temp, &declarations), declarations);
+
+	let config = fs::read_to_string(temp.join("a.json")).expect("the config reads");
+	temp.write("a.json", config.replace(r#","src/old""#, ""));
+	build(&temp.dir(), &configs[0]);
+	assert!(!temp.join("out-a/old").exists());
+	assert!(temp.join("out-b/old/gone.luau").exists());
+	assert_eq!(existing(&temp, &declarations), declarations);
+}
+
+#[test]
+fn a_hand_written_module_that_replaces_a_source_in_place_stays() {
+	for emit_declaration_only in [false, true] {
+		let temp = excludable_project(true);
+		set_compiler_options(
+			&temp.join("tsconfig.json"),
+			&serde_json::json!({ "outDir": "src", "tsBuildInfoFile": "cache.tsbuildinfo" }),
+		);
+		patch_config(&temp, &serde_json::json!({ "exclude": [] }));
+		temp.write("src/util.ts", "export const util = 1;\n");
+		temp.write(
+			"src/main.ts",
+			"import { util } from \"./util\";\nexport const main = util;\n",
+		);
+		build(&temp.dir(), &ProjectOptions::default());
+		let module = [
+			("src/util.d.ts", "export declare const util: number;\n// by hand\n"),
+			("src/util.luau", "return { util = 2 }\n"),
+		];
+		for (path, _) in module {
+			assert!(temp.join(path).exists(), "{path} is not an output");
+		}
+
+		fs::remove_file(temp.join("src/util.ts")).expect("the source deletes");
+		for (path, text) in module {
+			temp.write(path, text);
+		}
+		let opts = ProjectOptions {
+			emit_declaration_only,
+			..ProjectOptions::default()
+		};
+		build(&temp.dir(), &opts);
+		for (path, text) in module {
+			assert_eq!(
+				fs::read_to_string(temp.join(path)).ok().as_deref(),
+				Some(text),
+				"{path}, declarations only {emit_declaration_only}"
+			);
+		}
+	}
+}
+
+/// A config that builds `include` from `src/old` to `out/old`, inside the `out` of the others.
+fn write_nested_config(temp: &Temp, name: &str, include: &[&str]) -> ProjectOptions {
+	let opts = write_shared_config(temp, name, include);
+	set_compiler_options(
+		&temp.join(&format!("{name}.json")),
+		&serde_json::json!({
+			"rootDir": "src/old",
+			"outDir": "out/old",
+			"tsBuildInfoFile": format!("out/old/{name}.tsbuildinfo"),
+		}),
+	);
+	opts
+}
+
+#[test]
+fn a_source_that_moves_to_a_nested_out_dir_keeps_its_outputs() {
+	let temp = excludable_project(false);
+	temp.write("src/old/stay.ts", "export const stay = 1;\n");
+	let outer = write_shared_config(&temp, "a", &["src/main.ts", "src/old/gone.ts"]);
+	let nested = write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+
+	write_shared_config(&temp, "a", &["src/main.ts"]);
+	write_nested_config(&temp, "b", &["src/old"]);
+	build(&temp.dir(), &nested);
+	build(&temp.dir(), &outer);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &nested);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "the new owner dropped it");
+}
+
+#[test]
+fn a_source_that_moves_from_a_nested_out_dir_keeps_its_outputs() {
+	let temp = excludable_project(false);
+	temp.write("src/old/stay.ts", "export const stay = 1;\n");
+	let outer = write_shared_config(&temp, "a", &["src/main.ts"]);
+	let nested = write_nested_config(&temp, "b", &["src/old"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+
+	write_shared_config(&temp, "a", &["src/main.ts", "src/old/gone.ts"]);
+	write_nested_config(&temp, "b", &["src/old/stay.ts"]);
+	build(&temp.dir(), &outer);
+	build(&temp.dir(), &nested);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	write_shared_config(&temp, "a", &["src/main.ts"]);
+	build(&temp.dir(), &outer);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "the new owner dropped it");
+}
+
+#[test]
+fn a_declaration_only_build_keeps_the_luau_of_program_sources() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	let declarations = ProjectOptions {
+		emit_declaration_only: true,
+		..ProjectOptions::default()
+	};
+	build(&temp.dir(), &declarations);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+
+	exclude_gone(&temp);
+	build(&temp.dir(), &declarations);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE);
+	assert!(temp.join("out/main.luau").exists());
+	assert!(temp.join("out/main.luau.map").exists());
+}
+
+#[test]
+fn a_file_copied_over_an_excluded_output_stays() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	exclude_gone(&temp);
+	temp.write("src/old/gone.luau", "return \"copied\"\n");
+	temp.write("out/old/placed.luau", "return \"placed\"\n");
+	temp.write("src/old/placed.ts", "export const placed = 1;\n");
+	for _ in 0..2 {
+		build(&temp.dir(), &ProjectOptions::default());
+		assert_eq!(
+			fs::read_to_string(temp.join("out/old/gone.luau")).expect("the copy reads"),
+			"return \"copied\"\n"
+		);
+		assert!(temp.join("out/old/placed.luau").exists(), "a hand-placed file stays");
+		assert!(!temp.join("out/old/gone.d.ts").exists());
+	}
+}
+
+#[test]
+fn an_unchanged_build_does_not_write_the_output_record() {
+	let temp = excludable_project(false);
+	build(&temp.dir(), &ProjectOptions::default());
+	let record = temp.join("out").join(OUTPUT_RECORD_FILENAME);
+	let old = SystemTime::now() - Duration::from_secs(3600);
+	set_mtime(&record, old);
+	let before = fs::metadata(&record)
+		.and_then(|info| info.modified())
+		.expect("the record");
+	build(&temp.dir(), &ProjectOptions::default());
+	let after = fs::metadata(&record)
+		.and_then(|info| info.modified())
+		.expect("the record");
+	assert_eq!(before, after);
+}
+
+#[test]
+fn an_unreadable_output_record_counts_as_empty() {
+	for text in [
+		"",
+		"{",
+		"[]",
+		r#"{"version":99,"projects":{}}"#,
+		r#"{"version":1,"projects":{"../tsconfig.json":[1]}}"#,
+	] {
+		let temp = excludable_project(true);
+		build(&temp.dir(), &ProjectOptions::default());
+		let record = format!("out/{OUTPUT_RECORD_FILENAME}");
+		temp.write(&record, text);
+		build(&temp.dir(), &ProjectOptions::default());
+		assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS, "record {text:?}");
+		exclude_gone(&temp);
+		build(&temp.dir(), &ProjectOptions::default());
+		assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE, "record {text:?}");
+	}
+}
+
+#[test]
+fn a_moved_checkout_still_removes_excluded_outputs() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	let moved = Temp::new();
+	copy_dir(&temp.join(""), &moved.join(""));
+	exclude_gone(&moved);
+	build(&moved.dir(), &ProjectOptions::default());
+	assert_eq!(existing(&moved, &GONE_OUTPUTS), NONE);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+}
+
+#[test]
+fn the_output_record_never_removes_a_file_outside_the_output_directories() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	let outside = Temp::new();
+	outside.write("linked.luau", "outside\n");
+	let linked = symlink_dir(
+		&outside.join("").to_string_lossy(),
+		&temp.join("out/link").to_string_lossy(),
+	)
+	.is_ok();
+	temp.write("keep.luau", "keep\n");
+	let absolute = outside.join("linked.luau").to_string_lossy().into_owned();
+	temp.write(
+		&format!("out/{OUTPUT_RECORD_FILENAME}"),
+		serde_json::json!({
+			"version": 1,
+			"projects": { "../tsconfig.json": ["../keep.luau", "../src/main.ts", "old/../../keep.luau", "link/linked.luau", "", ".", "old", absolute] },
+		})
+		.to_string(),
+	);
+	build(&temp.dir(), &ProjectOptions::default());
+	assert!(temp.join("keep.luau").exists());
+	assert!(temp.join("src/main.ts").exists());
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), GONE_OUTPUTS);
+	assert!(outside.join("linked.luau").exists(), "linked {linked}");
+}
+
+#[test]
+fn a_failed_removal_is_tried_again_by_the_next_build() {
+	let temp = excludable_project(true);
+	let opts = ProjectOptions::default();
+	try_build_settled(&temp.dir(), &opts).expect("the first build");
+	exclude_gone(&temp);
+	{
+		#[cfg(windows)]
+		let _held = {
+			use std::os::windows::fs::OpenOptionsExt as _;
+			const FILE_SHARE_READ: u32 = 1;
+			fs::File::options()
+				.read(true)
+				.share_mode(FILE_SHARE_READ)
+				.open(temp.join("out/old/gone.luau"))
+				.expect("the output opens")
+		};
+		#[cfg(unix)]
+		set_mode(&temp.join("out/old"), 0o555);
+		try_build_settled(&temp.dir(), &opts).expect("a failed removal does not fail the build");
+		try_build_settled(&temp.dir(), &opts).expect("the settling build");
+		assert!(temp.join("out/old/gone.luau").exists());
+		#[cfg(unix)]
+		set_mode(&temp.join("out/old"), 0o755);
+	}
+	build(&temp.dir(), &opts);
+	assert!(!temp.join("out/old").exists());
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+	use std::os::unix::fs::PermissionsExt as _;
+	fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode sets");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_change_of_case_keeps_the_outputs_and_the_record_entry() {
+	let temp = excludable_project(true);
+	build(&temp.dir(), &ProjectOptions::default());
+	fs::rename(temp.join("src/main.ts"), temp.join("src/Main.ts")).expect("the source renames");
+	let upper = ProjectOptions {
+		ts_config_path: temp.join("TSCONFIG.json").to_string_lossy().into_owned(),
+		..ProjectOptions::default()
+	};
+	build(&temp.dir(), &upper);
+	assert!(temp.join("out/main.luau").exists());
+	exclude_gone(&temp);
+	build(&temp.dir(), &upper);
+	assert_eq!(existing(&temp, &GONE_OUTPUTS), NONE);
+}
+
+#[test]
+fn a_declaration_only_config_does_not_own_luau() {
+	let temp = excludable_project(false);
+	let luau = write_shared_config(&temp, "luau", &["src/main.ts", "src/old"]);
+	let declarations = ProjectOptions {
+		emit_declaration_only: true,
+		..write_shared_config(&temp, "types", &["src/main.ts", "src/old"])
+	};
+	build(&temp.dir(), &luau);
+	build(&temp.dir(), &declarations);
+	write_shared_config(&temp, "luau", &["src/main.ts"]);
+	build(&temp.dir(), &luau);
+	assert_eq!(
+		existing(&temp, &GONE_OUTPUTS),
+		["out/old/gone.d.ts", "out/old/gone.d.ts.map"]
+	);
+}
+
+#[test]
+fn removing_excluded_outputs_refreshes_the_rojo_cache() {
+	let temp = excludable_project(true);
+	temp.write(
+		"default.project.json",
+		r#"{"name":"@scope/exclude-fixture","tree":{"$path":"out"}}"#,
+	);
+	let opts = ProjectOptions::default();
+	let cache_names_old = || {
+		let cache = super::solution_drain::only_cache_file(&temp.join(".rotor/cache/rojo").to_string_lossy());
+		let text = fs::read_to_string(cache).expect("the cache reads");
+		text.replace("\\\\", "/").contains("/out/old")
+	};
+	build(&temp.dir(), &opts);
+	assert!(cache_names_old());
+	exclude_gone(&temp);
+	build(&temp.dir(), &opts);
+	assert!(!cache_names_old());
 }

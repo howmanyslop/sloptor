@@ -8,11 +8,25 @@
 //!
 //! Linux: thread-arena chunks from 2 MiB up (`alloc_chunk` with `huge`) are whole, aligned 2 MiB blocks advised
 //! with `MADV_HUGEPAGE`, so the kernel backs them with transparent huge pages where THP is `madvise` or `always`
-//! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages.
+//! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages, except after
+//! `advise_huge_slabs` (one-shot lint runs).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Every chunk is advised for transparent huge pages, not only `huge` ones (`advise_huge_slabs`).
+static HUGE_SLABS: AtomicBool = AtomicBool::new(false);
+
+/// From now on, advises every chunk for transparent huge pages on Linux, region slabs included.
+///
+/// For one-shot runs that keep what they parse until they exit (`tsrs --lint`): most of their memory is fresh slabs,
+/// and faulting it in 4 KiB at a time cost a small project's lint run about 12% of its CPU. Releasing part of a
+/// huge page splits it, which these runs rarely do before exit; long-lived processes keep 4 KiB slabs so that
+/// released memory goes back to the system.
+pub fn advise_huge_slabs() {
+    HUGE_SLABS.store(true, Ordering::Relaxed);
+}
 
 /// Handles count units of `1 << UNIT_SHIFT` bytes, so every `P` target is 8-aligned.
 pub(crate) const UNIT_SHIFT: u32 = 3;
@@ -35,15 +49,29 @@ pub const HUGE_CHUNK: usize = GRANULE;
 /// address costs an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
 /// every placement seen on the supported platforms: macOS keeps 4-448 GiB for the binary, the shared cache
 /// and its malloc zones and places other mappings upward from 448 GiB; mimalloc hints from 2 to 30 TiB; Linux
-/// puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit address
-/// space (x86-64, arm64 with 48-bit VA).
+/// x86-64 puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit
+/// address space.
 ///
-/// The value is chosen for arm64 codegen: one `movz` materializes it (a single 16-bit chunk, `0x4001 << 32`),
-/// and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM cannot turn the add into an `orr`;
-/// `add x, base, w, uxtw #3` then folds the zero-extension and the shift of a 32-bit handle into the one
+/// Linux arm64 kernels can give a process 39 bits (512 GiB) or 42 bits (4 TiB) instead of 48, so there the range
+/// is 68-100 GiB (#1134), below every placement at any of these widths: the kernel puts PIE binaries at 2/3 of the
+/// address space (341 GiB with 39 bits, 170 TiB with 48), maps top-down below the stack, and with an unlimited stack
+/// maps bottom-up from 1/4 of it (128 GiB with 39 bits); mimalloc's hints start at 2 TiB.
+///
+/// The value is chosen for arm64 codegen: one `movz` materializes it (a single 16-bit chunk, `0x4001 << 32` or
+/// `0x11 << 32`), and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM cannot turn the add into an
+/// `orr`; `add x, base, w, uxtw #3` then folds the zero-extension and the shift of a 32-bit handle into the one
 /// instruction. A base with disjoint bits (`0x4000_0000_0000`) gave `mov w, w` + `orr` per dereference of a
 /// handle passed in a register.
-pub(crate) const BASE_ADDR: usize = 0x4001_0000_0000;
+pub(crate) const BASE_ADDR: usize = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    0x0011_0000_0000
+} else {
+    0x4001_0000_0000
+};
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const _: () = assert!(
+    BASE_ADDR + RESERVE <= 1 << 37,
+    "the arena must end below 128 GiB, where a 39-bit kernel starts bottom-up mappings"
+);
 
 static RESERVED: AtomicBool = AtomicBool::new(false);
 
@@ -66,6 +94,20 @@ pub struct Chunks {
 
 static CHUNKS: Mutex<Chunks> =
     Mutex::new(Chunks { next: GRANULE, free: BTreeMap::new(), live: 0, peak: GRANULE });
+
+/// Aborts on a full range, saying what fills it and how to stay within it.
+#[cold]
+fn exhausted(live: usize) -> ! {
+    eprintln!(
+        "tsrs: the arena address range is exhausted ({} MiB of the {} GiB range in use). It holds the compiler data \
+         of every project open in this process: open fewer projects at once (release API snapshots, close files) or \
+         split the work across processes. A build of tsrs with the tsrs_core/plain-ptrs feature has no such limit \
+         (it uses more memory).",
+        live >> 20,
+        RESERVE >> 30
+    );
+    std::process::abort()
+}
 
 #[cold]
 fn fail(what: &str) -> ! {
@@ -112,7 +154,7 @@ fn commit(p: *mut u8, len: usize, huge: bool) {
     // Before `mprotect`, so the range joins an advised read-write neighbour instead of splitting it again. A release
     // (`decommit`) replaces the mapping and drops the advice; the next commit of the range gives it again.
     #[cfg(target_os = "linux")]
-    if huge {
+    if huge || HUGE_SLABS.load(Ordering::Relaxed) {
         // SAFETY: `p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does
         // nothing where THP is `never`, and either way the chunk works with 4 KiB pages.
         unsafe { libc::madvise(p.cast(), len, libc::MADV_HUGEPAGE) };
@@ -215,8 +257,9 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
     }
     let base = base();
     let Some(off) = c.take(size, align) else {
+        let live = c.live;
         drop(c);
-        fail("the arena address range is exhausted");
+        exhausted(live);
     };
     drop(c);
     // SAFETY: inside the reservation.

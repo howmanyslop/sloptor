@@ -287,3 +287,29 @@ fn solution_failure_rollback() {
 		"dependent output changed after failed library emit"
 	);
 }
+
+#[test]
+fn excluding_a_source_removes_its_outputs_in_a_solution() {
+	let (_temp, root, lib_dir, game_dir) = write_cross_project_solution();
+	write_solution_file(&lib_dir, "src/old/gone.ts", "export const gone = 1;\n");
+	let config = join(&root, &["tsconfig.json"]);
+	build_solution(&config, &ProjectOptions::default());
+	let outputs = ["gone.luau", "gone.d.ts"].map(|name| join(&lib_dir, &["out", "old", name]));
+	for output in &outputs {
+		assert!(Path::new(output).exists(), "{output} missing");
+	}
+
+	let lib_config = join(&lib_dir, &["tsconfig.json"]);
+	let text = String::from_utf8(must_read_file(&lib_config)).expect("utf8");
+	std::fs::write(
+		&lib_config,
+		text.replacen(r#""include":["src"]"#, r#""include":["src"],"exclude":["src/old"]"#, 1),
+	)
+	.expect("write");
+	build_solution(&config, &ProjectOptions::default());
+	for output in &outputs {
+		assert!(!Path::new(output).exists(), "{output} left");
+	}
+	assert!(Path::new(&join(&lib_dir, &["out", "regular.luau"])).exists());
+	assert!(Path::new(&join(&game_dir, &["out", "init.luau"])).exists());
+}

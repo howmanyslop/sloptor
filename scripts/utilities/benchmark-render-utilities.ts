@@ -45,16 +45,17 @@ const TOOL_COLORS: ReadonlyMap<string, Paint> = new Map([
 	["rbxtsc-rs", ansi.hex("d99cff")],
 	["rbxtsgo", ansi.hex("ffb454")],
 	["sloptor", ansi.hex("5ee6b0")],
+	["sloptor-fast", ansi.hex("b6f36a")],
 ]);
 
 const BAR_WIDTH = 28;
 const COLUMN_GAP = "  ";
-const TOOL_WIDTH = "rbxtsc-rs".length;
+const TOOL_WIDTH = "sloptor-fast".length;
 
 // Fits "10.00× slower".
 const RESULT_WIDTH = 13;
 const SUMMARY_LABEL_WIDTH = "NO-OP REBUILD".length;
-const SUMMARY_RIVAL_WIDTH = "vs rbxtsc-rs".length;
+const SUMMARY_RIVAL_WIDTH = "vs sloptor-fast".length;
 const TIE_BAND = 1.05;
 const NOTICEABLE_DIFFERENCE = 0.01;
 

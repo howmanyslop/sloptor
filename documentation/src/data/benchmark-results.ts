@@ -8,9 +8,18 @@ export type ProjectComparison = ScenarioReport["comparisons"][number];
 
 export type ToolStatistics = ProjectComparison["sloptor"];
 
-export const RIVAL_NAMES = ["rbxtsgo", "rbxtsc-rs", "rbxts-rs", "rbxtsc"] as const;
+const KNOWN_RIVAL_NAMES = ["sloptor-fast", "rbxtsgo", "rbxtsc-rs", "rbxts-rs", "rbxtsc"] as const;
 
-export type RivalName = (typeof RIVAL_NAMES)[number];
+export type RivalName = (typeof KNOWN_RIVAL_NAMES)[number];
+
+/** The rivals that every scenario and project in the results has a run for. */
+export const RIVAL_NAMES: ReadonlyArray<RivalName> = KNOWN_RIVAL_NAMES.filter((name) =>
+	summary.scenarios.every(({ comparisons }) =>
+		comparisons.every(({ rivals }) => rivals.some((rival) => rival.name === name)),
+	),
+);
+
+export const HAS_FAST_MODE = RIVAL_NAMES.includes("sloptor-fast");
 
 export const SCENARIO_NAMES = ["cold", "edit", "incremental"] as const;
 

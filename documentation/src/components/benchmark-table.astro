@@ -5,11 +5,12 @@ import {
 	getReport,
 	getRival,
 	hasTiming,
+	RIVAL_NAMES,
 	SCENARIO_LABELS,
 	SCENARIO_NAMES,
 } from "$data/benchmark-results";
 
-const TOOLS = ["sloptor", "rbxtsgo", "rbxtsc-rs", "rbxts-rs", "rbxtsc"] as const;
+const TOOLS = ["sloptor", ...RIVAL_NAMES] as const;
 
 function formatLines(lines: number): string {
 	return lines.toLocaleString("en-US");

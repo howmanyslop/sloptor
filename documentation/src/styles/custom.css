@@ -897,6 +897,11 @@ main:has(.note-row) .sl-container {
 	border-top-color: var(--data-1);
 }
 
+.legend-item--sloptor-fast::before {
+	border-top-color: var(--data-1);
+	border-top-style: dashed;
+}
+
 .legend-item--rbxtsc::before {
 	border-top-color: var(--data-2);
 	border-top-style: dashed;
@@ -1262,6 +1267,10 @@ main:has(.note-row) .sl-container {
 	inline-size: 0.75rem;
 	content: "";
 	border-top: 2px solid var(--data-1);
+}
+
+.bench-tooltip-row--sloptor-fast span:first-child::before {
+	border-top: 2px dashed var(--data-1);
 }
 
 .bench-tooltip-row--rbxtsgo span:first-child::before {

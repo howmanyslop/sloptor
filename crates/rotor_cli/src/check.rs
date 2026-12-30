@@ -377,6 +377,11 @@ pub fn run(command: CheckCommand, streams: &mut Streams) -> Result<(), Failure> 
 	}
 	let watch = command.watch;
 	let checkers = command.checkers.map(Positive::get);
+	if command.no_fast {
+		rotor_tsrs::tscore::fast::set_enabled(false);
+	} else if let Some(fast) = command.fast {
+		rotor_tsrs::tscore::fast::set_enabled(fast);
+	}
 	rotor_tsrs::project::set_long_lived(watch);
 	// A watch session takes no build slot, as in Go.
 	let _lease = (!watch).then(|| crate::build::admit(streams));

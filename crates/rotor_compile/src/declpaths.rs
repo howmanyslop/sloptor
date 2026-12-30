@@ -224,7 +224,7 @@ impl DeclarationPathRewriter {
 		if let Some(extension) = self
 			.implicit_extensions
 			.iter()
-			.find(|&&extension| extension == resolved.extension)
+			.find(|&&extension| extension == resolved.extension())
 			&& let Some(stripped) = resolved_path.strip_suffix(extension)
 		{
 			resolved_path = stripped.to_owned();

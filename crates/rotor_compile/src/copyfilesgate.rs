@@ -15,6 +15,7 @@ use crate::compile::Error;
 use crate::gojson::{self, Value};
 use crate::incremental_manifest::normalize_source_file_path;
 use crate::output::is_compilable_file_extension;
+use crate::output_record::OUTPUT_RECORD_FILENAME;
 use crate::output_stamps::FileStamp;
 
 /// `copyFilesManifestVersion`
@@ -30,7 +31,10 @@ pub(crate) const COPY_FILES_TYPE_ROOTS_CACHE_FILENAME: &str = "rbxts.typeroots.r
 pub(crate) fn is_protected_output_filename(name: &str) -> bool {
 	matches!(
 		name,
-		COPY_FILES_CACHE_FILENAME | COPY_FILES_RESOLVER_CACHE_FILENAME | COPY_FILES_TYPE_ROOTS_CACHE_FILENAME
+		COPY_FILES_CACHE_FILENAME
+			| COPY_FILES_RESOLVER_CACHE_FILENAME
+			| COPY_FILES_TYPE_ROOTS_CACHE_FILENAME
+			| OUTPUT_RECORD_FILENAME
 	)
 }
 

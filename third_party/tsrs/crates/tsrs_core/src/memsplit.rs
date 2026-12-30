@@ -10,7 +10,7 @@
 //! only the arena and heap lines print.
 
 use std::fmt::Write;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::arena::Arena;
@@ -29,6 +29,24 @@ pub fn enabled() -> bool {
     mode() != 0
 }
 
+static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
+
+/// Records that programs build at once (`tsc -b` with more than one builder).
+///
+/// A report at one program's parse end or check end would then read the arenas and allocator pages that the other
+/// builders' threads are writing, and the allocator walk collects frees on pages that other threads own, which is only
+/// safe while they are parked. So only the report at exit runs, without the allocator walk.
+pub fn set_concurrent_programs(on: bool) {
+    // Relaxed: the builder threads that read it are spawned after it is set.
+    CONCURRENT_PROGRAMS.store(on, Ordering::Relaxed);
+}
+
+/// Whether a program's own reports (parse end, check end) run: the stat is on and no other program builds at once.
+pub fn program_reports() -> bool {
+    // Relaxed: set before the builder threads were spawned.
+    enabled() && !CONCURRENT_PROGRAMS.load(Ordering::Relaxed)
+}
+
 /// Distinguishes reusable allocator pages from live heap storage.
 ///
 /// `TSRS_MEM_SPLIT=purge`: after the `check end` report, the allocator purges every arena's freed memory
@@ -44,6 +62,17 @@ struct ArenaRef(&'static Arena);
 unsafe impl Send for ArenaRef {}
 
 static ARENAS: Mutex<Vec<ArenaRef>> = Mutex::new(Vec::new());
+
+/// Checker regions (`register_region`), reported while they live.
+static REGIONS: Mutex<Vec<(&'static str, std::sync::Weak<crate::arena::RegionInner>)>> =
+    Mutex::new(Vec::new());
+
+/// Adds `region` to the reports while it lives, labelled `what`, when the stat is on.
+pub fn register_region(what: &'static str, region: &crate::arena::Region) {
+    if enabled() {
+        REGIONS.lock().unwrap().push((what, region.downgrade()));
+    }
+}
 
 /// Records a new thread arena when the stat is on.
 pub(crate) fn register_arena(arena: &'static Arena) {
@@ -180,18 +209,43 @@ pub fn report(what: &str) {
     }
     let _ = writeln!(
         out,
-        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks",
+        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks, {} MiB on free lists",
         arenas.count,
         mib(arenas.capacity),
         mib(arenas.used),
         mib(arenas.tail_resident),
         mib(arenas.retired_resident),
-        arenas.huge_current
+        arenas.huge_current,
+        mib(ARENAS.lock().unwrap().iter().map(|a| a.0.free_listed_bytes()).sum()),
     );
+    for (what, region) in REGIONS.lock().unwrap().iter() {
+        let Some(region) = crate::arena::Region::upgrade(region) else {
+            continue;
+        };
+        let r = region.split_stats();
+        let _ = writeln!(
+            out,
+            "  {what} region: {} chunks, {} MiB capacity, {} MiB used ({} MiB resident), drop list {} entries in {} MiB, {} MiB on free lists, {} frees of {} MiB not taken back",
+            r.chunks,
+            mib(r.capacity),
+            mib(r.used),
+            mib(r.used_resident),
+            r.drops,
+            mib(r.drops_capacity),
+            mib(r.free_listed),
+            r.skipped_frees.0,
+            mib(r.skipped_frees.1),
+        );
+    }
     #[cfg(compressed_ptrs)]
     let _ =
         writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));
-    let heap = HEAP_STATS.get().map(|f| f());
+    // Relaxed: set before the builder threads were spawned.
+    let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
+    let heap = if concurrent { None } else { HEAP_STATS.get().map(|f| f()) };
+    if concurrent {
+        let _ = writeln!(out, "  heap (allocator walk): skipped, programs were built at once");
+    }
     if let Some(h) = heap {
         let _ = writeln!(
             out,

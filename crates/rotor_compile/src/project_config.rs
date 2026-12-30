@@ -96,8 +96,8 @@ impl outputpaths::OutputPathsHost for ProjectConfig {
 		ProjectOutputHost::common_source_directory(self)
 	}
 
-	fn content_mapper_extensions(&self) -> Vec<String> {
-		Vec::new()
+	fn content_mapper_extension_for_file_name(&self, _file_name: &str) -> String {
+		String::new()
 	}
 
 	fn get_current_directory(&self) -> &str {

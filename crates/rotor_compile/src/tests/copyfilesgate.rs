@@ -13,6 +13,7 @@ use crate::copyfilesgate::{
 	build_copy_files_manifest_key, load_copy_files_gate_pre_build,
 };
 use crate::output::{copy_non_compiled_files, is_output_file_orphaned};
+use crate::output_record::OUTPUT_RECORD_FILENAME;
 
 fn path(temp: &Temp, rel: &str) -> String {
 	temp.join(rel).to_string_lossy().into_owned()
@@ -157,6 +158,7 @@ fn protected_outputs() {
 	for name in [
 		COPY_FILES_CACHE_FILENAME,
 		COPY_FILES_RESOLVER_CACHE_FILENAME,
+		OUTPUT_RECORD_FILENAME,
 		COPY_FILES_TYPE_ROOTS_CACHE_FILENAME,
 	] {
 		assert!(

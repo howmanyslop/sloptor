@@ -202,7 +202,7 @@ pub fn get_path_components(path: &str, current_directory: &str) -> Vec<String> {
     path_components(&path, get_root_length(&path))
 }
 
-fn path_components(path: &str, root_length: usize) -> Vec<String> {
+pub(super) fn path_components(path: &str, root_length: usize) -> Vec<String> {
     let root = &path[..root_length];
     let mut rest: Vec<&str> = path[root_length..].split('/').collect();
     if !rest.is_empty() && rest[rest.len() - 1].is_empty() {
@@ -535,6 +535,12 @@ pub fn get_normalized_absolute_path(file_name: &str, current_directory: &str) ->
         // CombinePaths normalizes slashes, so not necessary in other branch
         normalize_slashes(file_name)
     };
+    get_normalized_absolute_path_from_normalized_slashes(file_name)
+}
+
+// path.go:424 `getNormalizedAbsolutePathFromNormalizedSlashes`: the normalization step of
+// `get_normalized_absolute_path`, which leaves any backslash in `file_name` as an ordinary character.
+pub fn get_normalized_absolute_path_from_normalized_slashes(file_name: String) -> String {
     let root_length = get_root_length(&file_name);
 
     if let Some(simple_normalized) = simple_normalize_path(&file_name) {
@@ -728,11 +734,25 @@ fn dot_segment_at(p: &[u8], start: usize) -> bool {
 /// repeated separator): a file name from the file system usually is.
 pub fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
     if !path.as_bytes().contains(&b'\\')
-        && let Some(normalized) = simple_normalize_path(path)
+        && let Some(normalized) = normalize_simple_path(path)
     {
         return normalized;
     }
     std::borrow::Cow::Owned(normalize_path(path))
+}
+
+// path.go:622 `NormalizePath` for a path that `simple_normalize_path` handles, borrowing from `path` where it can.
+// `getNormalizedAbsolutePathFromNormalizedSlashes` removes a trailing separator that `NormalizePath` then restores, so
+// the simple result only changes when it is just a root without its separator (`c:` becomes `c:/`).
+fn normalize_simple_path(path: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let simple_normalized = simple_normalize_path(path)?;
+    let root_length = get_root_length(path);
+    if simple_normalized.len() == root_length && root_length != 0 {
+        return Some(std::borrow::Cow::Owned(ensure_trailing_directory_separator(
+            &simple_normalized,
+        )));
+    }
+    Some(simple_normalized)
 }
 
 pub fn normalize_path(path: &str) -> String {
@@ -744,7 +764,7 @@ pub fn normalize_path(path: &str) -> String {
     } else {
         path
     };
-    if let Some(normalized) = simple_normalize_path(path) {
+    if let Some(normalized) = normalize_simple_path(path) {
         return normalized.into_owned();
     }
     let mut normalized = get_normalized_absolute_path(path, "");
@@ -759,6 +779,23 @@ pub fn get_canonical_file_name(file_name: &str, use_case_sensitive_file_names: b
         return file_name.to_string();
     }
     to_file_name_lower_case(file_name)
+}
+
+// pathkey.go:123 `PathKey.ReplaceCanonicalExtension` (tsrs has no `PathKey` type: `key` is a `get_canonical_file_name`
+// result).
+// ReplaceCanonicalExtension replaces the suffix oldExt, which p must end with,
+// with newExt. newExt must already be canonical under the CaseSensitivity used
+// to construct p.
+pub fn replace_canonical_extension(key: &str, old_ext: &str, new_ext: &str) -> String {
+    assert!(
+        key.ends_with(old_ext) && old_ext.len() != key.len(),
+        "path key must end with the extension being replaced"
+    );
+    assert!(!new_ext.contains(['/', '\\']), "extension must not contain a directory separator");
+    let mut result = String::with_capacity(key.len() - old_ext.len() + new_ext.len());
+    result.push_str(&key[..key.len() - old_ext.len()]);
+    result.push_str(new_ext);
+    result
 }
 
 // TrimFilePathPrefix removes prefix from the start of path, honoring
@@ -939,14 +976,22 @@ pub fn get_path_components_relative_to(
     to: &str,
     options: &ComparePathsOptions,
 ) -> Vec<String> {
-    let from_components =
-        reduce_path_components(&get_path_components(from, &options.current_directory));
-    let to_components =
-        reduce_path_components(&get_path_components(to, &options.current_directory));
+    path_components_relative_to(
+        &reduce_path_components(&get_path_components(from, &options.current_directory)),
+        reduce_path_components(&get_path_components(to, &options.current_directory)),
+        options.use_case_sensitive_file_names,
+    )
+}
 
+// path.go getPathComponentsRelativeTo
+pub(super) fn path_components_relative_to(
+    from_components: &[String],
+    to_components: Vec<String>,
+    use_case_sensitive_file_names: bool,
+) -> Vec<String> {
     let mut start = 0;
     let max_common_components = from_components.len().min(to_components.len());
-    let string_equaler = options.get_equality_comparer();
+    let string_equaler = stringutil::get_string_equality_comparer(!use_case_sensitive_file_names);
     while start < max_common_components {
         let from_component = &from_components[start];
         let to_component = &to_components[start];
@@ -1281,12 +1326,26 @@ pub fn contains_path(parent: &str, child: &str, options: &ComparePathsOptions) -
         return false;
     }
 
-    let component_comparer = options.get_equality_comparer();
+    // Go's CaseSensitivity.ContainsPath compares lowercased paths instead of folding case: "ſ" folds to "s" but its
+    // lowercase is itself, so a directory "ſrc" does not contain "src/a.ts".
+    let component_comparer: fn(&str, &str) -> bool = if options.use_case_sensitive_file_names {
+        |a, b| a == b
+    } else {
+        equal_file_names_lower_case
+    };
     parent_components.iter().enumerate().all(|(i, parent_component)| {
         let comparer: fn(&str, &str) -> bool =
             if i == 0 { stringutil::equate_string_case_insensitive } else { component_comparer };
         comparer(parent_component, child_components[i])
     })
+}
+
+/// `to_file_name_lower_case(a) == to_file_name_lower_case(b)`, allocating only for non-ASCII names.
+fn equal_file_names_lower_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    a == b || to_file_name_lower_case(a) == to_file_name_lower_case(b)
 }
 
 impl Path {
