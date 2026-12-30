@@ -7,8 +7,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::output::{build, patch_config, set_mtime, try_build, try_build_settled};
-use super::{Temp, fixture_project_dir, set_compiler_options};
+use super::{Temp, fixture_project_dir, large_stack, set_compiler_options};
 use crate::ProjectOptions;
+use crate::project::compile_project_with_options;
 
 const HELPER_MODULE: &str = "out/__luauTypes.luau";
 
@@ -70,7 +71,7 @@ fn read(temp: &Temp, rel: &str) -> String {
 }
 
 #[test]
-fn a_package_declares_each_helper_once() {
+fn a_package_declares_partial_once() {
 	let temp = store_project("@scope/helper-fixture");
 	build(&temp.dir(), &luau_types());
 
@@ -90,6 +91,50 @@ fn a_package_declares_each_helper_once() {
 		);
 		assert!(text.contains("state: __luauTypes.Partial<T>"), "{name}:\n{text}");
 	}
+}
+
+#[test]
+fn the_lua_extension_names_the_helper_module_lua() {
+	let lua = ProjectOptions {
+		lua_extension: true,
+		..luau_types()
+	};
+	let temp = store_project("@scope/helper-fixture");
+	build(&temp.dir(), &lua);
+	assert!(read(&temp, "out/__luauTypes.lua").contains("export type function Partial(T: type)\n"));
+	assert!(!temp.join(HELPER_MODULE).exists());
+	assert!(read(&temp, "out/a.lua").contains("\nlocal __luauTypes = require(\"./__luauTypes\")\n"));
+
+	temp.write("src/__luauTypes.ts", "export const taken = 1;\n");
+	let messages = try_build(&temp.dir(), &lua)
+		.expect_err("the build fails")
+		.failure
+		.messages();
+	assert_eq!(messages.len(), 1, "{messages:?}");
+	assert!(
+		messages[0].starts_with("File or folder takes the name of `__luauTypes.lua`,"),
+		"{messages:?}"
+	);
+}
+
+/// The in-memory API returns the module with the files that require it.
+#[test]
+fn compile_project_returns_the_helper_module() {
+	let temp = store_project("@scope/helper-fixture");
+	let compile = |opts: &ProjectOptions| {
+		large_stack(|| compile_project_with_options(&temp.dir(), opts)).expect("the project compiles")
+	};
+	let outputs = compile(&luau_types());
+	assert_eq!(
+		outputs.keys().collect::<Vec<_>>(),
+		[HELPER_MODULE, "out/a.luau", "out/b.luau", "out/store.luau"]
+	);
+	let module = String::from_utf8_lossy(&outputs[HELPER_MODULE]);
+	assert_eq!(module.matches("export type function ").count(), 11, "{module}");
+	assert!(!temp.join("out").exists(), "the in-memory API writes nothing");
+
+	let outputs = compile(&ProjectOptions::default());
+	assert!(!outputs.contains_key(HELPER_MODULE), "{:?}", outputs.keys());
 }
 
 /// Every Luau file under `out`, by its path.
@@ -484,7 +529,7 @@ fn a_package_without_luau_types_has_no_helper_module() {
 #[test]
 fn native_signatures_do_not_change_in_a_package() {
 	const NATIVE: &str =
-		"//!native\nexport function native(count: number, name: string): number {\n\treturn count;\n}\n";
+		"//!native\nexport function native<T>(state: Partial<T>, count: number): number {\n\treturn count;\n}\n";
 	let both = ProjectOptions {
 		native_types: true,
 		..luau_types()
@@ -496,5 +541,11 @@ fn native_signatures_do_not_change_in_a_package() {
 	model.write("default.project.json", MODEL_ROJO);
 	model.write("src/native.ts", NATIVE);
 	build(&model.dir(), &both);
-	assert_eq!(read(&package, "out/native.luau"), read(&model, "out/native.luau"));
+	let native = read(&package, "out/native.luau");
+	assert!(
+		native.contains("\nlocal function native<T>(state, count: number): number\n"),
+		"{native}"
+	);
+	assert!(!native.contains("__luauTypes"), "{native}");
+	assert_eq!(native, read(&model, "out/native.luau"));
 }

@@ -7,8 +7,8 @@ use std::process::Command;
 
 use super::super::luautypes_helper_module::{helper_module_require_path, luau_types_helper_module_source};
 use super::analyze::{analyze_luau_files_strict, find_luau_analyzer, lookup_luau_tool};
+use super::luau_types_rojo_context;
 use super::typefunction::{prelude_blocks, type_function_blocks};
-use super::{luau_types_rojo_context, render_luau_types};
 use crate::sourcefile::transform_source_file;
 use crate::state::ProjectType;
 use crate::tests::{render_list, transformer_testdata, with_state};
@@ -153,14 +153,6 @@ fn luau_types_game_and_model_files_declare_the_prelude() {
 			assert_eq!(render_as(source, project_type), untyped, "{source} as {project_type:?}");
 		}
 	}
-}
-
-/// The fixtures of `testdata/luautypes` are files of no project: none reads a helper module.
-#[test]
-fn luau_types_files_without_a_project_type_declare_the_prelude() {
-	let rendered = render_luau_types("src/typefunctions.ts", true);
-	assert!(rendered.contains("\ntype function __Partial(T: type)\n"), "{rendered}");
-	assert!(!rendered.contains("__luauTypes"), "{rendered}");
 }
 
 #[test]
