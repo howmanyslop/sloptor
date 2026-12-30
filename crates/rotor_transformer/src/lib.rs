@@ -60,6 +60,7 @@ pub mod macros;
 pub use diagnostics::Diagnostic;
 pub use diagservice::DiagService;
 pub use exports::{ExportShape, choose_export_shape};
+pub use luau_types::{LUAU_TYPES_HELPER_MODULE, luau_types_helper_module_source};
 pub use macros::FileResolver;
 pub use nodemodulespath::{NodeModulesPathMapping, NodeModulesPathPattern};
 pub use sourcefile::{header_comment, transform_source_file};

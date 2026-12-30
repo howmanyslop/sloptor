@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use rotor_luau::{FunctionDeclaration, Identifier, TypeFunctionDeclaration, TypeGeneric};
 
 use super::luautypes::{AliasPlacement, TypeAliasEntry, types};
+use super::luautypes_helper_module::uses_helper_module;
 use super::nativetypes::{NATIVE_TYPE_STRING, NativeTypeKind};
 use crate::prelude::*;
 
@@ -780,7 +781,7 @@ enum CopyRewrite {
 /// `luauTypesPrelude`: the prelude type function for a name of [`LUAU_TYPES_PRELUDE_NAMES`],
 /// declared as `luau_name`.
 #[expect(clippy::too_many_lines, reason = "one arm per helper type, as in Go")]
-fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId {
+pub fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId {
 	let t = ast.id("T");
 	let k = ast.id("K");
 	let u = ast.id("U");
@@ -1043,7 +1044,8 @@ fn luau_types_prelude(ast: &mut Ast, name: &str, luau_name: &str) -> NodeId {
 
 /// `requirePrelude`: registers the prelude type function for a TS helper type once per file
 /// (hoisted, never exported) and returns the Luau name a generic use refers to, or `""` for a
-/// name without a prelude.
+/// name without a prelude. A file that reads the helper module declares nothing: the name is the
+/// one the module exports.
 pub fn require_prelude(state: &mut State<'_>, name: &str) -> String {
 	let mut builder = types(state);
 	if let Some(&entry) = builder.b().preludes.get(name) {
@@ -1052,7 +1054,12 @@ pub fn require_prelude(state: &mut State<'_>, name: &str) -> String {
 	if !LUAU_TYPES_PRELUDE_NAMES.contains(&name) {
 		return String::new();
 	}
-	let unique = builder.unique_name(&format!("__{name}"));
+	let helper_module = uses_helper_module(builder.s);
+	let unique = if helper_module {
+		name.to_owned()
+	} else {
+		builder.unique_name(&format!("__{name}"))
+	};
 	let declaration = luau_types_prelude(builder.ast(), name, &unique);
 	let parameters = builder
 		.ast()
@@ -1060,7 +1067,12 @@ pub fn require_prelude(state: &mut State<'_>, name: &str) -> String {
 		.map(|payload| payload.parameters);
 	let symbol = builder.b().synthetic_symbol();
 	let mut entry = TypeAliasEntry::new(symbol, unique.clone());
-	entry.type_function = Some(declaration);
+	if helper_module {
+		entry.helper_module = true;
+		entry.placed = true;
+	} else {
+		entry.type_function = Some(declaration);
+	}
 	entry.kind = if LUAU_TYPES_PRELUDE_TABLE_NAMES.contains(&name) {
 		NativeTypeKind::Table
 	} else {

@@ -90,7 +90,7 @@ fn get_last_non_comment_statement(
 
 /// `prependHeader` (L222-242): the version comment and, when the file used the runtime library,
 /// the `local TS = ...` import; leading `--!` directive comments hoist above it. Hoisted type
-/// aliases follow the header.
+/// aliases follow the header, after the `require` of the helper module that they read.
 pub fn prepend_header(state: &mut State<'_>, statements: Statements) {
 	let header_statements = state.ast.new_list();
 	let header = state.ast.comment(header_comment_str());
@@ -105,6 +105,9 @@ pub fn prepend_header(state: &mut State<'_>, statements: Statements) {
 		let hoisted = luau_types::luau_hoisted_type_statements(state);
 		let native = luau_types::declare_native_aliases(state);
 		state.ast.list_push_list(hoisted, native);
+		if let Some(import) = luau_types::helper_module_import(state) {
+			state.ast.list_push(header_statements, import);
+		}
 		hoisted
 	} else {
 		luau_types::native_hoisted_type_statements(state)

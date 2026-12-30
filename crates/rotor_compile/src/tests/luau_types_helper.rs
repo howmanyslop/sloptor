@@ -1,0 +1,235 @@
+//! The `luauTypes` helper module of a package: `<outDir>/__luauTypes.luau` holds the prelude type
+//! functions once, and each file that uses one requires it.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use super::output::{build, try_build_settled};
+use super::{Temp, fixture_project_dir, set_compiler_options};
+use crate::ProjectOptions;
+
+const HELPER_MODULE: &str = "out/__luauTypes.luau";
+
+fn luau_types() -> ProjectOptions {
+	ProjectOptions {
+		luau_types: true,
+		..ProjectOptions::default()
+	}
+}
+
+/// An empty project named `pkg_name`, with the types of the differential fixture project.
+fn typed_project(pkg_name: &str) -> Temp {
+	let temp = Temp::new();
+	let type_roots = format!("{}/node_modules/@rbxts", fixture_project_dir().replace('\\', "/"));
+	temp.write(
+		"tsconfig.json",
+		serde_json::json!({
+			"compilerOptions": {
+				"allowSyntheticDefaultImports": true,
+				"module": "commonjs",
+				"moduleResolution": "Node",
+				"noLib": true,
+				"moduleDetection": "force",
+				"strict": true,
+				"target": "ESNext",
+				"typeRoots": [type_roots],
+				"rootDir": "src",
+				"outDir": "out",
+			},
+			"include": ["src"],
+		})
+		.to_string(),
+	);
+	temp.write("package.json", format!(r#"{{"name":"{pkg_name}"}}"#));
+	temp
+}
+
+/// A project whose `store.ts`, `a.ts` and `b.ts` each use `Partial<T>` generically.
+fn store_project(pkg_name: &str) -> Temp {
+	let temp = typed_project(pkg_name);
+	temp.write(
+		"src/store.ts",
+		"export interface Store<T> {\n\tload(state: Partial<T>): void;\n}\n",
+	);
+	for name in ["a", "b"] {
+		temp.write(
+			&format!("src/{name}.ts"),
+			format!(
+				"import type {{ Store }} from \"./store\";\n\n\
+				export function {name}<T>(store: Store<T>, state: Partial<T>): void {{\n\tstore.load(state);\n}}\n"
+			),
+		);
+	}
+	temp
+}
+
+fn read(temp: &Temp, rel: &str) -> String {
+	fs::read_to_string(temp.join(rel)).unwrap_or_else(|error| panic!("{rel}: {error}"))
+}
+
+#[test]
+fn a_package_declares_each_helper_once() {
+	let temp = store_project("@scope/helper-fixture");
+	build(&temp.dir(), &luau_types());
+
+	let module = read(&temp, HELPER_MODULE);
+	assert_eq!(
+		module.matches("export type function Partial(T: type)\n").count(),
+		1,
+		"{module}"
+	);
+	assert!(module.ends_with("\nreturn {}\n"), "{module}");
+	for name in ["store", "a", "b"] {
+		let text = read(&temp, &format!("out/{name}.luau"));
+		assert!(!text.contains("type function"), "{name}:\n{text}");
+		assert!(
+			text.contains("\nlocal __luauTypes = require(\"./__luauTypes\")\n"),
+			"{name}:\n{text}"
+		);
+		assert!(text.contains("state: __luauTypes.Partial<T>"), "{name}:\n{text}");
+	}
+}
+
+/// Every Luau file under `out`, by its path.
+fn out_dir_files(temp: &Temp) -> BTreeMap<String, String> {
+	fn walk(dir: &Path, prefix: &str, files: &mut BTreeMap<String, String>) {
+		for entry in fs::read_dir(dir).expect("the directory reads") {
+			let entry = entry.expect("a directory entry");
+			let name = entry.file_name().to_string_lossy().into_owned();
+			let path = entry.path();
+			if path.is_dir() {
+				walk(&path, &format!("{prefix}{name}/"), files);
+			} else if path.extension().is_some_and(|extension| extension == "luau") {
+				files.insert(
+					format!("{prefix}{name}"),
+					fs::read_to_string(&path).expect("the output reads"),
+				);
+			}
+		}
+	}
+	let mut files = BTreeMap::new();
+	walk(&temp.join("out"), "", &mut files);
+	files
+}
+
+fn make_incremental(temp: &Temp) {
+	set_compiler_options(
+		&temp.join("tsconfig.json"),
+		&serde_json::json!({ "incremental": true, "tsBuildInfoFile": "out/cache.tsbuildinfo" }),
+	);
+}
+
+const NEW_A: &str = "export function a<T>(state: Partial<T>): Partial<T> {\n\treturn state;\n}\n";
+
+#[test]
+fn an_incremental_build_keeps_the_helper_module() {
+	let temp = store_project("@scope/helper-fixture");
+	make_incremental(&temp);
+	try_build_settled(&temp.dir(), &luau_types()).expect("the first build");
+
+	temp.write("src/a.ts", NEW_A);
+	let result = build(&temp.dir(), &luau_types());
+	assert_eq!(
+		result.outputs.keys().collect::<Vec<_>>(),
+		["out/a.luau"],
+		"one file compiles"
+	);
+	assert!(temp.join(HELPER_MODULE).exists());
+
+	let full = store_project("@scope/helper-fixture");
+	full.write("src/a.ts", NEW_A);
+	build(&full.dir(), &luau_types());
+	assert_eq!(out_dir_files(&temp), out_dir_files(&full));
+}
+
+#[test]
+fn turning_luau_types_off_removes_the_helper_module() {
+	for incremental in [true, false] {
+		let temp = store_project("@scope/helper-fixture");
+		if incremental {
+			make_incremental(&temp);
+		}
+		try_build_settled(&temp.dir(), &luau_types()).expect("the first build");
+		assert!(temp.join(HELPER_MODULE).exists(), "incremental {incremental}");
+
+		let result = build(&temp.dir(), &ProjectOptions::default());
+		assert!(!temp.join(HELPER_MODULE).exists(), "incremental {incremental}");
+		assert!(
+			!result.owned_outputs.iter().any(|path| path == HELPER_MODULE),
+			"incremental {incremental}: {:?}",
+			result.owned_outputs
+		);
+		assert!(!read(&temp, "out/a.luau").contains("__luauTypes"));
+	}
+}
+
+const GAME_ROJO: &str = r#"{"name":"x","tree":{"$className":"DataModel","ReplicatedStorage":{"out":{"$path":"out"},"include":{"$path":"include"}}}}"#;
+const MODEL_ROJO: &str =
+	r#"{"name":"x","tree":{"$className":"Folder","out":{"$path":"out"},"include":{"$path":"include"}}}"#;
+
+#[test]
+fn a_game_and_a_model_declare_the_helpers_in_each_file() {
+	for rojo in [GAME_ROJO, MODEL_ROJO] {
+		let temp = store_project("helper-fixture");
+		temp.write("default.project.json", rojo);
+		for _ in 0..2 {
+			build(&temp.dir(), &luau_types());
+			assert!(!temp.join(HELPER_MODULE).exists(), "{rojo}");
+			for name in ["store", "a", "b"] {
+				let text = read(&temp, &format!("out/{name}.luau"));
+				assert_eq!(
+					text.matches("\ntype function __Partial(T: type)\n").count(),
+					1,
+					"{text}"
+				);
+				assert!(!text.contains("__luauTypes"), "{text}");
+			}
+		}
+	}
+}
+
+#[test]
+fn a_package_without_luau_types_has_no_helper_module() {
+	let temp = store_project("@scope/helper-fixture");
+	temp.write(
+		"src/native.ts",
+		"//!native\nexport function native<T>(state: Partial<T>, count: number): number {\n\treturn count;\n}\n",
+	);
+	let native_types = ProjectOptions {
+		native_types: true,
+		..ProjectOptions::default()
+	};
+	for opts in [ProjectOptions::default(), native_types] {
+		build(&temp.dir(), &opts);
+		assert!(!temp.join(HELPER_MODULE).exists(), "nativeTypes {}", opts.native_types);
+		for name in ["store", "a", "b", "native"] {
+			let text = read(&temp, &format!("out/{name}.luau"));
+			assert!(
+				!text.contains("__luauTypes"),
+				"nativeTypes {}:\n{text}",
+				opts.native_types
+			);
+		}
+	}
+}
+
+/// `nativeTypes` annotates the signatures of a `//!native` file the same way in a package and in
+/// a model, with `luauTypes` on.
+#[test]
+fn native_signatures_do_not_change_in_a_package() {
+	const NATIVE: &str =
+		"//!native\nexport function native(count: number, name: string): number {\n\treturn count;\n}\n";
+	let both = ProjectOptions {
+		native_types: true,
+		..luau_types()
+	};
+	let package = store_project("@scope/helper-fixture");
+	package.write("src/native.ts", NATIVE);
+	build(&package.dir(), &both);
+	let model = store_project("helper-fixture");
+	model.write("default.project.json", MODEL_ROJO);
+	model.write("src/native.ts", NATIVE);
+	build(&model.dir(), &both);
+	assert_eq!(read(&package, "out/native.luau"), read(&model, "out/native.luau"));
+}

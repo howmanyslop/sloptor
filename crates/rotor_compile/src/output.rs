@@ -39,6 +39,7 @@ use crate::incremental_signature::{
 	PluginGlobOrigins, changed_source_paths, narrow_selection_by_declaration_signature, recovered_input_paths,
 	unrecorded_input_paths,
 };
+use crate::luau_types::{project_helper_module, write_helper_module};
 use crate::macrodecl::source_uses_macros;
 use crate::output_record::{Emit, sync_output_record};
 use crate::outputwriter::OutputWriter;
@@ -239,6 +240,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 	if let Some(timings) = timings {
 		timings.set_source_counts(source_files.len(), source_files.len());
 	}
+	let helper_module = project_helper_module(&dir, program, &path_translator, &opts);
 
 	let stop_manifest = start_stage(timings, Stage::IncrementalManifest);
 	let mut manifest_path = path_translator.build_info_output_path.clone();
@@ -475,6 +477,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 			rojo_cache.clone(),
 			&copy_files_gate,
 			&include_outputs,
+			helper_module.as_deref(),
 			&mut noop,
 		)
 	} else {
@@ -518,6 +521,7 @@ fn build_project_in_scope(project_dir: &str, mut opts: ProjectOptions) -> Result
 				rojo_cache.clone(),
 				&copy_files_gate,
 				&include_outputs,
+				helper_module.as_deref(),
 				&mut join,
 			);
 			let joined = join();
@@ -556,6 +560,7 @@ fn build_after_copy(
 	rojo_cache: Option<Arc<RojoResolverCache>>,
 	copy_files_gate: &crate::copyfilesgate::CopyFilesGateOutputs,
 	include_outputs: &[String],
+	helper_module: Option<&str>,
 	join_copy: &mut dyn FnMut() -> Result<(), Error>,
 ) -> Result<BuildResult, BuildFailure> {
 	let timings_arc = opts.timings.clone();
@@ -762,6 +767,11 @@ fn build_after_copy(
 		input_stamps = built_stamps;
 	}
 	let mut emitted_files = write_result?;
+	if let Some(path) = helper_module
+		&& write_helper_module(writer, path)?
+	{
+		emitted_files.push(path.to_owned());
+	}
 	if let Some(timings) = timings {
 		timings.set_emitted_entries(emitted_files.len());
 	}

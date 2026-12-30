@@ -42,6 +42,7 @@ mod incremental_signature_build;
 mod jecs_native;
 mod jsx_build;
 mod labels;
+mod luau_types_helper;
 mod macro_inputs;
 mod macro_test;
 mod modes;

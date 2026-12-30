@@ -1,6 +1,14 @@
-//! `luau_types.go`: the effective experimental `luauTypes` opt-in.
+//! `luau_types.go`: the effective experimental `luauTypes` opt-in, and the helper module that a
+//! package build with it writes into `outDir`.
 
-use crate::project::{CachedConfig, ProjectOptions};
+use rotor_rojo::PathTranslator;
+use rotor_support::gopath;
+use rotor_transformer::{LUAU_TYPES_HELPER_MODULE, ProjectType, luau_types_helper_module_source};
+use rotor_tsrs::compiler::Program;
+
+use crate::compile::Error;
+use crate::outputwriter::OutputWriter;
+use crate::project::{CachedConfig, ProjectOptions, project_is_package_cached};
 #[cfg(test)]
 use crate::rbxts_options::RbxtsOptions;
 use crate::rbxts_options::read_rbxts_options;
@@ -66,4 +74,61 @@ pub(crate) fn effective_luau_types_cached(dir: &str, ts_config_path: &str, opts:
 		}
 	}
 	opts.luau_types
+}
+
+fn helper_module_file_name(path_translator: &PathTranslator) -> String {
+	let extension = if path_translator.use_luau_extension {
+		"luau"
+	} else {
+		"lua"
+	};
+	format!("{LUAU_TYPES_HELPER_MODULE}.{extension}")
+}
+
+/// The absolute path of the `luauTypes` helper module in `outDir`.
+pub(crate) fn helper_module_path(path_translator: &PathTranslator) -> String {
+	gopath::join(&[&path_translator.out_dir, &helper_module_file_name(path_translator)])
+}
+
+/// Whether a build writes the helper module: only a package with `luauTypes` on reads it.
+pub(crate) fn makes_helper_module(project_type: ProjectType, luau_types: bool) -> bool {
+	luau_types && project_type == ProjectType::Package
+}
+
+/// [`helper_module_path`] when a build of this project writes the module. The project type is
+/// the one `new_project_context` infers.
+pub(crate) fn project_helper_module(
+	dir: &str,
+	program: &Program,
+	path_translator: &PathTranslator,
+	opts: &ProjectOptions,
+) -> Option<String> {
+	let is_package = match opts.project_type {
+		Some(project_type) => project_type == ProjectType::Package,
+		None => project_is_package_cached(dir, opts).ok()?.1,
+	};
+	(is_package && effective_luau_types_cached(dir, &program.options().config_file_path, opts))
+		.then(|| helper_module_path(path_translator))
+}
+
+/// The text of the helper module.
+pub(crate) fn helper_module_source() -> Result<Vec<u8>, Error> {
+	luau_types_helper_module_source()
+		.map(String::into_bytes)
+		.map_err(|error| {
+			Error::message(format!(
+				"compile: render the luauTypes helper module: {}",
+				error.message()
+			))
+		})
+}
+
+/// Writes the helper module to `path`, unless it already holds the text. True when it wrote.
+pub(crate) fn write_helper_module(writer: &OutputWriter, path: &str) -> Result<bool, Error> {
+	let source = helper_module_source()?;
+	writer.prepare_returning_fresh(&[path.to_owned()])?;
+	let outcome = writer.write_prepared_keyed_with_fresh(path, &writer.output_key(path), &source, false)?;
+	let wrote = outcome.wrote;
+	writer.apply_write_outcomes([outcome]);
+	Ok(wrote)
 }

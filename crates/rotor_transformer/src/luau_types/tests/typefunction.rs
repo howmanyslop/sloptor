@@ -296,7 +296,7 @@ end
 }
 
 /// `typeFunctionBlocks`: every rendered type function by name, with its text.
-fn type_function_blocks(got: &str) -> HashMap<String, String> {
+pub fn type_function_blocks(got: &str) -> HashMap<String, String> {
 	let mut blocks = HashMap::new();
 	let lines: Vec<&str> = got.split_inclusive('\n').collect();
 	let mut index = 0;
@@ -524,7 +524,7 @@ fn assert_partial_prelude(blocks: &HashMap<String, String>) {
 }
 
 /// The prelude twins straight from `requirePrelude`, as the prelude probe reads them.
-fn prelude_blocks() -> String {
+pub fn prelude_blocks() -> String {
 	with_fixture("src/typefunctions.ts", |fixture| {
 		let mut prelude = String::new();
 		for name in PRELUDE_NAMES {

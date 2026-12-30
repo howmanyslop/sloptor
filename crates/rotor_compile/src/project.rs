@@ -920,7 +920,14 @@ pub(crate) fn compile_project_program(
 	let source_files = pipeline.prepared.source_files;
 	let mut pctx = new_project_context(dir, program, opts)?;
 	pctx.source_traces = pipeline.prepared.source_traces;
-	let (outputs, _) = compile_project_source_files(dir, program, &pctx, &source_files, opts)?;
+	let (mut outputs, _) = compile_project_source_files(dir, program, &pctx, &source_files, opts)?;
+	if crate::luau_types::makes_helper_module(pctx.project_type, pctx.luau_types) {
+		let path = crate::luau_types::helper_module_path(&pctx.rojo_context.path_translator);
+		outputs.insert(
+			crate::output::output_path_relative_to_dir(dir, &path),
+			crate::luau_types::helper_module_source().map_err(Failure::bare)?,
+		);
+	}
 	Ok(outputs)
 }
 
